@@ -124,3 +124,28 @@ it('语音候选排除应收应付账户，模型返回非候选账户不能被�
   expect(bill.accountName).toBeUndefined();
   expect(JSON.stringify(JSON.parse((vi.mocked(fetch).mock.calls[0][1] as RequestInit).body as string))).not.toContain('虚构应收应付');
 });
+
+it.each([
+  ['买咖啡28元', '', new Date(2026, 11, 8, 15, 42).getTime()],
+  ['买咖啡28元', '2026-12-08', new Date(2026, 11, 8, 15, 42).getTime()],
+  ['昨天买咖啡28元', '2026-12-07', new Date(2026, 11, 7, 15, 42).getTime()],
+  ['昨天中午12点买咖啡28元', '2026-12-07 12:00', new Date(2026, 11, 7, 12, 0).getTime()],
+  ['今天9点25买咖啡28元', '2026-12-08 09:25', new Date(2026, 11, 8, 9, 25).getTime()],
+  ['补记一笔咖啡28元', '2026-02-30', new Date(2026, 11, 8, 15, 42).getTime()],
+])('语音草稿保留明确时间，缺少时分使用送出识别前的设备时间：%s', async (text, time, expected) => {
+  const clock = vi.spyOn(Date, 'now').mockReturnValue(new Date(2026, 11, 8, 15, 42).getTime());
+  const grant = approveVoiceRecognition(await prepareVoiceRecognition(text));
+  clock.mockReturnValue(new Date(2026, 11, 9, 0, 1).getTime());
+  vi.stubGlobal('fetch', vi.fn(async () => response([{ ...valid, time }])));
+  const bill = await recognizeVoiceDraft(grant);
+  expect(bill.occurredAt).toBe(expected);
+});
+
+it('只给短语音发送允许空时间或仅日期的规则，不给模型预填中午', async () => {
+  vi.spyOn(Date, 'now').mockReturnValue(new Date(2026, 11, 8, 15, 42).getTime());
+  await recognizeVoiceDraft(approveVoiceRecognition(await prepareVoiceRecognition('买咖啡28元')));
+  const body = JSON.parse((vi.mocked(fetch).mock.calls[0][1] as RequestInit).body as string);
+  expect(body.messages[0].content).not.toContain('用当天 12:00');
+  expect(body.messages[0].content).toContain('仅返回 YYYY-MM-DD');
+  expect(body.messages[0].content).toContain('今天是 2026-12-08');
+});

@@ -1,7 +1,7 @@
 {
   "name": "gleam-app",
   "private": true,
-  "version": "1.11.47",
+  "version": "1.11.48",
   "description": "拾光 · 本地优先的记账与生活记录 PWA",
   "type": "module",
   "scripts": {
@@ -42,7 +42,11 @@
   "overrides": {
     "@xmldom/xmldom": "0.9.12",
     "fast-uri": "3.1.8",
-    "uuid": "11.1.1"
+    "uuid": "11.1.1",
+    "@capacitor/cli": {
+      "tar": "8.1.5"
+    },
+    "cross-spawn": "7.1.2"
   },
   "engines": {
     "node": ">=22 <23",
