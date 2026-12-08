@@ -1,5 +1,6 @@
 """Inbox click enters the shared hold-to-talk flow; synthetic native bridge/model, manual Save only."""
 import json
+from datetime import datetime
 from pathlib import Path
 from playwright.sync_api import sync_playwright, expect
 from test_hold_voice import MOCK, URL, center, preview, release_at
@@ -25,7 +26,7 @@ def setup(browser,width=390,height=844,theme='light',scale=1,safe=0):
         text=requests[-1]['messages'][-1]['content']
         route.fulfill(json={'choices':[{'message':{'content':json.dumps([{'type':'expense',
             'amount':'18.25' if '18.25' in text else '28.01','category':'餐饮/午餐','account':'虚构现金',
-            'time':'2026-10-20 12:00','note':'虚构收件箱语音','confidence':100}],ensure_ascii=False)}}]})
+            'time':'2026-10-20 12:00' if '18.25' in text else '2026-12-08','note':'虚构收件箱语音','confidence':100}],ensure_ascii=False)}}]})
     page.route('https://short-voice.invalid/**',model)
     page.goto(URL);page.locator('#fab').wait_for();seed_config(page)
     page.evaluate(SEED.replace('虚构退款账户长名称用于检查布局','虚构现金'))
@@ -55,6 +56,8 @@ def start(page):
 def run(browser,width,height,theme,scale,safe):
     context,page,errors,requests=setup(browser,width,height,theme,scale,safe)
     try:
+        fixed = datetime.fromisoformat("2026-12-08T15:42:00+08:00")
+        page.clock.set_fixed_time(fixed)
         before=state(page);queue=pending(page);OUT.mkdir(parents=True,exist_ok=True)
         def capture(name):
             page.wait_for_timeout(120);assert_usable(page,'.hold-voice-stage')
@@ -96,6 +99,7 @@ def run(browser,width,height,theme,scale,safe):
         page.locator('#keypad [data-k="save"]').click();page.locator('#sheet.open').wait_for(state='hidden')
         entries=read_rows(page,'entries');assert len(entries)==len(before['entries'])+1
         assert entries[-1]['amount']==2801 and pending(page)==queue
+        assert entries[-1]['occurredAt']==int(fixed.timestamp()*1000),entries[-1]['occurredAt']
         expect(page.locator('#ai-text')).to_have_value('保留的虚构收件箱文字')
         expect(page.locator('[data-act="short-voice"]')).to_be_focused()
         open_voice(page);page.go_back();expect(page.locator('.hold-voice-mask')).to_have_count(0)
