@@ -95,7 +95,7 @@ fi
 # Fetch a pinned target without altering branches or the running service.
 if ! GIT_TERMINAL_PROMPT=0 git fetch --quiet --no-tags origin "refs/heads/$branch" 2> "$state/fetch-error.tmp"; then
   rm -f "$state/fetch-error.tmp"
-  fail '拉取失败，源码和运行中的预览未改变。请检查网络、GitHub 私有仓库读取权限和 preview/orbstack 分支。'
+  fail '拉取失败，源码和运行中的预览未改变。请检查网络、GitHub 仓库访问状态和 preview/orbstack 分支。'
 fi
 rm -f "$state/fetch-error.tmp"
 target=$(git rev-parse FETCH_HEAD)

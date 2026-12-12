@@ -11,7 +11,7 @@ export async function getLifeChatDestination(signal: AbortSignal): Promise<{ bas
   if (enabled) return destination;
   const accepted = await confirmDialog({
     title: '开启生活 AI？',
-    message: '开启后，点击发送会将当前聊天和本轮附件发送至你设置的 AI 服务。其他生活记录不会自动发送。',
+    message: '开启后，点击发送会将当前聊天和本轮附件发送至你设置的 AI 服务。默认在本机记住偏好并把经历写成日记，纯文字提问可能附上一条相关记忆。可在「记忆」中关闭。其他生活记录不会自动发送。',
     okText: '开启并发送', cancelText: '暂不开启',
   });
   if (!accepted || signal.aborted) return false;

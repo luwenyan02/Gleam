@@ -1,3 +1,6 @@
+import { chatLookup } from '../../core/chatLookup';
+import { automaticMemoryTurn } from '../../core/repo/memoryTurn';
+import { captureLifeTurn } from '../../core/repo/lifeCaptureRepo';
 import type { LifeDraft } from '../../core/types';
 import { continueLifeChat, type LifeAiInput } from '../../core/repo/lifeAiRepo';
 import { putLifeDraft } from '../../core/repo/lifeDraftRepo';
@@ -78,6 +81,7 @@ export interface ChatReply {
   running: boolean;
   error?: unknown;
   saveFailed: boolean;
+  captureFeedback?: string;
   ledgerReview?: LifeLedgerReview;
   done: Promise<void>;
   stop(): void;
@@ -89,7 +93,7 @@ export function getActiveChatReply(key: string): ChatReply | undefined { return 
 /** 仅在本次素材/目的地已获确认后启动。持有请求的是会话，而非聊天页面。 */
 export function startChatReply(
   draft: LifeDraft, messageIndex: number, regenerate: boolean,
-  options: Pick<LifeAiInput, 'photos' | 'ledgerGrant' | 'expectedDestination'> & { ledgerAnalysis?: boolean; ledgerReview?: LifeLedgerReview },
+  options: Pick<LifeAiInput, 'photos' | 'ledgerGrant' | 'memoryGrant' | 'expectedDestination'> & { captureAt?: number; skipRecall?: boolean; ledgerAnalysis?: boolean; ledgerReview?: LifeLedgerReview },
 ): ChatReply {
   const running = active.get(draft.key);
   if (running) return running;
@@ -131,8 +135,17 @@ export function startChatReply(
     await persist();
     try {
       if (signal.aborted) throw new Error('已停止');
+      const question = draft.messages[messageIndex].content;
+      const capture = !regenerate && options.captureAt != null && !options.ledgerAnalysis
+        && !options.ledgerGrant && !draft.aiExcluded && !draft.messages[messageIndex].ledgerAnalysis;
+      const lookup = !options.photos?.length && chatLookup(draft.messages.slice(Math.max(0, messageIndex - 2), messageIndex + 1));
+      const directQuery = lookup && lookup.kind !== 'offline';
+      const memoryGrant = options.memoryGrant ?? (capture && !directQuery && !options.skipRecall && options.expectedDestination && !options.photos?.length
+        ? await automaticMemoryTurn(question, options.expectedDestination).catch(() => undefined) : undefined);
       const turn = await continueLifeChat({
-        body: '', messages: structuredClone(draft.messages.slice(0, messageIndex + 1)),
+        memoryGrant,
+        body: '', messages: structuredClone(draft.messages.slice(0, messageIndex + 1)
+          .filter((message, index) => index === messageIndex || !message.unanswered)),
         photos: options.photos, ledgerGrant: options.ledgerGrant, expectedDestination: options.expectedDestination,
         signal, noteId: draft.noteId, sourceUpdatedAt: draft.sourceUpdatedAt,
         onSearch: search => {
@@ -152,16 +165,29 @@ export function startChatReply(
       });
       if (signal.aborted) throw new Error('已停止');
       if (regenerate) draft.messages.splice(messageIndex + 1);
-      if (options.ledgerAnalysis) draft.messages[messageIndex].ledgerAnalysis = true;
+      const answered = draft.messages[messageIndex];
+      delete answered.unanswered;
+      if (options.ledgerAnalysis) answered.ledgerAnalysis = true;
+      // 多条取消后若仅重试较早的问题，让它和本次回答成对，不把后续未发送内容当作已获回复。
+      if (messageIndex < draft.messages.length - 1) {
+        draft.messages.splice(messageIndex, 1);
+        draft.messages.push(answered);
+      }
       const parsed = parseChatChartResponse(turn.reply);
       const chart = options.ledgerAnalysis ? options.ledgerReview && ledgerChatChart(options.ledgerReview) : parsed.chart;
       const chartUnavailable = options.ledgerReview && isChatChartQuestion(options.ledgerReview.question) && !chart;
       const text = options.ledgerAnalysis && parsed.chart ? parsed.text.trim() || '图表来自本次确认的本机汇总。' : turn.reply;
       draft.messages.push({ role: 'assistant', content: text + (chartUnavailable ? '\n\n图表暂时无法绘制，已保留文字回复。' : ''), repliedAt: Date.now(),
         ...(chart ? { chart } : {}),
+        ...(memoryGrant ? { memoryContext: true } : {}),
         ...(turn.search ? { search: structuredClone(turn.search) } : {}),
         ...(options.ledgerAnalysis ? { ledgerAnalysis: true } : {}) });
       draft.chatReply = undefined;
+      if (capture && !directQuery) {
+        // 附加保存失败也必须保留已收到的正常回复。
+        reply.captureFeedback = await captureLifeTurn(draft, question, options.captureAt!, signal)
+          .catch(() => signal.aborted ? '已停止自动保存' : '自动保存未完成，原话仍在聊天中');
+      }
     } catch (error) {
       reply.error = error;
       draft.chatReply!.status = signal.aborted ? 'stopped' : 'failed';

@@ -24,7 +24,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import okhttp3.*;
 import org.json.JSONObject;
 
-/** Explicit user requests only; fixed private repository and native-only credentials. */
+/** Explicit user requests only; fixed repository and optional native-only credentials. */
 @CapacitorPlugin(name="GleamUpdate")
 public final class GleamUpdatePlugin extends Plugin {
     private final ExecutorService worker=Executors.newSingleThreadExecutor();
@@ -116,12 +116,10 @@ public final class GleamUpdatePlugin extends Plugin {
             clearDownload(); candidate=null; return new JSObject();
         });
     }
-    private String token() throws Exception {
-        final String token;
-        try { token=GleamSecretsPlugin.readUpdateToken(getContext()); }
+    /** No saved token means public access. A failed read must still be visible to the user. */
+    private String optionalToken() throws Failure {
+        try { return GleamSecretsPlugin.readUpdateToken(getContext()); }
         catch (Exception error) { throw new Failure("STORAGE"); }
-        if (token==null) throw new Failure("TOKEN_REQUIRED");
-        return token;
     }
     private PackageInfo installed() throws Exception { return getContext().getPackageManager().getPackageInfo(getContext().getPackageName(), signatureFlags()); }
     private long code(PackageInfo info) { return Build.VERSION.SDK_INT>=28 ? info.getLongVersionCode() : info.versionCode; }
@@ -129,7 +127,7 @@ public final class GleamUpdatePlugin extends Plugin {
     @PluginMethod public void check(PluginCall call) {
         submit(call, op -> {
             clearDownload(); candidate=null;
-            JSONObject release=readJson(op, token());
+            JSONObject release=readJson(op, optionalToken());
             GleamUpdateRelease update;
             try { update=GleamUpdateRelease.parse(release, code(installed())); }
             catch (Exception error) { throw new Failure("RELEASE_INVALID"); }
@@ -179,7 +177,7 @@ public final class GleamUpdatePlugin extends Plugin {
     }
     @PluginMethod public void download(PluginCall call) {
         submit(call, op -> {
-            GleamUpdateRelease update=selected(call); String token=token(); clearDownload();
+            GleamUpdateRelease update=selected(call); String token=optionalToken(); clearDownload();
             String expected;
             try (Response response=open(op, GleamUpdateRelease.API+"/assets/"+update.checksumId, token, true)) {
                 try { expected=GleamUpdateRelease.checksum(new String(readBounded(response, 1024), StandardCharsets.UTF_8), update.name); }

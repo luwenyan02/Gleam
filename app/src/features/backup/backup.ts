@@ -108,7 +108,7 @@ async function refresh(): Promise<void> {
         <span>生活记录 <b class="num">${counts.liveLifeNotes.toLocaleString('zh-CN')}</b></span>
       </div>
       <button class="btn primary" data-act="backup">立即备份（下载 .skbak）</button>
-      <p class="tiny" style="margin-top:8px">支持口令加密 · 可另存网盘</p>
+      <p class="tiny" style="margin-top:8px">开启口令加密可一并备份个人记忆</p>
     </section>
 
     <h3 class="bk-group-title">云端配置</h3>
@@ -145,7 +145,7 @@ async function refresh(): Promise<void> {
         <button class="chip" id="bk-month" data-act="month-pick">${fmtMonth(exMonth)}</button>
         <button class="btn ghost" data-act="excel">导出 Excel</button>
       </div>
-      <p class="tiny" style="margin-top:8px">Excel 用于查看与交换账单，不能完整恢复退款关联。完整迁移请用 .skbak</p>
+      <p class="tiny" style="margin-top:8px">Excel 用于查看与交换账单，不能完整恢复退款关联。完整迁移请用加密的 .skbak 备份。</p>
     </section>
 
     <section class="card" id="migrate-block" aria-label="账单导入">
@@ -195,7 +195,7 @@ function openBackupSheet(): void {
             <p class="tiny" style="margin-bottom:8px">⚠️ 口令不存储、不可找回：忘记口令将无法恢复该备份包</p>
           </div>
           <button class="btn primary" data-act="gen">生成并下载</button>
-          <p class="tiny" style="margin-top:8px">备份包不包含云备份与 AI 接口的密钥，恢复后需重新填写</p>
+          <p class="tiny" style="margin-top:8px">仅加密备份包含个人记忆清单。云备份与 AI 接口的密钥需要重新填写。</p>
         </div>`;
       el.addEventListener('click', (e) => {
         const act = (e.target as HTMLElement).closest<HTMLElement>('[data-act]')?.dataset.act;
@@ -325,12 +325,12 @@ async function runRestore(source: File | string): Promise<void> {
     }
     // 第二步：校验（校验值 + schemaVersion + 口令）
     progress.update('校验备份文件…');
-    const { manifest, dump } = await parseSkbak(buf, password);
+    const { manifest, dump, memoryCount } = await parseSkbak(buf, password);
     const range = restoredEntryRange((dump.entries ?? []) as Entry[]);
     progress.close();
     const ok = await confirmDialog({
       title: '确认恢复此备份？',
-      message: `备份时点 ${fmtTime(manifest.generatedAt)} · 账单 ${manifest.counts.entries ?? 0} 条。当前数据将被完全替换（恢复前会自动创建快照，7 天内可撤销）。`,
+      message: `备份时点 ${fmtTime(manifest.generatedAt)} · 账单 ${manifest.counts.entries ?? 0} 条。当前数据将被完全替换。\n${memoryCount ? `个人记忆将替换为备份中的 ${memoryCount} 条。` : '备份中没有个人记忆，恢复后本机的记忆清单将清空。'}\n恢复前会自动创建快照，7 天内可撤销。`,
       okText: '恢复',
       danger: true,
     });
@@ -367,7 +367,7 @@ async function runUndoSnapshot(id: number): Promise<void> {
   try {
     const ok = await confirmDialog({
       title: '撤销到该快照？',
-      message: '当前全部数据将回滚到快照时点，之后记的账会丢失。',
+      message: '全部数据将回滚到快照时点。之后新增的账单、记录和个人记忆将丢失。',
       okText: '撤销',
       danger: true,
     });

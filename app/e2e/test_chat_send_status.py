@@ -70,6 +70,7 @@ def run(browser, width, height, theme, scale):
         expect(page.locator('[data-chat-cancelled]')).to_have_count(0)
         expect(page.locator('#life-chat-status')).to_be_empty()
         assert len(payloads) == 1 and 'image_url' in json.dumps(payloads[0])
+        assert '虚构第一问' not in json.dumps(payloads[0], ensure_ascii=False)
         # A disabled AI setting still asks once; cancelling keeps the original answer.
         set_life_ai_enabled(page, False)
         page.locator('[data-chat-regenerate]').click()

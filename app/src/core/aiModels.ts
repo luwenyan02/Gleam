@@ -20,6 +20,7 @@ export const AI_PROVIDERS: AiProvider[] = [
     id: 'dashscope', name: '阿里百炼', baseUrl: 'https://dashscope.aliyuncs.com/compatible-mode/v1',
     models: [
       { id: 'deepseek-v4.1-flash-1017', tier: 'recommended', availableOn: '2026-10-17', vision: true },
+      { id: 'qwen4-max', availableOn: '2026-12-07', vision: true, note: '支持联网搜索' },
       { id: 'qwen3.8-max-0902', availableOn: '2026-09-02', vision: true },
       { id: 'qwen3.8-flash', tier: 'recommended', availableOn: '2026-08-26', vision: true },
       { id: 'kimi-k3', availableOn: '2026-08-19', vision: true },
