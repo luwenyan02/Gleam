@@ -1,5 +1,24 @@
 # 构建与 GitHub 发布指南
 
+## v1.11.48 短语音记账时间修复（2026-12-08）
+
+[正式发布页](https://github.com/luwenyan02/Gleam/releases/tag/v1.11.48) · [源码提交](https://github.com/luwenyan02/Gleam/commit/078d6bcdef8b2c50e679d20ebb3ca38825667263) · [PR #19](https://github.com/luwenyan02/Gleam/pull/19) · [主分支 CI](https://github.com/luwenyan02/Gleam/actions/runs/48036251885)
+
+| 核对项 | 发布记录 |
+| --- | --- |
+| Git 标签与提交 | `v1.11.48` → `078d6bcdef8b2c50e679d20ebb3ca38825667263` |
+| Android | `com.gleam.shiguang`，`versionName 1.11.48`，`versionCode 11148` |
+| 签名与文件 | 原 F979 证书，`Gleam-v1.11.48.apk`（5,944,138 字节）及 `Gleam-v1.11.48.apk.sha256` |
+| APK SHA-256 | `51f417094eb9a7fde8c8d8df15d4c309aad96998620a82764fbca46393a33d03` |
+
+从发布页将两个附件下载到同一目录。在 macOS 上进入该目录，执行 `shasum -a 256 -c Gleam-v1.11.48.apk.sha256`。确认结果为 `Gleam-v1.11.48.apk: OK`，再核对安装包版本与[签名](#android-签名)。摘要或签名不符时停止安装。
+
+**升级前**请把加密 `.skbak` 备份另存到应用之外，确认文件可读取并保管好口令。云端签名的 v1.8.0／v1.8.1 无法直接覆盖安装，详见[签名兼容性](#android-签名)。
+
+**小米 14 的覆盖升级和短语音记账仍待验收。** 升级后核对账单、账户和生活记录，再按[交接记录中的三个例子](PROJECT_STATUS.md#短语音真机验收)检查短语音草稿的日期与时分。本次发布没有改变文字和截图记账的时间规则。
+
+后续版本请按[版本来源](#版本来源)、[发布前检查](#发布前检查)、[Android 签名](#android-签名)和 [GitHub 发布](#github-发布)执行。应用内更新见 [Android 应用内检查新版](#android-应用内检查新版)。下方各版本的授权、发布状态和验收结论仅适用于当时版本。
+
 ## v1.11.47 平台配置留存与历史会话整理（2026-11-09）
 
 用户已验收预览`c6f2b9c530124c4c3ded3f33059b39c2fc4ce66f`，明确授权合入main并打包发布，供小米14安装验证。版本1.11.47 / 11147，复用原F979证书，发布APK与SHA-256并设为latest，同时同步预览分支。
@@ -268,9 +287,11 @@ GitHub Actions 账户付款／额度阻塞尚未解除，本地构建和检查�
 
 ## Android 应用内检查新版
 
-入口为「我的 → 关于和帮助 → 关于拾光」。手册整理预览已移除设置中的重复入口；此前版本也可从「设置 → 关于拾光 → 检查新版」进入。仅 Android 提供，点击检查才访问 GitHub，不在启动时自动检查。
+Android 从「我的 → 关于和帮助 → 关于拾光」进入。点击检查时才访问 GitHub，启动时不会自动检查。
 
-仓库保持私有。用户在 GitHub 创建 Fine-grained personal access token，Repository access 只选择 `luwenyan02/Gleam`，Repository permissions 的 Contents 设为 Read-only（Metadata 按 GitHub 默认只读），并选择合适有效期。在 App 的「GitHub 访问设置」填入，点击「保存并验证」；过期后在此替换。不要把 Token 发到聊天、写入 APK 或加入 Git。Token 由 Android Keystore 加密，仅供原生更新通道读取，不包含在 `.skbak` 备份中。
+截至 2026-12-12，仓库公开，可直接从[正式发布页](https://github.com/luwenyan02/Gleam/releases/latest)下载附件。v1.11.48 的 [Android 更新插件](../app/android/app/src/main/java/com/gleam/shiguang/GleamUpdatePlugin.java)在应用内检查和下载时仍会读取只读 GitHub Token。
+
+使用应用内更新时，在 GitHub 创建有有效期的细粒度访问令牌，仅授予 `luwenyan02/Gleam` 所需的只读访问权限（Contents 只读，Metadata 保持默认只读）。在「GitHub 访问设置」中填入后点「保存并验证」。Token 由 Android Keystore 加密，仅供原生更新通道读取，备份不包含 Token。请勿通过聊天发送，也不要写入 APK 或提交到 Git。
 
 更新源为该仓库 `/releases/latest`，只使用正式 Release。每次发布递增 `package.json` 的三段版本（minor/patch 均小于 100，与现有 Android versionCode 规则一致），标签为 `vX.Y.Z`，并同时附上原 F979 证书签名的 `Gleam-vX.Y.Z.apk` 和 `Gleam-vX.Y.Z.apk.sha256`。校验文件使用 `sha256sum` 格式，文件名必须与 APK 一致；不能使用 CI 无签名包。先在草稿中上传完整附件，再将 Release 正式发布并设为 latest，避免用户检查时看到不完整附件。此说明不自动授权创建或改动 Release。
 
@@ -278,11 +299,13 @@ App 比较手机实际安装的 versionCode，只接受更高版本。关于页�
 
 关闭关于页后已开始的下载可继续。再次进入或重启后先检查本地包：重新核验大小、SHA-256、包名、版本与签名，通过后直接显示「更新」，无需联网或重新下载。未完成的任务先停止并清理半包；无可用包、文件损坏或目标版本已安装时回到「检查更新」，点击后才访问 GitHub。原生缓存同时原子保存不含凭据的版本及校验信息，缓存不能当作持久备份。
 
-真实私有 Token 下载、安装来源授权及覆盖安装仍需 Android 手机验收；浏览器模拟桥和 JVM 校验测试不能替代这一步。
+应用内检查、下载、授权安装和覆盖升级需要在 Android 真机上验证。浏览器模拟和 JVM 测试分别记录。
 
 通过 GitHub 维护源码与文档。仅在获得发布授权后交付最终合并提交对应的 Android 安装包；安装包与校验文件通过 GitHub Releases 分发，不进入源码历史。环境维护不会补发历史版本或调整历史 Release。
 
-当前正式版本为 **v1.11.1**（Android `versionCode` 为 `11101`），已合并 [PR #15](https://github.com/luwenyan02/Gleam/pull/15) 并完成用户手机覆盖安装验收。[正式 Release](https://github.com/luwenyan02/Gleam/releases/tag/v1.11.1) 与标签均对应 `e96e31b7de2a90adfcb5a8fd2b58e428956a8d39`，[最终普通 CI 38195964629](https://github.com/luwenyan02/Gleam/actions/runs/38195964629) 通过。发布文件沿用已验收原安装包，仅使用正式文件名，未重新构建。
+### 历史记录 · v1.11.1 与 v1.11.2
+
+2026-10-12 的正式版本为 **v1.11.1**（Android `versionCode` 为 `11101`），已合并 [PR #15](https://github.com/luwenyan02/Gleam/pull/15) 并完成用户手机覆盖安装验收。[正式 Release](https://github.com/luwenyan02/Gleam/releases/tag/v1.11.1) 与标签均对应 `e96e31b7de2a90adfcb5a8fd2b58e428956a8d39`，[最终普通 CI 38195964629](https://github.com/luwenyan02/Gleam/actions/runs/38195964629) 通过。发布文件沿用已验收原安装包，仅使用正式文件名，未重新构建。
 
 本版在 1.11.0 功能基础上加入升级旧网页缓存启动修复，保留账目、设置和安全存储。已有 API35/WebView124.0.6367.219 的合成验证与用户手机验收，不泛化为全部提供者。基线权限 PluginCall 恢复限制保持：授权流程被 Activity 重建打断后需主动重新发起语音。持续语音暂缓；当前云开发环境规范化任务只授权草稿 PR 与验证，不包含合并、签名或发布。状态与交接见 [PROJECT_STATUS.md](PROJECT_STATUS.md)。
 
@@ -290,9 +313,7 @@ App 比较手机实际安装的 versionCode，只接受更高版本。关于页�
 
 历史 v1.8.0／v1.8.1 使用不同的云端签名，当前原本地证书无法直接覆盖；安装前须保留应用之外的可用加密备份。同一本地签名系列也应保留备份；单次手机验收不保证所有系统、输入法、无障碍及恢复组合均已验证。自动化使用模拟请求，未调用真实语音服务。
 
-以下为后续获授权发布时的一般流程，不自动授权云任务读取签名材料、签包或修改 Release。
-
-## v1.11.4 当前构建授权（2026-10-17）
+## v1.11.4 构建授权记录（2026-10-17）
 
 用户已验收云端预览 `1f6f3f160978f38d0da26ccb32b9645c40409953`，授权合并到 main 并生成 `1.11.4` / `11104` 安装包。使用最终 main 的完整 CI 产物，继续核对原 F979 证书、版本、网页资源一致性和校验和；不替换签名，不改动历史 Release。签名前须确认原 keystore 已安全提供，不能将无签名 CI 产物当作可安装包交付。Android 手机安装和真实 QQ 收件仍待验证，网页验收不替代手机验收。
 
@@ -369,17 +390,17 @@ npm run build:android
 npm run verify:apk -- /absolute/path/to/Gleam-vX.Y.Z.apk
 ```
 
-这只证明构建产物一致，不代表完成设备验收。当前证书不能覆盖云端 v1.8.0／v1.8.1；输入法、返回手势、读屏、启动和备份恢复仍须在真实设备验证。没有设备时仅提供明确标记的候选包，并列出未验证项，不宣布正式验收通过。
+以上核验覆盖构建产物。输入法、返回手势、读屏、启动和备份恢复仍须在真实设备上验证。发布说明应逐项注明未完成的验收，正式发布与真机验收分开记录。
 
 ## GitHub 发布
 
-1. 完成适用测试、浏览器验收与敏感信息检查，更新文档与验证记录，再将本轮分支合入 `main`。核对远端 `main` 的最终提交及该提交的 GitHub CI；合并后的相关检查须重跑，不能用旧提交的通过结果代替。
-2. 从同一最终提交执行 `npm run build:android`，将核验通过的 APK 保存为项目根目录 `release/Gleam-vX.Y.Z.apk`（`release/` 被 Git 忽略），生成对应 SHA-256 校验文件。签名材料只能留在受控构建环境中，不得上传为 Release 附件。
-3. 核对版本标签与 `package.json` 一致，并指向构建所用的最终提交。创建对应 GitHub Release，只附本轮 APK 与校验文件；发布说明列出源码提交、已运行检查、升级备份提示和仍待验证的项目。
-4. 若真机验收未完成，Release 标题与说明明确写“候选版”，并设为预发布；不得宣布正式验收通过。未完成或受阻的检查如实列出，不复用历史测试数量。
-5. 上传后核对 Release 标签、附件名称与大小，并下载附件复核 SHA-256，确认与本地已核验产物一致后再提供下载链接。候选预发布不保证出现在 GitHub 的 `/releases/latest`，交付时使用已验证的具体 Release 链接。
+以下流程适用于已获授权的 Android 版本发布，遵循 [AGENTS.md](../AGENTS.md) 的 Android 发布约定。仅更新文档或同步分支时，保留现有标签、安装包和 Release。
 
-当前 `.github/workflows/ci.yml` 运行网页、完整浏览器、精确历史资源升级诊断与 Android 单元测试，并在显式测试开关下生成无签名 APK 和同次网页资源。签名资料不进入 CI；受控本地环境对最终 main 的 CI 产物核对提交/树、版本、每个网页资源后再用原证书签名，复核唯一证书、对齐、原始条目不变及敏感信息。CI 通过不等于手机验收。另行妥善保存已交付安装包的本地副本。
+1. 确认发布范围，更新版本与文档，完成适用测试、浏览器验收和敏感信息检查。合入 `main` 后核对最终提交及该提交的[完整 CI](../.github/workflows/ci.yml)，分别记录 PR 和主分支的检查结果。
+2. 在受控环境中核对最终提交的无签名 APK 和同一次 CI 构建的网页资源，用原证书签名。如从源码构建，按[Android 签名](#android-签名)执行。检查版本、唯一签名者、对齐和网页资源一致性。CI 不保管签名材料，无签名包仅供诊断。
+3. 将核验通过的 APK 保存到已被 Git 忽略的 `release/Gleam-vX.Y.Z.apk`。在该目录生成同名 `.sha256` 文件，校验文件中的路径仅使用 APK 文件名。确认标签与 `app/package.json` 一致且指向构建提交。
+4. 在 Release 草稿中上传 APK 和校验文件，写明源码提交、已完成的检查、阻塞项、升级前备份提示及待验收设备。核对附件名称和大小，重新下载两个附件并复核摘要，确保内容与本地已验证的文件一致。
+5. 按现行 Android 发布约定，默认将已核验版本正式发布并设为 Latest，核对 [最新正式版](https://github.com/luwenyan02/Gleam/releases/latest) 的标签和两个附件。真机验收尚未完成时，在说明中明确列出待验项。若另有仅预发布的要求，提供对应版本链接，应用内检查不会发现预发布版。
 
 ## 功能边界
 
