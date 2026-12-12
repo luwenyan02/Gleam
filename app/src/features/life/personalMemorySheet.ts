@@ -20,6 +20,7 @@ interface MemorySheetOptions {
 
 const switches = [
   { key: 'life.autoRemember', title: '自动记忆', hint: '在本机从你的聊天原话中提取并保存偏好。' },
+  { key: 'life.autoDiary', title: '自动写日记', hint: '把你在聊天中说到的经历，以原话存为「聊天随记」。' },
   { key: 'life.autoRecall', title: '自动使用', hint: '发送文字时，将一条相关记忆随问题发给你配置的 AI。' },
 ] as const;
 

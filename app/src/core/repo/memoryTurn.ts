@@ -20,9 +20,20 @@ function terms(text: string): Set<string> {
   return result;
 }
 
+// “我叫什么名字”“我喜欢喝什么”缺少和已保存内容重合的实词，只匹配明确询问自己的句式。
+function askedAboutSelf(prompt: string, text: string): boolean {
+  const question = prompt.trim().replace(/^(?:你还记得|你记得|你知道|还记得|记得)/u, '').replace(/[吗呢呀啊？?。！!\s]+$/u, '');
+  const fact = text.replace(/^请?记住[，,：:\s]*/u, '');
+  if (/^我(?:叫什么(?:名字)?|的名字是什么)$/u.test(question)) return /^(?:我叫|叫我|我的名字是)/u.test(fact);
+  const match = /^我(?:最)?喜欢([吃喝听看])?什么$/u.exec(question);
+  if (!match) return false;
+  const pref = /^我(?:平时|一般|通常|一直)?(?:最|很|特别|比较|非常)?(?:喜欢|爱|偏爱)(.*)/u.exec(fact);
+  return !!pref && (!match[1] || pref[1].startsWith(match[1]));
+}
+
 function scored(items: PersonalMemory[], prompt: string) {
   const topic = terms(prompt);
-  return items.map(item => ({ item, score: [...terms(item.text)].filter(word => topic.has(word)).length }))
+  return items.map(item => ({ item, score: askedAboutSelf(prompt, item.text) ? 1000 : [...terms(item.text)].filter(word => topic.has(word)).length }))
     .sort((a,b) => b.score - a.score || b.item.updatedAt - a.item.updatedAt);
 }
 export function rankMemories(items: PersonalMemory[], prompt: string): PersonalMemory[] {
@@ -36,10 +47,17 @@ export function grantMemoryTurn(item: PersonalMemory, question: string, destinat
   return grant;
 }
 
+export function recallTopic(question: string): string | undefined {
+  // 只放宽建议类问题开头的礼貌用语。敏感内容、拒绝、翻译、写作等仍需整轮拦截。
+  const topic = question.trim().replace(/^(?:请|帮我|请帮我|能不能帮我)(?=推荐|建议|挑选|选一)/u, '');
+  return withoutPersonalContext(topic) ? undefined : topic;
+}
+
 export async function automaticMemoryTurn(question: string, destination: Destination): Promise<MemoryTurn | undefined> {
-  if (withoutPersonalContext(question) || await getSetting('life.autoRecall') !== true) return;
+  const topic = recallTopic(question);
+  if (!topic || await getSetting('life.autoRecall') !== true) return;
   const items = (await listPersonalMemories()).filter(m => !withoutPersonalContext(m.text));
-  const hit = scored(items, question)[0];
+  const hit = scored(items, topic)[0];
   if (hit?.score) return grantMemoryTurn(hit.item, question, destination, true);
 }
 

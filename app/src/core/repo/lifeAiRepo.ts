@@ -172,7 +172,8 @@ export async function continueLifeChat(input: LifeAiInput): Promise<LifeChatTurn
     if (photos.length && turns.at(-1)?.role !== 'user') turns.push({ role: 'user', content: '（一张照片）' });
     let search: ChatWebSearch | undefined;
     const reply = await requestAiChat({
-      onDelta: input.onDelta,
+      // 含记忆的流式回复可能复述私人内容。保留流式协议，但通过最终有效性检查后才交给会话显示和落盘。
+      onDelta: memory && input.onDelta ? () => {} : input.onDelta,
       // 账本摘要及含账本分析的上下文不交给搜索工具，不扩大财务数据使用范围。
       ...(!memory && !ledgerReview && !recent.some(message => message.ledgerAnalysis) ? { onSearch: (state: ChatWebSearch) => {
         search = state; input.onSearch?.(state);

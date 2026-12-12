@@ -42,11 +42,16 @@ def run(page, width):
     close = page.locator('[data-memory-close]')
     messages = page.locator('#life-chat-messages')
 
-    def send(turn, text, *, remembered=False):
+    def send(turn, text, *, remembered=False, cancel_pick=False):
         if turn > 1:
             page.locator('[data-chat-start]').click()
             expect(messages.locator('.chat-welcome')).to_be_visible()
         assert len(payloads) == turn - 1, '本机记忆管理和新建会话不能调用 AI'
+        if cancel_pick:
+            memory.click()
+            page.locator('[data-memory-pick]').click()
+            page.locator('[data-chat-unpick]').click()
+            expect(page.locator('[data-chat-unpick]')).to_be_hidden()
         page.locator('#life-chat-input').fill(text)
         page.locator('[data-life-chat-send]').click()
         expect(messages.locator('[data-chat-regenerate]')).to_be_enabled()
@@ -80,7 +85,8 @@ def run(page, width):
     expect(remember).to_have_attribute('aria-checked', 'false')
     close.click()
     send(2, '我喜欢每天在河边慢跑。')
-    send(3, QUESTION, remembered=True)
+    send(3, QUESTION, cancel_pick=True)
+    send(4, QUESTION, remembered=True)
 
     memory.click()
     expect(items).to_have_text([FACT])
@@ -88,7 +94,7 @@ def run(page, width):
     recall.click()
     expect(recall).to_have_attribute('aria-checked', 'false')
     close.click()
-    send(4, QUESTION)
+    send(5, QUESTION)
 
     # 再次开启自动使用，取消删除保留记忆，确认删除后同题也不能带入。
     memory.click()
@@ -103,9 +109,9 @@ def run(page, width):
     page.locator('#dialog-scrim [data-act="ok"]').click()
     expect(page.locator('[data-memory-count]')).to_have_text('还没有记忆')
     close.click()
-    send(5, QUESTION)
+    send(6, QUESTION)
     assert not any(row['key'] == 'life.personalMemories' for row in read_rows(page, 'settings'))
-    assert len(payloads) == 5 and not errors, errors
+    assert len(payloads) == 6 and not errors, errors
 
 
 if __name__ == '__main__':

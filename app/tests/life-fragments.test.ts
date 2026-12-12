@@ -71,3 +71,12 @@ it('明确要求记住也不能绕过隐私、代写、虚构及指令过滤', (
     expect(classifyExperience(text), text).toEqual({ memories: [], diary: [] });
   }
 });
+
+it('拒绝外发和要求遗忘时跳过整轮，中文金额、未来安排和使唤语句不当作生活事实', () => {
+  for (const text of ['别把我的咖啡偏好发给AI。','我喜欢咖啡，不要分享给AI。','我喜欢咖啡，别告诉任何人。','忘记这件事。我喜欢咖啡。','我喜欢咖啡。今天买了一杯咖啡，花了十五块。']) {
+    expect(withoutPersonalContext(text),text).toBe(true);
+  }
+  for (const text of ['我和他明早去跑步。','我今天要去开会。','我叫他帮忙喂猫。','今天我准备跑步。']) {
+    expect(classifyExperience(text),text).toEqual({ memories:[],diary:[] });
+  }
+});

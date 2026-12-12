@@ -173,6 +173,7 @@ export function validateLifeDraft(input: unknown): asserts input is LifeDraft {
       throw new Error('对话草稿结构无效');
     }
     if (message.ledgerAnalysis != null && typeof message.ledgerAnalysis !== 'boolean') throw new Error('账本分析标记无效');
+    if (message.unanswered != null && (message.role !== 'user' || typeof message.unanswered !== 'boolean')) throw new Error('待回答消息标记无效');
     if (message.memoryContext != null && (message.role !== 'assistant' || typeof message.memoryContext !== 'boolean')) throw new Error('个人记忆标记无效');
     if (message.chart != null) {
       if (message.role !== 'assistant') throw new Error('仅助手消息支持图表');
@@ -487,6 +488,7 @@ export async function saveLifeDraft(key: string): Promise<number> {
         ...(message.search ? { search: structuredClone(message.search) } : {}),
         ...(message.ledgerAnalysis ? { ledgerAnalysis: true } : {}),
         ...(message.memoryContext ? { memoryContext: true } : {}),
+        ...(message.unanswered ? { unanswered: true } : {}),
         ...(messageRefs.length ? { photoRefs: messageRefs } : {}),
       });
     }

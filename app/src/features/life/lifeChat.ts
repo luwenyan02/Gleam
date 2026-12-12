@@ -1,5 +1,6 @@
-import { grantMemoryTurn } from '../../core/repo/memoryTurn';
-import { withoutPersonalContext } from '../../core/lifeFragments';
+import { openMomentDiary } from './momentDiary';
+import { grantMemoryTurn, recallTopic } from '../../core/repo/memoryTurn';
+import { lifeFragments } from '../../core/lifeFragments';
 import type { PersonalMemory } from '../../core/repo/personalMemoryRepo';
 import { openPersonalMemorySheet } from './personalMemorySheet';
 import { esc } from '../../core/esc';
@@ -225,13 +226,20 @@ function renderChat(host: HTMLElement, launch: Launch): void {
   const input = host.querySelector<HTMLTextAreaElement>('#life-chat-input')!;
   input.value = draft.pendingReply ?? '';
   let selectedMemory: PersonalMemory | undefined;
+  let skipRecallOnce = false;
   const selected = host.querySelector<HTMLButtonElement>('[data-chat-unpick]')!;
   function chooseMemory(item?: PersonalMemory): void {
     selectedMemory = item;
+    if (item) skipRecallOnce = false;
     selected.hidden = !item;
     selected.querySelector('span')!.textContent = item ? '本次参考 · ' + item.text : '';
   }
-  selected.onclick = () => { chooseMemory(); input.focus(); };
+  selected.onclick = () => {
+    chooseMemory();
+    skipRecallOnce = true;
+    showToast('下一条消息不使用记忆');
+    input.focus();
+  };
   host.querySelector('[data-chat-memory]')!.addEventListener('click', () => {
     if (disposed || sending || voiceOpen || sourceState !== 'ready') return;
     openPersonalMemorySheet({
@@ -310,7 +318,7 @@ function renderChat(host: HTMLElement, launch: Launch): void {
     cancelReplyPaint();
     const scrollTop = messagesEl.scrollTop;
     const nearBottom = messagesEl.scrollHeight - messagesEl.scrollTop - messagesEl.clientHeight < 100;
-    const welcome = !draft.messages.length ? `<section class="chat-welcome"><div class="chat-welcome-heading"><div class="chat-emblem" aria-hidden="true">${chatIcon('spark')}</div><div><div class="chat-eyebrow">一处随时能坐坐的地方</div><h3>你好，我是拾光</h3></div></div><p>今天有什么小事，或突然冒出的想法？<br>可以一起琢磨，也可以只是聊聊。</p><div class="chat-starters"><button data-chat-prompt="今天有件小事，想和你聊聊。"><i>${chatIcon('chat')}</i>聊聊今天</button><button data-chat-prompt="我有一个想法，想请你帮我一起想想。"><i>${chatIcon('idea')}</i>帮我想想</button><button data-chat-prompt="我有个问题，想请你解释一下："><i>${chatIcon('question')}</i>解答问题</button><button data-chat-prompt="帮我分析一下我这个月的消费情况。"><i>${chatIcon('ledger')}</i>分析消费</button></div></section>` : '';
+    const welcome = !draft.messages.length ? `<section class="chat-welcome"><div class="chat-welcome-heading"><div class="chat-emblem" aria-hidden="true">${chatIcon('spark')}</div><div><div class="chat-eyebrow">一处随时能坐坐的地方</div><h3>你好，我是拾光</h3></div></div><p>今天有什么小事，或突然冒出的想法？<br>可以一起琢磨，也可以只是聊聊。</p><div class="chat-starters"><button data-chat-prompt="今天有件小事，想和你聊聊。"><i>${chatIcon('chat')}</i>聊聊今天</button><button data-chat-prompt="我有一个想法，想请你帮我一起想想。"><i>${chatIcon('idea')}</i>帮我想想</button><button data-chat-prompt="我有个问题，想请你解释一下："><i>${chatIcon('question')}</i>解答问题</button><button data-chat-prompt="帮我分析一下我这个月的消费情况。"><i>${chatIcon('ledger')}</i>分析消费</button></div><p class="chat-auto-note">默认在本机记住偏好、写下经历。发送文字时可附一条相关记忆，在下方「记忆」中调整。</p></section>` : '';
     const messages = draft.messages.map((message, index) => {
       const sources = [...(message.photos ?? []).map(photo => ({ src: photo.dataUrl || messagePhotoUrls.get(photo.attachmentId!), ref: photo.attachmentId })), ...(message.photoRefs ?? []).map(ref => ({ src: messagePhotoUrls.get(ref), ref }))];
       const chart = messageChart(message);
@@ -326,6 +334,30 @@ function renderChat(host: HTMLElement, launch: Launch): void {
     const proposalStale = !!draft.summaryProposal && (draft.summaryProposal.sourceMessageCount < draft.messages.length || draft.photos.length > 0);
     const card = !summaryCardHidden && (readyToSummarize || draft.summaryProposal) ? `<section class="life-summary-card"><strong>${proposalStale ? '已有建议稿，对话已有新内容' : draft.summaryProposal ? '已有一版建议稿' : '已经有一个值得留下的片段了'}</strong><p>${proposalStale ? '建议稿不会自动覆盖你的修改；需要时可手动重新整理。' : '想把这段话整理成一条记录吗？'}</p><div><button class="btn primary" data-life-chat-summary>${draft.summaryProposal ? '查看建议稿' : '生成记录'}</button><button class="btn ghost" data-life-chat-continue>再聊聊</button></div></section>` : '';
     messagesEl.innerHTML = `${welcome}${messages}${streamedReply ? `<article class="life-chat-bubble assistant ${sending ? 'chat-streaming' : 'chat-incomplete'}" aria-label="${sending ? '正在回复' : '未完成的回复'}"><div class="chat-speaker"><i aria-hidden="true">${chatIcon('spark')}</i>拾光 AI</div><div class="chat-message-content"><div class="chat-message-text">${renderChatText(sending ? streamingReplyText(streamedReply) : streamedReply)}</div></div>${!sending ? `<div class="chat-message-actions"><button data-chat-copy="incomplete" aria-label="复制未完成的回复" title="复制">${chatIcon('copy')}</button></div>` : ''}</article>` : ''}${card}`;
+    if (!sending && !voiceOpen && sourceState === 'ready' && !draft.aiExcluded && !existing?.aiExcluded) {
+      const fragments = lifeFragments(draft.messages);
+      if (fragments.length) {
+        const count = draft.messages.length;
+        const last = draft.messages.at(-1);
+        const button = document.createElement('button');
+        button.className = 'chat-fragments';
+        button.dataset.chatFragments = '';
+        button.innerHTML = chatIcon('bookmark') + '查看 ' + fragments.length + ' 个生活片段';
+        button.onclick = () => {
+          const isValid = () => !disposed && !saved && isCurrentSession() && !sending && !voiceOpen
+            && sourceState === 'ready' && !draft.aiExcluded && !existing?.aiExcluded
+            && draft.messages.length === count && draft.messages.at(-1) === last;
+          if (!isValid()) return;
+          openMomentDiary({
+            fragments, occurredAt: last?.repliedAt ?? draft.occurredAt ?? Date.now(), draftOwner: draft,
+            isValid, noteId: draft.noteId, sourceUpdatedAt: draft.sourceUpdatedAt,
+            onRemember: text => openPersonalMemorySheet({ initialText: text }),
+            onSaved: () => showToast('日记已保存到拾光'),
+          });
+        };
+        messagesEl.append(button);
+      }
+    }
     streamBubble = messagesEl.querySelector<HTMLElement>('.chat-streaming,.chat-incomplete') ?? undefined;
     paintedReply = streamedReply;
     // 尾行保留操作区宽度，按钮在气泡内右对齐，不再单独占据气泡外的一行。
@@ -557,7 +589,7 @@ function renderChat(host: HTMLElement, launch: Launch): void {
     if (draft.aiExcluded || existing?.aiExcluded) { status('这条记录已排除 AI，不能发送对话。'); return; }
     const text = input.value.trim() || '（一张照片）';
     const photos = draft.photos.map(photo => ({ ...photo }));
-    draft.messages.push({ role: 'user', content: text, photos: photos.length ? photos : undefined });
+    draft.messages.push({ role: 'user', content: text, unanswered: true, photos: photos.length ? photos : undefined });
     draft.photos = [];
     input.value = '';
     resizeInput();
@@ -574,7 +606,7 @@ function renderChat(host: HTMLElement, launch: Launch): void {
   async function sendLedgerFollowup(question: string, scope: LifeLedgerScope): Promise<void> {
     if (sending || voiceOpen || disposed || draft.aiExcluded || existing?.aiExcluded) return;
     const messageIndex = draft.messages.length;
-    draft.messages.push({ role: 'user', content: question });
+    draft.messages.push({ role: 'user', content: question, unanswered: true });
     ledgerScopes.set(messageIndex, { ...scope });
     failedMessageIndex = undefined;
     readyToSummarize = false; summaryCardHidden = false;
@@ -622,11 +654,12 @@ function renderChat(host: HTMLElement, launch: Launch): void {
       // 前台文字发送已确认后，让出低优先级的语音排版请求。
       voiceLayouts.cancel();
       const question = draft.messages[messageIndex].content;
-      const memoryGrant = captureAt && selectedMemory && !ledger && !photos.length && !withoutPersonalContext(question)
+      const memoryGrant = captureAt && selectedMemory && !ledger && !photos.length && recallTopic(question)
         ? grantMemoryTurn(selectedMemory, question, expectedDestination) : undefined;
-      if (captureAt) chooseMemory();
+      const skipRecall = skipRecallOnce || !!selectedMemory;
+      if (captureAt) { chooseMemory(); skipRecallOnce = false; }
       const task = startChatReply(draft, messageIndex, regenerate, {
-        captureAt, memoryGrant,
+        captureAt, memoryGrant, skipRecall,
         photos: ledger ? [] : photos, ledgerGrant: ledger ? ledger.ledgerGrant : undefined,
         expectedDestination, ledgerAnalysis: !!ledger, ledgerReview: ledger ? ledger.review : undefined,
       });

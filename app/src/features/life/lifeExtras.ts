@@ -18,7 +18,7 @@ export async function openLifeAiControls(): Promise<void> {
       <label class="life-ai-toggle"><span>启用生活 AI</span><input type="checkbox" role="switch" id="life-ai-enabled" ${enabled ? 'checked' : ''}></label>
       <div class="life-ai-privacy">
         <div class="life-ai-privacy-copy">
-          <p>${iconHtml('ic-lock', 16)}<span><strong>本机保存：</strong>默认从聊天原话中记住偏好。</span></p>
+          <p>${iconHtml('ic-lock', 16)}<span><strong>本机保存：</strong>默认从聊天原话中记住偏好并把经历写成日记。</span></p>
           <p>${iconHtml('ic-cloud', 16)}<span><strong>按需发送：</strong>聊天和本轮附件、通话中的声音发给你配置的 AI 服务。纯文字提问默认可附一条相关记忆。</span></p>
           <p>${iconHtml('ic-eye', 16)}<span><strong>隐私确认：</strong>在整理记录、生成周刊、分析账单数据前，需确认发送内容。</span></p>
         </div>

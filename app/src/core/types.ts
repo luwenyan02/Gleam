@@ -330,6 +330,8 @@ export interface LifeChatMessage {
   ledgerAnalysis?: boolean;
   /** 此回复曾引用本机个人记忆，后续普通上下文不自动重发。 */
   memoryContext?: boolean;
+  /** 仍未得到回复的本机问题。不能默认为新一轮已同意发送的历史。 */
+  unanswered?: boolean;
   /** AI 回复完成的时间点；旧消息和语音转写可缺省。 */
   repliedAt?: number;
   search?: ChatWebSearch;

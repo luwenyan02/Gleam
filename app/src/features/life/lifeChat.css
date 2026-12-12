@@ -190,3 +190,7 @@
 .chat-memory-pick b{font-size:20px;font-weight:400}
 @media(max-width:390px){.chat-compose-tools{gap:2px}.chat-compose-tools>button{padding-inline:4px}}
 @media(max-width:343px){.chat-compose-tools>button svg{display:none}.chat-compose-tools .btn svg{display:block}}
+.chat-fragments{display:inline-flex;align-items:center;align-self:flex-start;gap:6px;margin:4px 0 8px;padding:0 14px;min-height:44px;font-size:14px;line-height:1.5;font-weight:500;border:1px solid var(--border);border-radius:22px;background:var(--surface);color:var(--fg)}
+.chat-fragments svg{width:16px;height:16px;color:var(--primary)}
+.life-chat:has(.voice-dock-open) .chat-fragments{display:none}
+.chat-welcome .chat-auto-note{margin-top:14px;line-height:1.65;text-wrap:pretty}

@@ -89,3 +89,22 @@ it('只有相关记忆会在用户发出新消息时自动带入，忽略通用�
   expect(ai).not.toHaveBeenCalled();
   await deletePersonalMemory(m);
 });
+
+it('新聊天问到个人偏好、称呼或寻求建议时按含义匹配，不凭泛泛的动词引用', async () => {
+  const fact = '我喜欢喝无糖拿铁。';
+  const name = '我叫小满。';
+  await savePersonalMemory(fact);
+  await savePersonalMemory(name);
+  for (const [question, answer] of [
+    ['你还记得我喜欢喝什么吗？', fact],
+    ['我叫什么名字？', name],
+    ['帮我推荐一款拿铁。', fact],
+  ]) {
+    const grant = await automaticMemoryTurn(question,dest);
+    expect(grant,question).toBeDefined();
+    await continueLifeChat({...input,messages:[{role:'user',content:question}],memoryGrant:grant});
+    expect(JSON.stringify(ai.mock.calls.at(-1)![0].messages)).toContain(answer);
+  }
+  expect(await automaticMemoryTurn('帮我写一段关于拿铁的广告词。',dest)).toBeUndefined();
+  expect(await automaticMemoryTurn('你还记得我喜欢看什么电影吗？',dest)).toBeUndefined();
+});

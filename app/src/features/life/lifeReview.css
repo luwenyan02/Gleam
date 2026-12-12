@@ -1,0 +1,27 @@
+#sp-life-review{--lr-ink:color-mix(in srgb,var(--primary) 78%,var(--fg))}
+.lr-controls{position:sticky;top:0;background:var(--bg);z-index:1}
+.lr-modes{width:100%;display:grid;grid-template-columns:repeat(3,minmax(0,1fr))}
+.lr-modes button{padding:6px 2px;font-size:var(--text-body)}
+.lr-modes button.active{color:var(--lr-ink)}
+.lr-nav{display:flex;justify-content:space-between;align-items:center;gap:10px;min-height:60px}
+.lr-nav .icon-btn{background:none;border:0}
+.lr-nav .icon-btn:disabled{opacity:.35}
+.lr-nav [data-lr-period],.lr-nav [data-lr-date]{display:flex;gap:8px;align-items:center;justify-content:center;margin:auto;min-height:44px;font-size:calc(16px * var(--seed-type));font-weight:600}
+.lr-nav [data-lr-period] .ic{color:var(--muted)}
+.lr-overview{border:0;background:linear-gradient(110deg,var(--accent-soft),var(--gold-soft));margin-bottom:6px}
+.lr-overview h3{font-size:calc(20px * var(--seed-type));margin-bottom:4px}
+.lr-topic{display:flex;align-items:center;gap:8px;margin-top:12px;font-size:var(--text-body);overflow-wrap:anywhere}
+.lr-topic .ic{color:var(--lr-ink);flex:none}
+.lr-heading{display:flex;align-items:center;justify-content:space-between;gap:6px;min-height:46px}
+.lr-heading h3{font-size:var(--text-body);font-weight:600}
+.lr-heading button{color:var(--lr-ink);min-height:44px;font-size:var(--text-meta);font-weight:550}
+.lr-list{padding:2px var(--pad)}
+.lr-item{display:block;width:100%;position:relative;min-height:44px;padding:14px 20px 14px 0;text-align:left;font-size:var(--text-body);overflow-wrap:anywhere;scroll-margin-top:122px}
+.lr-item+.lr-item{border-top:1px solid var(--border)}
+.lr-item>.ic{position:absolute;top:50%;right:0;transform:translateY(-50%);color:var(--faint)}
+.lr-meta{display:block;font-size:var(--text-meta);color:var(--lr-ink);font-weight:550}
+.lr-item strong,.lr-text{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;margin-top:4px}
+.lr-text{line-height:1.65}
+.lr-item strong+.lr-text{font-size:calc(14px * var(--seed-type));color:var(--muted)}
+.lr-empty{display:grid;justify-items:center;text-align:center;gap:14px;padding:34px 14px;color:var(--muted)}
+.lr-empty .ic{color:var(--lr-ink)}
