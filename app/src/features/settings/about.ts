@@ -44,12 +44,12 @@ export function openAbout(info: AppVersionInfo): void {
             </section>
             <button class="btn" data-update-cancel hidden>取消操作</button>
             <details data-update-config><summary>GitHub 访问设置</summary>
-              <p class="sub">更新来源：luwenyan02/Gleam 的正式 Release。</p>
+              <p class="sub">直接检查拾光的公开正式版即可。访问受限时可选填只读 Token。</p>
               <label for="update-token">只读 GitHub Token</label>
               <div class="about-token-input"><input id="update-token" type="password" autocomplete="off" autocapitalize="none" spellcheck="false" maxlength="255" placeholder="点击右侧粘贴" readonly disabled><button class="btn secondary" type="button" data-update-paste disabled>粘贴</button></div>
               <div class="about-token-actions"><button class="btn primary" data-update-save disabled>保存并验证</button><button class="btn secondary" data-update-clear hidden>移除 Token</button></div>
             </details>
-          </div>` : ''}
+          </div>` : '<a class="btn neutral" href="https://github.com/luwenyan02/Gleam/releases/latest" target="_blank" rel="noopener noreferrer">查看 Android 正式版</a>'}
         </div>`;
       el.querySelector('[data-update-close]')!.addEventListener('click', closeSheet, { signal: events.signal });
       if (!android) return;
@@ -60,7 +60,7 @@ export function openAbout(info: AppVersionInfo): void {
         if (!alive) return;
         const downloading = busy && operation === 'download';
         const main = find<HTMLButtonElement>('action');
-        main.disabled = busy || !ready || (!hasToken && action !== 'install');
+        main.disabled = busy || !ready;
         main.setAttribute('aria-busy', String(busy));
         main.dataset.updateState = downloading ? 'downloading' : action;
         main.classList.toggle('downloading', downloading);
@@ -79,7 +79,7 @@ export function openAbout(info: AppVersionInfo): void {
         find('clear').hidden = !hasToken;
         find('cancel').hidden = !busy || operation === 'restore' || operation === 'install';
         find('release').hidden = !update?.available;
-        find<HTMLButtonElement>('recheck').disabled = busy || !hasToken;
+        find<HTMLButtonElement>('recheck').disabled = busy || !ready;
         token.placeholder = hasToken ? '已保存，可粘贴替换' : '点击右侧粘贴';
       };
       const reset = () => { action = 'check'; update = undefined; progress = 0; };
@@ -123,11 +123,11 @@ export function openAbout(info: AppVersionInfo): void {
       find('clear').addEventListener('click', () => void run('config', '正在移除 Token…', async id => {
         await appUpdate.clearToken({ requestId: id });
         if (!alive) return;
-        token.value = ''; hasToken = false; reset(); status('Token 已移除');
+        token.value = ''; hasToken = false; reset(); status('Token 已移除，可以直接检查更新');
       }), { signal: events.signal });
-      find('recheck').addEventListener('click', () => { if (hasToken) void check(); }, { signal: events.signal });
+      find('recheck').addEventListener('click', () => void check(), { signal: events.signal });
       find('action').addEventListener('click', () => {
-        if (busy || (!hasToken && action !== 'install')) return;
+        if (busy || !ready) return;
         if (action === 'check') { void check(); return; }
         if (action === 'install') {
           void run('install', '正在打开系统安装界面…', async id => {
@@ -172,9 +172,8 @@ export function openAbout(info: AppVersionInfo): void {
           if (!alive) return;
           if (restored.downloaded === true) acceptRelease(restored, true);
           else reset();
-          find<HTMLDetailsElement>('config').open = !hasToken && action !== 'install';
           status(action === 'install' ? '安装包已就绪，点击“更新”安装新版'
-            : configurationError ? updateError(configurationError) : hasToken ? '' : '请先配置只读 GitHub Token');
+            : configurationError ? updateError(configurationError) : '');
         } catch (error) { status(updateError(error)); }
         finally { ready = true; busy = false; operation = undefined; sync(); }
       })();

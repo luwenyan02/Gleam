@@ -289,9 +289,9 @@ GitHub Actions 账户付款／额度阻塞尚未解除，本地构建和检查�
 
 Android 从「我的 → 关于和帮助 → 关于拾光」进入。点击检查时才访问 GitHub，启动时不会自动检查。
 
-截至 2026-12-12，仓库公开，可直接从[正式发布页](https://github.com/luwenyan02/Gleam/releases/latest)下载附件。v1.11.48 的 [Android 更新插件](../app/android/app/src/main/java/com/gleam/shiguang/GleamUpdatePlugin.java)在应用内检查和下载时仍会读取只读 GitHub Token。
+截至 2026-12-12，仓库公开，可直接从[正式发布页](https://github.com/luwenyan02/Gleam/releases/latest)下载附件。已发布的 [v1.11.48 更新插件](https://github.com/luwenyan02/Gleam/blob/v1.11.48/app/android/app/src/main/java/com/gleam/shiguang/GleamUpdatePlugin.java)在应用内检查和下载时仍要求只读 GitHub Token。自 v1.11.49 预览代码起，可匿名检查和下载公开正式版。已保存的 Token 仍可使用，遇到过期提示可移除后重试。PWA 可从关于页打开正式发布页。
 
-使用应用内更新时，在 GitHub 创建有有效期的细粒度访问令牌，仅授予 `luwenyan02/Gleam` 所需的只读访问权限（Contents 只读，Metadata 保持默认只读）。在「GitHub 访问设置」中填入后点「保存并验证」。Token 由 Android Keystore 加密，仅供原生更新通道读取，备份不包含 Token。请勿通过聊天发送，也不要写入 APK 或提交到 Git。
+如需凭据，在 GitHub 创建有有效期的细粒度访问令牌，仅授予 `luwenyan02/Gleam` 所需的只读访问权限（Contents 只读，Metadata 保持默认只读）。在「GitHub 访问设置」中填入后点「保存并验证」。Token 由 Android Keystore 加密，仅供原生更新通道读取，备份不包含 Token。请勿通过聊天发送，也不要写入 APK 或提交到 Git。
 
 更新源为该仓库 `/releases/latest`，只使用正式 Release。每次发布递增 `package.json` 的三段版本（minor/patch 均小于 100，与现有 Android versionCode 规则一致），标签为 `vX.Y.Z`，并同时附上原 F979 证书签名的 `Gleam-vX.Y.Z.apk` 和 `Gleam-vX.Y.Z.apk.sha256`。校验文件使用 `sha256sum` 格式，文件名必须与 APK 一致；不能使用 CI 无签名包。先在草稿中上传完整附件，再将 Release 正式发布并设为 latest，避免用户检查时看到不完整附件。此说明不自动授权创建或改动 Release。
 
