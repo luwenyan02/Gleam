@@ -110,7 +110,9 @@ def prepare(browser, count=3001, width=400, dark=False):
 
 def click_undo(page):
     page.locator('#sp-backup [data-undo="1"]').click()
-    expect(page.locator('#dialog-scrim')).to_contain_text('之后记的账会丢失')
+    expect(page.locator('#dialog-scrim')).to_contain_text(
+        '全部数据将回滚到快照时点。之后新增的账单、记录和个人记忆将丢失。'
+    )
 
 
 def assert_controls(page, disabled):
