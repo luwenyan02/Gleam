@@ -9,14 +9,16 @@ import { dayKey } from './entryRepo';
 import { getSetting } from './settingsRepo';
 import { ledgerEntriesInRange, monthRange } from './statsRepo';
 
+type Analysis = 'compare' | 'trend' | 'year' | 'rollingYear';
+
 export interface LifeLedgerScope {
   month: string;
   period: 'calendar' | 'accounting' | 'recent';
   includeIncome: boolean;
   /** 近30天的本地截止日期；确认后固定，跨午夜或重试不悄悄换范围。 */
   endDate?: string;
-  /** 不设置时保留单月摘要；范围只能扩展到相邻两月或所选月结束的六个月。 */
-  analysis?: 'compare' | 'trend';
+  /** year 从自然年一月起，rollingYear 取近十二个自然月。month 始终表示截止月。 */
+  analysis?: Analysis;
 }
 
 export interface LifeLedgerSummary {
@@ -29,7 +31,7 @@ export interface LifeLedgerSummary {
   categories: { name: string; expenseFen: number; count: number }[];
   income?: { incomeFen: number; reimbursementIncomeFen: number; count: number };
   analysis?: {
-    kind: 'compare' | 'trend';
+    kind: Analysis;
     /** 按时间正序，各周期自身不再嵌套 analysis。 */
     periods: LifeLedgerSummary[];
     change: { expenseChangeFen: number; expenseChangePercent: number | null; reason: 'comparable' | 'empty-baseline' | 'zero-baseline' | 'negative-baseline' | 'negative-current' | 'unsafe-percentage' };
@@ -48,12 +50,20 @@ interface PeriodSnapshot {
   categoryItems: LedgerItem[][];
   fingerprint: string;
 }
-interface ReviewSnapshot { serialized: string; fingerprint: string; periods: PeriodSnapshot[] }
+interface ReviewSnapshot { serialized: string; fingerprint: string; periods: PeriodSnapshot[]; total?: PeriodSnapshot }
 /** 原始记录与内部 ID 只存在当前页面内存，绝不放进摘要、草稿或请求。 */
 const snapshots = new WeakMap<LifeLedgerReview, ReviewSnapshot>();
 const categoryShareEligibility = new WeakMap<LifeLedgerSummary, boolean>();
 const STALE_REVIEW = '账本或统计范围已变化，请重新确认后发送';
 const RECENT_MONTH = /(?:最近|近|过去)\s*(?:(?:1|一)\s*个?\s*月|(?:30|三十)\s*天)/;
+
+const ROLLING_YEAR = /(?:最近|近|过去|这)\s*(?:12|十二)\s*个?\s*月|(?:最近|近|过去)\s*这?(?:1|一)\s*整?年/;
+const MONTH_NAMES = ['一', '二', '三', '四', '五', '六', '七', '八', '九', '十', '十一', '十二'];
+const CALENDAR_YEAR = /今年|本年|全年|这(?:一|1)?整?年|去年|上(?:一|1)?年|前年|年度|\d{4}\s*年/;
+
+export function isAnnualLedgerMode(mode?: Analysis): mode is 'year' | 'rollingYear' {
+  return mode === 'year' || mode === 'rollingYear';
+}
 
 export function recentLifeLedgerScope(now = Date.now(), includeIncome = false): LifeLedgerScope {
   const endDate = dayKey(now);
@@ -61,6 +71,11 @@ export function recentLifeLedgerScope(now = Date.now(), includeIncome = false): 
 }
 
 export function lifeLedgerScopeLabel(scope: LifeLedgerScope): string {
+  if (scope.analysis === 'year') {
+    const [year, month] = scope.month.split('-').map(Number);
+    return year + ' 年' + (month === 12 ? '全年' : month === 1 ? ' 1 月' : ' 1 至 ' + month + ' 月');
+  }
+  if (scope.analysis === 'rollingYear') return '截至 ' + scope.month + ' 的近12个月';
   return scope.period === 'recent' ? '近30天' : `${scope.month} ${scope.period === 'calendar' ? '自然月' : '财务月'}`;
 }
 
@@ -72,39 +87,116 @@ function recentRange(endDate: string) {
   return { from: new Date(year, month - 1, day - 29).getTime(), to: new Date(year, month - 1, day + 1).getTime() };
 }
 
+const LEDGER_VERB = /^(?:分析|总结|整理|分类|分一下|读取|调取|对比|比较|统计|汇总|查询|查看|查查|查一下|查下|看看|看一下|看下|算算|算一下|算下|计算|盘点|回顾)/;
+const LEDGER_SUBJECT = /消费|支出|收入|收支|账单|账本|记账(?:数据|记录)|花(?:了|掉)?多少|花销|开销|开支|花费|花的钱/;
+
+/** 现有年度模式只能表示从一月至指定月。null 表示明确要求了不支持的区间。 */
+function annualRange(text: string) {
+  const year = CALENDAR_YEAR.exec(text);
+  if (!year) return undefined;
+  const tail = text.slice(year.index + year[0].length).replace(/^\s*的?\s*/, '');
+  const first = /^前\s*([\d一二两三四五六七八九十]+)\s*个\s*月/.exec(tail);
+  const range = /^(?:0?1|一)\s*月?份?\s*(?:到|至|[-~—])\s*(?:(\d{4})\s*年\s*)?([\d一二两三四五六七八九十]+)\s*月/.exec(tail);
+  if (range?.[1] && !year[0].startsWith(range[1])) return null;
+  const match = first ?? range;
+  if (match) {
+    const end = match[match.length - 1].replace('两', '二');
+    const month = Number(end) || MONTH_NAMES.indexOf(end) + 1;
+    return month >= 1 && month <= 12 ? { month, expression: match[0] } : null;
+  }
+  const rest = text.replace(ROLLING_YEAR, '').replace(RECENT_MONTH, '').replace(/近[6六]个月/, '');
+  if (/(?:前|后|最近|近|过去)\s*[\d一二两三四五六七八九十]+\s*个月/.test(rest)) return null;
+  return undefined;
+}
+
+function incomeRequested(text: string): boolean {
+  if (!/收支|收入/.test(text)) return false;
+  if (/(?:不(?:要|用|需|带|含|包含|看|算|分析|统计|计)|别|无需|排除|去掉|忽略|剔除)[^,。;!?\n]{0,10}收入/.test(text)
+    || /收入\s*(?:不(?:要|用|计|算|看|统计|分析)|别|无需|排除|去掉|除外)/.test(text)) return false;
+  return !/(?:只|仅)(?:看|要|统计|分析|算)(?:我的?)?(?:支出|消费|开销|花销|开支)/.test(text);
+}
+
+/** 只认本人或省略主语的年度查询。主语位置还有不认识的人名、机构或地区时留在普通聊天。 */
+function personalAnnualRequest(request: string): boolean {
+  const object = request.replace(LEDGER_VERB, '').replace(/^(?:一下|下|一遍|并分析|并总结)?\s*/, '');
+  const beforeYear = object.split(ROLLING_YEAR, 1)[0].split(CALENDAR_YEAR, 1)[0].trim();
+  const lead = beforeYear.replace(/本人|个人|自己|我|的|[,\s]|账本|账单|记账(?:记录|数据)|截至|支出|收入|消费|花销|收支|开销|开支|花费/g, '')
+    .replace(/从|把|将|画|绘制|生成|做|展示|显示|一张|一个|一下|根据|基于|结合|用|分析|总结|统计|对比|比较/g, '');
+  if (lead) return false;
+  const afterYear = object.slice(beforeYear.length).replace(ROLLING_YEAR, '').replace(CALENDAR_YEAR, '');
+  const beforeSubject = afterYear.split(LEDGER_SUBJECT, 1)[0];
+  return !beforeSubject.replace(/全年|度|以来|来|内|到目前为止|到现在|至今|同期|之前|前|[0-9一二三四五六七八九十]|份|个|财务|本人|本|上|下|这|当|月|最近|近|过去/g, '')
+    .replace(/我|本人|自己|个人|的|所有|全部|总|共|累计|合计|每|各|按|多少|笔|分类|日常|生活|[,\s]/g, '');
+}
+
 /** 仅识别读取本人账本的意图；不让模型决定是否读取或扩大范围。 */
 export function isLifeLedgerQuestion(question: string): boolean {
-  const text = question.trim();
-  const request = text.replace(/^(?:(?:请你|请|帮我|帮忙|麻烦你|麻烦|能否|可以|能不能|你能|我想请你|我想让你|我想)\s*)*/, '');
+  const text = question.trim().normalize('NFKC');
+  // 有限次剥离承接词与礼貌前缀，保留实际问题主体，避免把“我昨天看了”当作请求。
+  let request = text;
+  for (let i = 0; i < 6; i++) {
+    const rest = request.replace(/^(?:那(?:么)?(?:就)?|然后|接下来|再|请你|请问|请|给我|帮我|帮忙|麻烦你|麻烦|能否|可以|能不能|能|你(?=能|可以|帮|给|查|看|分析|统计|盘点|总结|算)|我想请你|我想让你|我想知道|我想了解|我想)[,\s]*/, '');
+    if (rest === request) break;
+    request = rest;
+  }
   // 引用里的账本问题、写作/开发任务和通用方法咨询仍属于普通聊天。
   if (/润色|改写|翻译|复述|造句|措辞|这(?:句话|段话|段文字|篇文章|份报告)|(?:写|编写|设计|开发|实现).{0,24}(?:代码|脚本|SQL|程序|软件|应用|功能|系统|机器人|提示词|文案)/i.test(text)
     || /^(?:(?:我想知道|我想了解|知道|了解|请问|我|你)\s*)*(?:(?:分析|总结|整理|解释|讲解|说明)(?:一下)?\s*)?(?:如何|怎么|怎样)(?:才能|能|可以)?(?:查看|查询|统计|分析|增加|提高|减少|降低|设计|计算|知道|判断|了解)/.test(request)
     || /消费(?:观|主义|税)|(?:收入|收支)(?:概念|定义|区别)/.test(text)) return false;
-  const subject = /消费|支出|收入|收支|账单|账本|记账数据|花了?多少|花销|开销|开支|花的钱/.test(text);
-  const anchor = RECENT_MONTH.test(text) || /我的|本人|自己的|账本|账单|记账数据|本月|这(?:个)?月|上(?:个)?月|财务月|月度|近[6六]个?月|最近[6六]个?月|\d{1,4}(?:年|月)|\d{4}-\d{2}/.test(text);
+  // 不能只因提到年份，就把通用经济问题、他人的消费或未来计划当作用户的历史账单。
+  if (/消费(?:市场|水平指数|价格|指数|者|潜力|能力|习惯是如何形成)|公司|企业|行业|社会|全国|中国|我国|居民|家庭|人均|年轻人|大学生/.test(text)
+    || /别人|朋友|同事|同学|父母|老婆|老公|孩子|老板|客户|(?:^|[^其])[他她它]/.test(text)
+    || /计划|规划|预测|预计|明年|下(?:一)?年|假设|如果|示例|举例|(?:不要|别)(?:读取|分析|查询)/.test(text)) return false;
+  const subject = LEDGER_SUBJECT.test(text);
+  const annual = ROLLING_YEAR.test(text) || CALENDAR_YEAR.test(text);
+  const anchor = annual || RECENT_MONTH.test(text) || /我的|本人|自己的|账本|账单|记账(?:数据|记录)|本月|这(?:个)?月|上(?:个)?月|财务月|月度|近[6六]个?月|最近[6六]个?月|\d{1,4}(?:年|月)|\d{4}-\d{2}/.test(text);
+  if (!subject || !anchor) return false;
+  if (annual) {
+    const range = annualRange(request);
+    if (range === null || !personalAnnualRequest(range ? request.replace(range.expression, '') : request)) return false;
+  }
   // 要求主动查询，而非「我昨天查看了账单」等叙述。单独的「我」或月份不构成请求。
-  const action = /^(?:分析|总结|整理|分类|分一下|读取|调取|对比|比较|统计|汇总|查询|查看|查查|查一下|看看|看一下|算算|算一下|计算)/.test(request)
+  const action = LEDGER_VERB.test(request)
     || (/^(?:把|将|画|绘制|生成|做|展示|显示)/.test(request) && /图表|柱状图|条形图|折线图|饼图|环形图|画.{0,40}图/.test(request))
-    || /^(?:根据|基于|结合|用).{0,24}(?:账本|账单|记账数据).{0,12}(?:分析|总结|整理|统计|汇总|查|算)/.test(text);
-  const directQuestion = /(?:消费|支出|收入|收支|花销|开销|开支|账单)(?:情况|构成|分布)?(?:有|是|一共|总共|合计|为|\s)*(?:多少(?:钱|元)?|几笔|有哪些|如何|怎么样|怎样)[？?。！!\s]*$/.test(text)
-    || /花(?:了|掉)?多少(?:钱|元)?[？?。！!\s]*$|有哪些(?:消费|支出|收入|账单|开支)[？?。！!\s]*$/.test(text);
-  return subject && anchor && (action || directQuestion);
+    || /^(?:根据|基于|结合|用).{0,24}(?:账本|账单|记账数据).{0,12}(?:分析|总结|整理|统计|汇总|查|算)/.test(request);
+  const directQuestion = /(?:消费|支出|收入|收支|花销|花费|开销|开支|账单)(?:情况|构成|分布)?(?:有|是|了|一共|总共|合计|为|\s)*(?:多少(?:钱|元)?|几笔|有哪些|如何|怎么样|怎样)[？?。！!\s]*$/.test(text)
+    || /花(?:了|掉)?多少(?:钱|元)?[啊呀呢吗吧？?。！!\s]*$|有哪些(?:消费|支出|收入|账单|开支)[？?。！!\s]*$/.test(text);
+  const annualTitle = annual && /^(?:消费|支出|收入|收支|开销|花销|账单)(?:情况|构成|分析|统计|汇总|明细)?[。?！!\s]*$/
+    .test(request.slice(request.search(LEDGER_SUBJECT)));
+  return action || directQuestion || annualTitle;
 }
 
 /** 建议只是选择器初值，发送前始终展示并允许改选月份。 */
 export async function suggestLifeLedgerScope(question: string, now = Date.now()): Promise<LifeLedgerScope> {
-  if (RECENT_MONTH.test(question)) return recentLifeLedgerScope(now, /收支|收入/.test(question));
-  const period = /财务月|记账周期/.test(question) ? 'accounting' : 'calendar';
+  const text = question.normalize('NFKC').replace(/(十一|十二|[一二三四五六七八九十])\s*月/g,
+    (_, name: string) => String(MONTH_NAMES.indexOf(name) + 1) + '月');
+  const includeIncome = incomeRequested(text);
+  if (RECENT_MONTH.test(text)) return recentLifeLedgerScope(now, includeIncome);
   const date = new Date(now);
-  let month = period === 'accounting' ? await getAccountingMonth(now) : monthKey(date.getFullYear(), date.getMonth());
-  const explicit = /(\d{4})\s*(?:年|[-/])\s*(1[0-2]|0?[1-9])(?:月|(?=[^\d]|$))/.exec(question);
-  const monthOnly = /(?:^|[^\d])(1[0-2]|0?[1-9])月/.exec(question.replace(/(?:最近|近)[6六]个?月/g, ''));
-  if (explicit) month = `${explicit[1]}-${explicit[2].padStart(2, '0')}`;
-  else if (monthOnly) month = `${date.getFullYear()}-${monthOnly[1].padStart(2, '0')}`;
-  else if (/上(?:个)?月/.test(question) && !/(?:本|这(?:个)?)(?:财务)?月/.test(question)) month = shiftMonthKey(month, -1);
-  const analysis = /近[6六]个?月|最近[6六]个?月|趋势/.test(question) ? 'trend'
-    : /对比|比较|环比/.test(question) ? 'compare' : undefined;
-  return { month, period, includeIncome: /收支|收入/.test(question), ...(analysis ? { analysis } : {}) };
+  const currentYear = date.getFullYear();
+  const explicit = /(\d{4})\s*(?:年|[-/])\s*(1[0-2]|0?[1-9])(?:月|(?=[^\d]|$))/.exec(text);
+  const namedYear = /(\d{4})\s*年/.exec(text);
+  const yearOffset = /前年/.test(text) ? 2 : /去年|上(?:一|1)?年/.test(text) ? 1 : 0;
+  const year = Number(namedYear?.[1] ?? currentYear - yearOffset);
+  const range = annualRange(text);
+  if (range === null) throw new Error('请选择有效的账本范围');
+  if (range) return { month: monthKey(year, range.month - 1), period: 'calendar', includeIncome, analysis: 'year' };
+  const rolling = ROLLING_YEAR.test(text);
+  const monthOnly = /(?:^|[^\d])(1[0-2]|0?[1-9])\s*月/.exec(text.replace(ROLLING_YEAR, '').replace(/(?:最近|近)[6六]个?月/g, ''));
+  const monthly = monthOnly || explicit || /当月|本月|这(?:个)?月|上(?:个)?月|财务月|记账周期|近[6六]个?月/.test(text);
+  if (rolling || (CALENDAR_YEAR.test(text) && !monthly)) {
+    const endMonth = explicit ? Number(explicit[2]) : monthOnly ? Number(monthOnly[1]) : year === currentYear || /同期/.test(text) ? date.getMonth() + 1 : 12;
+    return { month: monthKey(Number(explicit?.[1] ?? year), endMonth - 1), period: 'calendar', includeIncome,
+      analysis: rolling ? 'rollingYear' : 'year' };
+  }
+  const period = /财务月|记账周期/.test(text) ? 'accounting' : 'calendar';
+  let month = period === 'accounting' ? await getAccountingMonth(now) : monthKey(year, date.getMonth());
+  if (explicit) month = monthKey(Number(explicit[1]), Number(explicit[2]) - 1);
+  else if (monthOnly) month = monthKey(year, Number(monthOnly[1]) - 1);
+  else if (/上(?:个)?月/.test(text) && !/(?:本|这(?:个)?)(?:财务)?月/.test(text)) month = shiftMonthKey(month, -1);
+  const analysis = /近[6六]个?月|最近[6六]个?月|趋势/.test(text) ? 'trend'
+    : /对比|比较|环比/.test(text) ? 'compare' : undefined;
+  return { month, period, includeIncome, ...(analysis ? { analysis } : {}) };
 }
 
 function safeSum(values: number[]): number {
@@ -136,6 +228,11 @@ async function buildPeriod(scope: LifeLedgerScope, asIncome: boolean, categories
     : scope.period === 'accounting' ? await accountingMonthRange(scope.month) : monthRange(scope.month);
   const items = (await ledgerEntriesInRange(range.from, range.to, asIncome))
     .filter(item => item.type === 'expense' || (scope.includeIncome && item.type === 'income'));
+  return summarizePeriod(scope, asIncome, categories, range, items);
+}
+
+function summarizePeriod(scope: LifeLedgerScope, asIncome: boolean, categories: Category[],
+  range: { from: number; to: number }, items: LedgerItem[], fingerprintNeeded = true): PeriodSnapshot {
   const expenses = items.filter(item => item.type === 'expense');
   const mode = asIncome ? 'income' : 'offset';
   const net = (rows: LedgerItem[]) => {
@@ -180,6 +277,7 @@ async function buildPeriod(scope: LifeLedgerScope, asIncome: boolean, categories
     };
   }
   categoryShareEligibility.set(summary, ranked.every(row => row.expenseFen >= 0));
+  if (!fingerprintNeeded) return { summary, items, categoryItems, fingerprint: '' };
   const relevantCategoryIds = new Set(items.flatMap(item => item.categoryId == null ? [] : [item.categoryId]));
   for (const id of [...relevantCategoryIds]) {
     const parent = categoryMap.get(id)?.parentId;
@@ -205,12 +303,33 @@ function validReviewMonth(month: string): boolean {
   return /^\d{4}-(0[1-9]|1[0-2])$/.test(month) && Number(month.slice(0, 4)) >= 100;
 }
 
+// 年度只查一次数据，按事件的真实归属月份拆分。年度分类从原始条目计算，不能相加逐月已经合并的“其他分类”。
+async function annualSnapshots(scope: LifeLedgerScope, asIncome: boolean, categories: Category[]) {
+  const first = scope.analysis === 'year' ? scope.month.slice(0, 4) + '-01' : shiftMonthKey(scope.month, -11).padStart(7, '0');
+  if (!validReviewMonth(first)) throw new Error('请选择有效的账本范围');
+  const range = { from: monthRange(first).from, to: monthRange(scope.month).to };
+  const items = (await ledgerEntriesInRange(range.from, range.to, asIncome))
+    .filter(item => item.type === 'expense' || (scope.includeIncome && item.type === 'income'));
+  const total = summarizePeriod(scope, asIncome, categories, range, items);
+  total.summary.scope = scope;
+  const periods: PeriodSnapshot[] = [];
+  const length = scope.analysis === 'year' ? Number(scope.month.slice(5)) : 12;
+  for (let i = 0; i < length; i++) {
+    const month = shiftMonthKey(first, i).padStart(7, '0');
+    const dates = monthRange(month);
+    const rows = items.filter(item => item.occurredAt >= dates.from && item.occurredAt < dates.to);
+    periods.push(summarizePeriod({ ...scope, month }, asIncome, categories, dates, rows, false));
+  }
+  return { periods, total };
+}
+
 /** 只在本机按已选的固定周期聚合，不读取账户余额、标签、凭证或生活记录。 */
 export async function getLifeLedgerReview(question: string, scope: LifeLedgerScope): Promise<LifeLedgerReview> {
   if (!question.trim() || question.length > 8000) throw new Error('请先填写 8000 字以内的问题');
-  if (!validReviewMonth(scope.month) || !['calendar', 'accounting', 'recent'].includes(scope.period)
+  const annual = isAnnualLedgerMode(scope.analysis);
+  if (!validReviewMonth(scope.month) || (annual && scope.period !== 'calendar') || !['calendar', 'accounting', 'recent'].includes(scope.period)
     || (scope.period === 'recent' ? typeof scope.endDate !== 'string' || scope.endDate.slice(0, 7) !== scope.month || scope.analysis !== undefined : scope.endDate !== undefined)
-    || typeof scope.includeIncome !== 'boolean' || (scope.analysis !== undefined && scope.analysis !== 'compare' && scope.analysis !== 'trend')) {
+    || typeof scope.includeIncome !== 'boolean' || (scope.analysis !== undefined && scope.analysis !== 'compare' && scope.analysis !== 'trend' && !annual)) {
     throw new Error('请选择有效的账本范围');
   }
   const selectedScope = { month: scope.month, period: scope.period, includeIncome: scope.includeIncome,
@@ -219,20 +338,36 @@ export async function getLifeLedgerReview(question: string, scope: LifeLedgerSco
   return db.transaction('r', db.entries, db.categories, db.settings, async () => {
     const asIncome = await getSetting('reimburse.countAsIncome');
     const categories = await db.categories.toArray();
-    const length = selectedScope.analysis === 'trend' ? 6 : selectedScope.analysis === 'compare' ? 2 : 1;
     const periods: PeriodSnapshot[] = [];
-    for (let index = 1 - length; index <= 0; index++) {
-      const month = index === 0 ? selectedScope.month : shiftMonthKey(selectedScope.month, index).padStart(7, '0');
-      if (!validReviewMonth(month)) throw new Error('请选择有效的账本范围');
-      periods.push(await buildPeriod({ ...selectedScope, month }, asIncome, categories));
+    let total: PeriodSnapshot | undefined;
+    if (annual) {
+      const annualReview = await annualSnapshots(selectedScope, asIncome, categories);
+      periods.push(...annualReview.periods);
+      total = annualReview.total;
+    } else {
+      const length = selectedScope.analysis === 'trend' ? 6 : selectedScope.analysis === 'compare' ? 2 : 1;
+      for (let index = 1 - length; index <= 0; index++) {
+        const month = index === 0 ? selectedScope.month : shiftMonthKey(selectedScope.month, index).padStart(7, '0');
+        if (!validReviewMonth(month)) throw new Error('请选择有效的账本范围');
+        periods.push(await buildPeriod({ ...selectedScope, month }, asIncome, categories));
+      }
     }
     const selected = periods[periods.length - 1].summary;
-    const summary: LifeLedgerSummary = selectedScope.analysis ? { ...selected, scope: selectedScope, analysis: {
+    const base = total?.summary ?? selected;
+    const summary: LifeLedgerSummary = selectedScope.analysis ? { ...base, scope: selectedScope, analysis: {
       kind: selectedScope.analysis, periods: periods.map(period => period.summary), change: periodChange(periods[0].summary, selected),
     } } : selected;
-    categoryShareEligibility.set(summary, categoryShareEligibility.get(selected) === true);
+    categoryShareEligibility.set(summary, categoryShareEligibility.get(base) === true);
     const review = { question, summary };
-    snapshots.set(review, { serialized: JSON.stringify(review), fingerprint: JSON.stringify(periods.map(period => period.fingerprint)), periods });
+    // 维持与 lifeAiRepo 的 24,000 字符上限一致。仅在分类过长时省去每月分类，不截断金额或整段分类。
+    if (annual && JSON.stringify(review).length > 24_000) {
+      for (const period of periods) {
+        period.summary.categories = [];
+        period.categoryItems = [];
+      }
+    }
+    const fingerprint = total?.fingerprint ?? JSON.stringify(periods.map(period => period.fingerprint));
+    snapshots.set(review, { serialized: JSON.stringify(review), fingerprint, periods, total });
     return review;
   });
 }
@@ -280,12 +415,12 @@ export async function assertLifeLedgerReviewFresh(review: LifeLedgerReview): Pro
   await freshSnapshot(review);
 }
 
-/** 仅返回本机明细；选择器只允许审阅范围内某月、收支类型和对应的分类行。 */
+/** 仅返回本机明细；只允许审阅范围内的月份或年度合计（total）、收支类型和对应的分类行。 */
 export async function getLifeLedgerEvidence(review: LifeLedgerReview, selection: {
   month: string; type: 'expense' | 'income'; categoryIndex?: number;
 }): Promise<{ items: LedgerItem[]; summary: LifeLedgerSummary; label: string }> {
   const snapshot = await freshSnapshot(review);
-  const period = snapshot.periods.find(item => item.summary.scope.month === selection.month);
+  const period = selection.month === 'total' ? snapshot.total : snapshot.periods.find(item => item.summary.scope.month === selection.month);
   const index = selection.categoryIndex;
   if (!period || (selection.type !== 'expense' && selection.type !== 'income')
     || (selection.type === 'income' && (!period.summary.scope.includeIncome || index !== undefined))
@@ -317,13 +452,16 @@ function periodReviewLines(s: LifeLedgerSummary): string[] {
 export function lifeLedgerReviewText(review: LifeLedgerReview): string {
   const analysis = review.summary.analysis;
   const periods = lifeLedgerPeriods(review);
+  const annual = isAnnualLedgerMode(analysis?.kind);
+  const titles = { compare: '与上月对比', trend: '近6个月趋势', year: '自然年汇总', rollingYear: '近12个月汇总' };
   const reasonText = { 'empty-baseline': '基期没有支出账单', 'zero-baseline': '基期净支出为零',
     'negative-baseline': '基期净支出为负', 'negative-current': '所选月净支出为负', 'unsafe-percentage': '变化比例超出安全精度', comparable: '' };
   return [
     `问题：${review.question}`,
-    ...(analysis ? [`分析：${analysis.kind === 'compare' ? '与上月对比' : '近6个月趋势'}；以下为全部发送周期`] : []),
+    ...(analysis ? [`分析：${titles[analysis.kind]}；以下为全部发送周期`] : []),
+    ...(annual ? [...periodReviewLines(review.summary), '逐月汇总'] : []),
     ...periods.flatMap(periodReviewLines),
-    ...(analysis ? [`${periods.at(-1)!.scope.month} 较 ${periods[0].scope.month} 净支出变化 ¥${formatFen(analysis.change.expenseChangeFen)}`,
+    ...(analysis && periods.length > 1 ? [`${periods.at(-1)!.scope.month} 较 ${periods[0].scope.month} 净支出变化 ¥${formatFen(analysis.change.expenseChangeFen)}`,
       analysis.change.expenseChangePercent === null ? `${reasonText[analysis.change.reason]}，不计算变化百分比`
         : `净支出变化 ${analysis.change.expenseChangePercent}%`] : []),
     '转账和借贷不计收支；回收站账单不参与统计。',

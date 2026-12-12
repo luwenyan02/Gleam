@@ -135,8 +135,8 @@ export function mountCloudBackup(host: HTMLElement, hooks: CloudBackupHooks): vo
         ${chip('none', '不启用')}${chip('webdav', 'WebDAV')}${chip('s3', 'S3 兼容')}${emailEnabled ? chip('email', 'QQ 邮箱') : ''}
       </div>
       ${kind === 'email' ? '<div id="email-backup"></div>' : kind === 'none' ? `
-        <p class="cb-hint">选择通道后可上传完整备份。</p>
-        <details class="backup-details"><summary>支持的服务与凭证保存</summary><p>WebDAV：坚果云、群晖、Nextcloud；S3 兼容：R2、MinIO、OSS。上传完整 .skbak 备份，恢复需确认。</p><p>${secretStore.kind === 'android-keystore' ? '凭证由 Android 系统加密保存。' : '浏览器版凭证只在当前标签页会话中保留。'}</p></details>
+        <p class="cb-hint">选择通道后可上传备份。</p>
+        <details class="backup-details"><summary>支持的服务与凭证保存</summary><p>WebDAV：坚果云、群晖、Nextcloud；S3 兼容：R2、MinIO、OSS。上传 .skbak 备份，恢复需确认。</p><p>${secretStore.kind === 'android-keystore' ? '凭证由 Android 系统加密保存。' : '浏览器版凭证只在当前标签页会话中保留。'}</p></details>
       ` : `
         <div class="cb-form">${form}</div>
         <div class="btn-row cb-actions">
@@ -144,7 +144,7 @@ export function mountCloudBackup(host: HTMLElement, hooks: CloudBackupHooks): vo
           <button class="btn primary" data-cb-act="upload">上传到云端</button>
         </div>
         <p class="cb-hint">修改配置后点「测试连接」保存。</p>
-        <details class="backup-details"><summary>上传与凭证说明</summary><p>上传完整 .skbak 备份，可选口令加密。${secretStore.kind === 'android-keystore' ? '凭证由 Android 系统加密保存。' : '浏览器版凭证仅保留在当前标签页会话。'}</p></details>
+        <details class="backup-details"><summary>上传与凭证说明</summary><p>上传 .skbak 备份，开启口令加密可一并备份个人记忆。${secretStore.kind === 'android-keystore' ? '凭证由 Android 系统加密保存。' : '浏览器版凭证仅保留在当前标签页会话。'}</p></details>
         <div class="cb-list" id="cb-list"><p class="sub cb-list-state">正在加载云端列表…</p></div>
       `}`;
 
@@ -297,7 +297,7 @@ function openUploadSheet(provider: BackupProvider, hooks: CloudBackupHooks): voi
             <p class="tiny" style="margin-bottom:8px">⚠️ 口令不存储、不可找回：忘记口令将无法恢复该备份包</p>
           </div>
           <button class="btn primary" data-act="up">生成并上传</button>
-          <p class="tiny" style="margin-top:8px">生成完整备份包（.skbak）并整包上传到云端目录，同名文件会被覆盖。备份包不包含云备份与 AI 接口的密钥，恢复后需重新填写</p>
+          <p class="tiny" style="margin-top:8px">备份包会覆盖云端同名文件。仅加密备份包含个人记忆清单。云备份与 AI 接口的密钥需要重新填写。</p>
         </div>`;
       el.addEventListener('click', (e) => {
         const act = (e.target as HTMLElement).closest<HTMLElement>('[data-act]')?.dataset.act;

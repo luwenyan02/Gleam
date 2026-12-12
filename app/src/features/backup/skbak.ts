@@ -2,7 +2,7 @@
  * 拾光 · .skbak 备份包格式（features/backup/skbak）
  * 包结构（明文）：zip（JSZip）内含
  *   - manifest.json：appVersion / schemaVersion / 各表条数 / 生成时间 / data.json 的 SHA-256；
- *   - data.json：全部表全量导出（attachments 行剥离 blob）；
+ *   - data.json：各表导出（明文包排除个人记忆，attachments 行剥离 blob）；
  *   - attachments/{id}：照片 Blob 按附件 id 存文件。
  * 加密包（可选口令）：自定义头 MAGIC(8B ascii) + salt(16B) + iv(12B) + AES-256-GCM 密文（整 zip）。
  * 密钥派生：PBKDF2(SHA-256, 150000 迭代)。口令不存储、不可找回。
@@ -15,6 +15,7 @@ import { validateLifeDraft } from '../../core/repo/lifeDraftRepo';
 import { lifeDraftAttachmentRefs } from '../../core/lifeDraftPhotos';
 import { validateChatChart } from '../../core/chatChart';
 import { validateLifeEdition } from '../../core/repo/lifeEditionRepo';
+import { PERSONAL_MEMORY_KEY, validatePersonalMemories } from '../../core/repo/personalMemoryRepo';
 
 /** 按需加载 JSZip（仅备份/恢复时才需要） */
 async function loadJSZip(): Promise<typeof JSZipType> {
@@ -84,13 +85,15 @@ export async function buildSkbak(dump: TableDump, password?: string): Promise<Bl
   for (const name of TABLE_NAMES) dataDump[name] = dump[name] ?? [];
   dataDump.attachments = atts.map((a) => ({ ...a, blob: null }));
 
+  // 本地、云盘及邮件共用此入口。明文包不带个人记忆，原始快照不变。
+  if (!password) dataDump.settings = dataDump.settings.filter(row => !isMemoryRow(row));
   const dataJson = JSON.stringify(dataDump);
   const manifest: SkbakManifest = {
     app: '拾光',
     appVersion: APP_VERSION,
     schemaVersion: SKBAK_SCHEMA_VERSION,
     generatedAt: Date.now(),
-    counts: countDump(dump),
+    counts: countDump({ ...dump, settings: dataDump.settings }),
     checksum: await sha256Hex(dataJson),
     attachmentChecksums: Object.fromEntries(await Promise.all(atts.map(async a => [String(a.id), await sha256Hex(await a.blob.arrayBuffer())]))),
   };
@@ -117,6 +120,10 @@ export async function buildSkbak(dump: TableDump, password?: string): Promise<Bl
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function isMemoryRow(row: unknown): row is Record<string, unknown> {
+  return isRecord(row) && row.key === PERSONAL_MEMORY_KEY;
 }
 
 function parseManifest(text: string): SkbakManifest {
@@ -194,9 +201,10 @@ export function sniffEncrypted(buf: ArrayBuffer): boolean {
 export async function parseSkbak(
   buf: ArrayBuffer,
   password?: string,
-): Promise<{ manifest: SkbakManifest; dump: TableDump }> {
+): Promise<{ manifest: SkbakManifest; dump: TableDump; memoryCount: number }> {
   let zipData = buf;
-  if (sniffEncrypted(buf)) {
+  const encrypted = sniffEncrypted(buf);
+  if (encrypted) {
     if (!password) throw new Error('该备份包已加密，请输入口令');
     const salt = new Uint8Array(buf.slice(8, 24));
     const iv = new Uint8Array(buf.slice(24, 36));
@@ -230,6 +238,25 @@ export async function parseSkbak(
   }
 
   const dump = parseTableDump(dataJson, manifest);
+  for (const key of ['life.autoRemember', 'life.autoDiary', 'life.autoRecall']) {
+    const settings = dump.settings.filter((row): row is Record<string, unknown> => isRecord(row) && row.key === key);
+    if (settings.length > 1 || (settings.length && typeof settings[0].value !== 'boolean')) {
+      throw new Error('备份包生活自动化设置损坏');
+    }
+  }
+  // 校验原包完整性后再处理记忆。即使明文包被人为补入记忆，也不接受。
+  let memoryCount = 0;
+  if (!encrypted) dump.settings = dump.settings.filter(row => !isMemoryRow(row));
+  else {
+    const rows = dump.settings.filter(isMemoryRow);
+    if (rows.length > 1) throw new Error('备份包个人记忆重复');
+    const row = rows[0];
+    if (row) {
+      if (Object.keys(row).length !== 3 || !Number.isSafeInteger(row.updatedAt)) throw new Error('备份包个人记忆损坏');
+      validatePersonalMemories(row.value);
+      memoryCount = row.value.length;
+    }
+  }
   // 还原附件 Blob（按 id 对应 attachments/ 下文件）
   const atts = (dump.attachments ?? []) as Attachment[];
   const restored: Array<{ attachment: Attachment; blob: Blob }> = [];
@@ -300,5 +327,5 @@ export async function parseSkbak(
       editionKeys.add(edition.weekKey); editionIds.add(edition.id!);
     } catch { throw new Error('备份包生活周刊损坏'); }
   }
-  return { manifest, dump };
+  return { manifest, dump, memoryCount };
 }

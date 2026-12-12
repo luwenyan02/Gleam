@@ -82,7 +82,7 @@ async function loadConfig(): Promise<{ baseUrl: string; model: string; apiKey: s
 }
 
 /**
- * 发起一次 chat/completions 请求（30s 超时），返回首条回复文本。
+ * 按本轮能力选择百炼 Responses 或 chat/completions，返回回复正文。
  * 新模型参数由 aiChatOptions 适配，自定义接口保留原采样行为。
  */
 export interface AiChatRequest {
@@ -90,6 +90,8 @@ export interface AiChatRequest {
   onDelta?: (text: string) => void;
   /** 只有普通聊天显式请求搜索；记账、整理和账本分析不启用。 */
   onSearch?: (state: ChatWebSearch) => void;
+  /** 仅限从普通文字对话中分离出的明确实时查询。 */
+  searchRequired?: boolean;
   expectedDestination?: { baseUrl: string; model: string };
   signal?: AbortSignal;
   requireImageModel?: boolean;
@@ -109,33 +111,52 @@ export async function requestAiChat(request: AiChatRequest): Promise<string> {
 }
 
 async function requestConfiguredChat({ baseUrl, model, apiKey }: { baseUrl: string; model: string; apiKey: string }, {
-  messages, signal, requireImageModel = false, privateContent = false, expectedDestination, onDelta, onSearch,
+  messages, signal, requireImageModel = false, privateContent = false, expectedDestination, onDelta, onSearch, searchRequired,
 }: AiChatRequest): Promise<string> {
   if (expectedDestination && (baseUrl.trim() !== expectedDestination.baseUrl || model.trim() !== expectedDestination.model)) {
     throw new Error('AI 配置已变化，请重新确认发送目的地');
   }
   if (requireImageModel) assertImageModel(baseUrl, model);
   if (signal?.aborted) throw cancelledError();
+  const qwen4 = /^qwen4-max$/i.test(model);
+  const endpoint = onSearch || qwen4 ? webSearchEndpoint(baseUrl, model) : undefined;
+  const qwen4Chat = qwen4 && endpoint ? endpoint.replace(/\/responses$/, '/chat/completions') : undefined;
+  // Responses 只能挂载工具。Qwen4 的明确查询直接使用支持 forced_search 的协议，失败不隐式重发。
+  const forceSearch = !!(onSearch && qwen4Chat && searchRequired && !requireImageModel);
   if (onSearch) {
-    const endpoint = webSearchEndpoint(baseUrl, model);
-    messages = searchInstructions(messages, !!endpoint);
-    if (endpoint) return requestWebSearchChat({ endpoint, model, apiKey, messages, signal, onDelta, onSearch });
-    onSearch({ status: 'unsupported', sources: [] });
+    messages = searchInstructions(messages, !!endpoint, forceSearch);
+    if (endpoint && !forceSearch) return requestWebSearchChat({ endpoint, model, apiKey, messages, signal, onDelta, onSearch });
+    onSearch({ status: forceSearch ? 'searching' : 'unsupported', sources: [] });
   }
+  let searchCount: number | undefined;
+  const usage = (data: { usage?: { x_tools?: { search?: { count?: number } } }; tool_usage?: { web_search?: { num_requests?: number } } }) => {
+    const count = data.tool_usage?.web_search?.num_requests ?? data.usage?.x_tools?.search?.count;
+    if (Number.isSafeInteger(count) && count! >= 0) searchCount = count;
+  };
+  const finish = (text: string) => {
+    if (!forceSearch) return text;
+    onSearch?.({ status: searchCount == null ? 'unknown' : searchCount > 0 ? 'searched' : 'not-used', sources: [] });
+    return searchCount === 0 ? '本次没有执行搜索，暂时无法核实实时信息。请稍后重试。' : text;
+  };
   const ctrl = new AbortController();
   const abortFromCaller = () => ctrl.abort();
   signal?.addEventListener('abort', abortFromCaller, { once: true });
-  const timer = globalThis.setTimeout(() => ctrl.abort(), REQUEST_TIMEOUT);
+  const timeout = qwen4Chat && (forceSearch || (onDelta && privateContent)) ? 120_000 : REQUEST_TIMEOUT;
+  const timer = globalThis.setTimeout(() => ctrl.abort(), timeout);
   try {
-    const res = await (onDelta ? fetchAiStream : fetch)(chatEndpoint(baseUrl), {
+    const res = await (onDelta ? fetchAiStream : fetch)(qwen4Chat ?? chatEndpoint(baseUrl), {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${apiKey}` },
-      body: JSON.stringify({ model, ...chatOptions(baseUrl, model), messages, ...(onDelta ? { stream: true } : {}) }),
+      body: JSON.stringify({ model, ...(qwen4Chat ? { reasoning_effort: 'low' } : chatOptions(baseUrl, model)), ...(forceSearch ? {
+        enable_search: true, search_options: { forced_search: true }, include_tool_usage: true,
+        ...(onDelta ? { stream_options: { include_usage: true } } : {}),
+      } : {}), messages, ...(onDelta ? { stream: true } : {}) }),
       signal: ctrl.signal,
     });
     if (signal?.aborted) throw cancelledError();
-    if (ctrl.signal.aborted) throw new Error('AI 请求超时（30 秒）');
+    if (ctrl.signal.aborted) throw new Error(`AI 请求超时（${timeout / 1000} 秒）`);
     if (!res.ok) {
+      if (forceSearch) throw new Error(res.status === 401 || res.status === 403 ? '联网搜索配置不可用，请检查 AI 设置' : '本次联网请求失败，请重试');
       // 记账收件箱保留原诊断行为；生活记录等私密调用绝不读取远端正文。
       if (!privateContent) {
         const detail = (await res.text().catch(() => '')).slice(0, 200);
@@ -153,7 +174,7 @@ async function requestConfiguredChat({ baseUrl, model, apiKey }: { baseUrl: stri
       const reader = res.body?.getReader();
       if (!reader) throw new Error('AI 未返回可用内容');
       const decoder = new TextDecoder();
-      let buffer = '', content = '', finished = false;
+      let buffer = '', content = '', finished = false, sawFinish = false;
       try {
         while (!finished) {
           const chunk = await reader.read();
@@ -170,41 +191,54 @@ async function requestConfiguredChat({ baseUrl, model, apiKey }: { baseUrl: stri
             if (data === '[DONE]') { finished = true; break; }
             const parsed = JSON.parse(data);
             if (parsed.error) throw new Error('生活 AI 暂时不可用，请重试');
+            if (forceSearch) usage(parsed);
             const delta = parsed.choices?.[0]?.delta?.content;
             if (typeof delta === 'string') {
               content += delta;
               if (content.length > 12_000) throw new Error('AI 返回内容过长');
-              onDelta(content);
+              // 检索用量可能在最后一帧才到，未执行搜索时不短暂展示未经核实的数字。
+              if (!forceSearch) onDelta(content);
             }
-            if (parsed.choices?.[0]?.finish_reason) finished = true;
+            if (parsed.choices?.[0]?.finish_reason) {
+              // 百炼会在正文结束之后单独发送一帧用量。
+              sawFinish = true;
+              if (!forceSearch) finished = true;
+            }
           }
           if (chunk.done) break;
         }
-        if (!finished || !content.trim()) throw new Error('回复中断，请重试');
-        return content;
+        if (signal?.aborted) throw cancelledError();
+        if (ctrl.signal.aborted || (!finished && !sawFinish) || !content.trim()) throw new Error('回复中断，请重试');
+        return finish(content);
       } finally {
         // 清理网络流不应阻塞已经确认的完成、失败或取消结果。
         void reader.cancel().catch(() => {});
         reader.releaseLock();
       }
     }
-    let data: { choices?: { message?: { content?: string } }[] };
+    let data: { choices?: { message?: { content?: string } }[] } & Parameters<typeof usage>[0];
     try {
       data = await res.json() as typeof data;
     } catch {
       throw new Error(privateContent ? '生活 AI 暂时不可用，请稍后重试' : 'AI 接口返回格式无效');
     }
     if (signal?.aborted) throw cancelledError();
-    if (ctrl.signal.aborted) throw new Error('AI 请求超时（30 秒）');
+    if (ctrl.signal.aborted) throw new Error(`AI 请求超时（${timeout / 1000} 秒）`);
     const content = data.choices?.[0]?.message?.content;
     if (typeof content !== 'string' || !content.trim()) {
       throw new Error(privateContent ? '生活 AI 未返回可用内容' : 'AI 接口未返回内容');
     }
-    return content;
+    if (forceSearch) usage(data);
+    return finish(content);
   } catch (err) {
     if (signal?.aborted) throw cancelledError();
+    if (forceSearch) {
+      onSearch?.({ status: 'failed', sources: [] });
+      if (ctrl.signal.aborted) throw new Error('联网请求超时（120 秒），请重试');
+      if (err instanceof TypeError || err instanceof SyntaxError) throw new Error('本次联网请求失败，请重试');
+    }
     if ((err instanceof DOMException && err.name === 'AbortError') || ctrl.signal.aborted) {
-      throw new Error('AI 请求超时（30 秒）');
+      throw new Error(`AI 请求超时（${timeout / 1000} 秒）`);
     }
     if (privateContent && err instanceof TypeError) throw new Error('生活 AI 暂时不可用，请稍后重试');
     throw err;

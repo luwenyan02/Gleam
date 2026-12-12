@@ -128,7 +128,7 @@ describe('bounded local comparison and trend', () => {
     await db.entries.bulkPut([entry(1, { amount: Number.MAX_SAFE_INTEGER, refundFlag: true, occurredAt: at(8) }), entry(2, { amount: Number.MAX_SAFE_INTEGER })]);
     await expect(getLifeLedgerReview(question, { ...scope, analysis: 'compare' })).rejects.toThrow('安全范围');
   });
-  it.each(['year', 'all', '', null])('rejects invalid analysis %s', async analysis => {
+  it.each(['decade', 'all', '', null])('rejects invalid analysis %s', async analysis => {
     await expect(getLifeLedgerReview(question, { ...scope, analysis } as LifeLedgerScope)).rejects.toThrow('有效');
   });
   it('suggests explicit modes locally while preserving selected month and income', async () => {

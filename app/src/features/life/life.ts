@@ -7,6 +7,7 @@
  * 视觉结构与原型 index.html #page-life（L611-677）一致；数据一律经 lifeRepo。
  */
 import './life.css';
+import { openLifeReview } from './lifeReview';
 import { iconHtml } from '../../assets/icons';
 import { esc } from '../../core/esc';
 import { on } from '../../core/store';
@@ -104,7 +105,7 @@ export function initLife(): void {
             <button id="lf-next" aria-label="查看下一月">${iconHtml('ic-right', 16)}</button>
           </div>
         </header>
-        <div class="lf-tools" aria-label="拾光工具"><button data-life-capture>${iconHtml('ic-pen', 16)}<span>快速记录</span></button><button data-life-edition>${iconHtml('ic-book', 16)}<span>拾光周刊</span></button><button data-life-ai-controls>${iconHtml('ic-set', 16)}<span>AI 与隐私</span></button></div>
+        <div class="lf-tools" aria-label="拾光工具"><button data-life-capture>${iconHtml('ic-pen', 16)}<span>快速记录</span></button><button data-life-edition>${iconHtml('ic-book', 16)}<span>拾光周刊</span></button><button data-life-review>${iconHtml('ic-chart', 16)}<span>生活回顾</span></button><button data-life-ai-controls>${iconHtml('ic-set', 16)}<span>AI 与隐私</span></button></div>
         <div id="lf-revisits"></div>
         <p class="sub" id="lf-today-sum" style="padding:0 4px 12px"></p>
         <div id="lf-feed"></div>
@@ -114,6 +115,7 @@ export function initLife(): void {
         const target = e.target as HTMLElement;
         if (target.closest('[data-life-capture]')) { void openLifeComposer(); return; }
         if (target.closest('[data-life-chat]')) { void openLifeChat(); return; }
+        if (target.closest('[data-life-review]')) { openLifeReview(viewMonth); return; }
         if (target.closest('[data-life-edition]')) { openLifeEdition(); return; }
         if (target.closest('[data-life-ai-controls]')) { void openLifeAiControls(); return; }
         if (target.closest('#lf-prev')) { shiftMonth(-1); return; }

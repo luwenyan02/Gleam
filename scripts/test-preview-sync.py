@@ -216,7 +216,9 @@ class PreviewSyncTests(unittest.TestCase):
         self.run_sync()
         count = len(self.ups())
         git(self.local,'remote','set-url','origin',str(self.root/'missing.git'))
-        self.run_sync(ok=False)
+        failed = self.run_sync(ok=False)
+        self.assertNotIn("私有仓库", failed.stderr)
+        self.assertIn("preview/orbstack", failed.stderr)
         self.assertEqual(git(self.local,'rev-parse','HEAD'),self.initial)
         self.assertEqual(len(self.ups()),count)
 

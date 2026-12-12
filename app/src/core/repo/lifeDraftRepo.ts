@@ -67,8 +67,8 @@ export async function claimLegacyLifeChatDraft(targetKey: string, legacyKeys: st
           && currentClaimed.messages.every((message, index) => sameMessage(message, migrated.messages[index]));
         const migratedIsPrefix = currentClaimed.messages.length >= migrated.messages.length
           && migrated.messages.every((message, index) => sameMessage(message, currentClaimed.messages[index]));
-        currentClaimed.messages = claimedIsPrefix ? structuredClone(preserveLedgerMarkers(migrated.messages, currentClaimed.messages))
-          : migratedIsPrefix ? preserveLedgerMarkers(currentClaimed.messages, migrated.messages)
+        currentClaimed.messages = claimedIsPrefix ? structuredClone(preservePrivacyMarkers(migrated.messages, currentClaimed.messages))
+          : migratedIsPrefix ? preservePrivacyMarkers(currentClaimed.messages, migrated.messages)
             : [...currentClaimed.messages, ...structuredClone(migrated.messages)];
         claimed.summaryProposal ??= migrated.summaryProposal;
         claimed.pendingReply ||= migrated.pendingReply;
@@ -173,6 +173,8 @@ export function validateLifeDraft(input: unknown): asserts input is LifeDraft {
       throw new Error('对话草稿结构无效');
     }
     if (message.ledgerAnalysis != null && typeof message.ledgerAnalysis !== 'boolean') throw new Error('账本分析标记无效');
+    if (message.unanswered != null && (message.role !== 'user' || typeof message.unanswered !== 'boolean')) throw new Error('待回答消息标记无效');
+    if (message.memoryContext != null && (message.role !== 'assistant' || typeof message.memoryContext !== 'boolean')) throw new Error('个人记忆标记无效');
     if (message.chart != null) {
       if (message.role !== 'assistant') throw new Error('仅助手消息支持图表');
       validateChatChart(message.chart);
@@ -203,11 +205,17 @@ function sameMessage(left: LifeChatMessage, right: LifeChatMessage): boolean {
     && JSON.stringify(left.photos ?? []) === JSON.stringify(right.photos ?? []);
 }
 
-/** 去重/迁移可以补齐旧内容，但不能抹去相同消息已有的财务隐私标记。 */
-function preserveLedgerMarkers(preferred: LifeChatMessage[], known: LifeChatMessage[]): LifeChatMessage[] {
+/** 去重和迁移时维持相同消息的隐私标记。 */
+function preservePrivacyMarkers(preferred: LifeChatMessage[], known: LifeChatMessage[]): LifeChatMessage[] {
   const identity = (message: LifeChatMessage) => JSON.stringify([message.role, message.content, message.photoRefs ?? [], message.photos ?? []]);
   const marked = new Set(known.filter(message => message.ledgerAnalysis).map(identity));
-  return marked.size ? preferred.map(message => marked.has(identity(message)) ? { ...message, ledgerAnalysis: true } : message) : preferred;
+  const privateReplies = new Set(known.filter(message => message.memoryContext).map(identity));
+  if (!marked.size && !privateReplies.size) return preferred;
+  return preferred.map(message => {
+    const key = identity(message);
+    return { ...message, ...(marked.has(key) ? { ledgerAnalysis: true } : {}),
+      ...(privateReplies.has(key) ? { memoryContext: true } : {}) };
+  });
 }
 
 function mergeConversation(
@@ -230,10 +238,10 @@ function mergeConversation(
     : migratedMessages;
   const containsExistingPrefix = messages.length >= existing.length
     && existing.every((message, index) => sameMessage(message, messages[index]));
-  if (containsExistingPrefix) return structuredClone(preserveLedgerMarkers(messages, existing));
+  if (containsExistingPrefix) return structuredClone(preservePrivacyMarkers(messages, existing));
   const storedContainsExistingPrefix = storedMessages.length >= existing.length
     && existing.every((message, index) => sameMessage(message, storedMessages[index]));
-  if (storedContainsExistingPrefix) return structuredClone(preserveLedgerMarkers(storedMessages, existing));
+  if (storedContainsExistingPrefix) return structuredClone(preservePrivacyMarkers(storedMessages, existing));
   if (!messages.length) return structuredClone(existing);
   return structuredClone([...existing, ...messages]);
 }
@@ -257,7 +265,7 @@ export async function getLifeDraft(key: string): Promise<LifeDraft | undefined> 
 
 function conversationIdentity(messages: LifeChatMessage[], privacy = true): string {
   return JSON.stringify(messages.map(message => [message.role, message.content, message.photoRefs ?? [], message.photos ?? [],
-    message.voiceDisplay, message.chart, message.search, message.repliedAt, privacy ? !!message.ledgerAnalysis : false]));
+    message.voiceDisplay, message.chart, message.search, message.repliedAt, privacy ? !!message.ledgerAnalysis : false, ...(privacy && message.memoryContext ? [true] : [])]));
 }
 
 async function conversationHash(messages: LifeChatMessage[]): Promise<string> {
@@ -304,7 +312,7 @@ export async function reconcileLifeChatDraft(draft: LifeDraft, note?: LifeNote, 
   if (unchangedSource && samePhotos) {
     if (source && draft.occurredAt === source.occurredAt) draft.occurredAt = note.occurredAt;
     if (source && JSON.stringify(draft.review) === JSON.stringify(source.review)) draft.review = structuredClone(note.review);
-    draft.messages = preserveLedgerMarkers(draft.messages, currentMessages);
+    draft.messages = preservePrivacyMarkers(draft.messages, currentMessages);
     draft.sourceUpdatedAt = note.updatedAt;
     draft.chatSource = nextSource;
     draft.aiExcluded = false;
@@ -318,7 +326,7 @@ export async function reconcileLifeChatDraft(draft: LifeDraft, note?: LifeNote, 
   if (!unchanged || draft.chatUpdatedAt !== version || draft.messages !== messages) return 'conflict';
   const fresh = await newLifeChatDraft(draft.key, note);
   if (draft.chatUpdatedAt !== version || draft.messages !== messages) return 'conflict';
-  fresh.messages = preserveLedgerMarkers(fresh.messages, draft.messages);
+  fresh.messages = preservePrivacyMarkers(fresh.messages, draft.messages);
   Object.assign(draft, fresh);
   return 'ready';
 }
@@ -479,6 +487,8 @@ export async function saveLifeDraft(key: string): Promise<number> {
         ...(message.repliedAt != null ? { repliedAt: message.repliedAt } : {}),
         ...(message.search ? { search: structuredClone(message.search) } : {}),
         ...(message.ledgerAnalysis ? { ledgerAnalysis: true } : {}),
+        ...(message.memoryContext ? { memoryContext: true } : {}),
+        ...(message.unanswered ? { unanswered: true } : {}),
         ...(messageRefs.length ? { photoRefs: messageRefs } : {}),
       });
     }

@@ -1,6 +1,6 @@
 # AI 模型预设维护
 
-核对日期：2026-10-22。按用户确认更新六个平台的对话模型目录；百炼仅采用用户指定的替换和移除，不额外扩充。基础调用采用 Chat Completions，聊天搜索的 Responses 适配见下文。推荐代表已核验接口与模态的常用候选，不代表已用真实账号比较准确率或费用。
+六个平台的目录于 2026-10-22 核对，2026-12-13 补充百炼 Qwen4-Max。基础调用采用 Chat Completions，聊天搜索的 Responses 适配见下文。推荐代表已核验接口与模态的常用候选，不代表已用真实账号比较准确率或费用。
 
 ## 平台目录与来源
 
@@ -24,17 +24,21 @@
 
 ## 请求兼容与测试边界
 
-### 文字聊天联网搜索（2026-10-20）
+### 文字聊天联网搜索（2026-12-13）
 
-用户当前使用阿里百炼 `qwen3.8-max`。按[联网搜索](https://help.aliyun.com/zh/model-studio/web-search)及[Responses API](https://help.aliyun.com/zh/model-studio/compatibility-with-openai-responses-api)文档，普通聊天对已确认支持的百炼模型调用原地域／业务空间下的 `/compatible-mode/v1/responses`，携带 `tools: [{ type: 'web_search' }]`，由模型按问题判断是否搜索。该协议从 `web_search_call.action.sources` 返回来源，不能把 Chat Completions 的 `enable_search` 与仅 DashScope 原生协议支持的 `enable_source`／`enable_citation` 混用。
+百炼官方端点新增 [Qwen4-Max](https://help.aliyun.com/zh/model-studio/qwen4-max)（`qwen4-max`，图片与文本），保留已有默认模型和用户配置。普通提问走 Responses，思考强度为 `reasoning.effort = low`。明确的独立实时查询使用同一业务空间的 Chat Completions，发送 `reasoning_effort: "low"`、`enable_search: true` 和 `search_options.forced_search: true`。不先请求一次模型再决定是否重发。
+
+天气问题未给城市时在本机追问。独立查询不自动引用个人记忆，不附带旧账本或其他对话。用户明确说「不要联网」时不提供搜索工具。Chat Completions 请求 `include_tool_usage`，流式请求另设 `stream_options.include_usage`。读取正文结束后的计量帧，`usage.x_tools.search.count` 为零时提示未执行搜索，缺少计量时保留未知状态。Responses 也识别 `tool_usage.web_search.num_requests`。计数只反映工具使用，不能证明结论正确。
+
+按[联网搜索](https://help.aliyun.com/zh/model-studio/web-search)及[Responses API](https://help.aliyun.com/zh/model-studio/compatibility-with-openai-responses-api)文档，普通聊天对已确认支持的百炼模型调用原地域／业务空间下的 `/compatible-mode/v1/responses`，携带 `tools: [{ type: 'web_search' }]`，由模型按问题判断是否搜索。该协议从 `web_search_call.action.sources` 返回来源，不能把 Chat Completions 的 `enable_search` 与仅 DashScope 原生协议支持的 `enable_source`／`enable_citation` 混用。
 
 2026-10-21 性能排查补充：按[千问 Responses 参数表](https://help.aliyun.com/zh/model-studio/qwen-api-via-openai-responses)，Qwen3.8 Max／Flash 在此接口默认最高 `xhigh` 思考强度；发送 `reasoning: { effort: 'none' }` 延续普通聊天原先关闭思考的响应策略，不套用 Chat Completions 参数。Qwen3.7 支持开关的版本使用 `enable_thinking: false`，排除仅思考的 Max preview／2026-05-17；其余模型不新增思考字段。流式响应仍以整个 `response.completed` 为成功边界，文字完成事件不冒充整轮完成；清理流的异步取消不阻塞已确认的完成或失败。
 
 Android 流式补充：全局 CapacitorHttp 会先读完 POST 正文，并按行重建时去掉末尾一个换行；这既使回复整包交付，也让旧解析器遗漏最后的 completed 帧。AI 流式 POST 改走专用原生通道，按需读取有界原始字节，由 JS ReadableStream 交给同一解析器；非流式请求、云备份及全局 HTTP 配置沿用。EOF 可结束最后一帧的分帧，但仍须明确协议终态；Responses 的 done 全文快照按内容索引校正，不能单凭任一 done 或 EOF 宣布成功。取消、原生超时、销毁和测试网络隔离均须覆盖原生通道；云端合成验证不等于手机／实际服务验收。
 
-分别记录可搜索、搜索中、实际已搜索、未使用搜索、当前配置未接入和未完成状态；只根据工具完成事件或实际用量确认执行，不根据模型正文猜测。来源仅采用已完成工具返回的 HTTP(S) 链接，去重、限长、过滤凭据和可执行协议，不预加载来源网页或站点图标；点开后在浏览器查看。API 不保证每次返回来源，已搜索而无可用链接时如实显示。搜索状态及来源随对应消息和未完成检查点存储，重新回答不继承旧来源。
+分别记录可搜索、搜索中、实际已搜索、未使用搜索、当前配置未接入和未完成状态；只根据工具完成事件或实际用量确认执行，不根据模型正文猜测。来源仅采用已完成工具返回的 HTTP(S) 链接，去重、限长、过滤凭据和可执行协议，不预加载来源网页或站点图标。聊天气泡不额外显示检索标志或来源列表。搜索状态及来源随对应消息和未完成检查点存储，重新回答不继承旧来源。
 
-搜索请求使用本机显式构建的最近上下文，发送 `store: false`，不使用服务端 `previous_response_id`；服务商的数据规则仍适用。生活 AI 已开启时，聊天以点击发送为准，不再逐条弹出素材确认；关闭时保留一次启用确认，整理、周刊及账本范围仍独立确认。搜索查询由服务商处理，可能产生费用，帮助中保留说明。搜索失败不静默回退重发；账本分析、含财务分析的上下文、记账、整理和周刊不启用搜索。其他服务商或未知自定义代理继续原聊天协议，不推断其搜索能力。模拟响应／事件与多宽度浏览器回归不等于实际账号、地域和手机的百炼服务验收。
+Responses 普通聊天使用本机显式构建的最近上下文，发送 `store: false`，不使用服务端 `previous_response_id`；服务商的数据规则仍适用。生活 AI 已开启时，聊天以点击发送为准，不再逐条弹出素材确认；关闭时保留一次启用确认，整理、周刊及账本范围仍独立确认。搜索查询由服务商处理，可能产生费用，帮助中保留说明。搜索失败不静默回退重发；账本分析、含财务分析的上下文、记账、整理和周刊不启用搜索。其他服务商或未知自定义代理继续原聊天协议，不推断其搜索能力。模拟响应／事件与多宽度浏览器回归不等于实际账号、地域和手机的百炼服务验收。
 
 - GPT-6 Astra 不发送不支持的 `temperature`；GPT-5.6 使用默认采样和低推理强度，见 [OpenAI 模型指导](https://developers.openai.com/api/docs/guides/latest-model)。
 - Kimi K3 使用低推理强度，不发送固定采样参数，见[平台重要限制](https://platform.kimi.com/docs/guide/kimi-k3-quickstart)。

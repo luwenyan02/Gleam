@@ -79,7 +79,7 @@ function openEmailSheet(config: EmailConfig, token: string, onChanged: () => voi
         <div class="sheet-head"><p class="sheet-title">发送邮箱备份</p><button class="icon-btn" data-email-close aria-label="关闭">${iconHtml('ic-close')}</button></div>
         <div class="sheet-scroll bk-form">
           <p class="eb-destination">收件邮箱：<b>${esc(config.recipient)}</b></p>
-          <p class="tiny eb-destination">通过 ${esc(config.username)} 发送完整加密备份。</p>
+          <p class="tiny eb-destination">通过 ${esc(config.username)} 发送加密备份，包含个人记忆清单。</p>
           <label class="cb-field"><span>备份口令</span><input class="note" type="password" id="email-p1" placeholder="至少 8 位" autocomplete="new-password"></label>
           <label class="cb-field"><span>确认口令</span><input class="note" type="password" id="email-p2" placeholder="再次输入备份口令" autocomplete="new-password"></label>
           <p class="tiny">口令不会随邮件发送，也不会保存；忘记口令将无法恢复。备份不包含云端及 AI 密钥。</p>

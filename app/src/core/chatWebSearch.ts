@@ -10,7 +10,7 @@ export function webSearchEndpoint(baseUrl: string, model: string): string | unde
   try {
     const url = new URL(baseUrl.trim());
     const official = /^(?:dashscope(?:-intl|-us)?\.aliyuncs\.com|[a-z0-9-]+\.[a-z0-9-]+\.maas\.aliyuncs\.com)$/.test(url.hostname);
-    const supported = /^(?:qwen3\.(?:8|7|5)-(?:max|plus|flash)(?:[-\w.]*)?|qwen3\.6-(?:plus|flash|35b-a3b)(?:[-\w.]*)?|deepseek-v4(?:\.1)?-(?:pro|flash)(?:[-\w.]*)?|kimi-k3|glm-5\.2)$/i.test(model);
+    const supported = /^(?:qwen4-max|qwen3\.(?:8|7|5)-(?:max|plus|flash)(?:[-\w.]*)?|qwen3\.6-(?:plus|flash|35b-a3b)(?:[-\w.]*)?|deepseek-v4(?:\.1)?-(?:pro|flash)(?:[-\w.]*)?|kimi-k3|glm-5\.2)$/i.test(model);
     const path = url.pathname.replace(/\/+$/, '').replace(/\/(?:chat\/completions|responses)$/, '');
     if (!official || !supported || url.protocol !== 'https:' || url.port || url.username || url.password || url.search || url.hash || path !== '/compatible-mode/v1') return;
     return url.origin + path + '/responses';
@@ -35,9 +35,11 @@ export function validChatWebSearch(value: unknown): value is ChatWebSearch {
     && data.sources.every(source => typeof source?.title === 'string' && source.title.length <= 180 && !!safeSearchSource(source));
 }
 
-export function searchInstructions(messages: unknown[], enabled: boolean): unknown[] {
+export function searchInstructions(messages: unknown[], enabled: boolean, forced = false): unknown[] {
   const date = new Date().toLocaleDateString('sv-SE');
-  const instruction = `当前设备日期：${date}。${enabled
+  const instruction = `当前设备日期：${date}。${forced
+    ? '本次已请求百炼联网搜索。根据本轮实际返回的检索内容回答，说明适用的地点与日期。缺少必要条件时先追问，未获得有效结果要直说，不能编造实时数据或链接。'
+    : enabled
     ? '本次已提供 web_search 联网搜索工具，按问题需要调用；不要沿用历史对话中的“不能联网”声明。只有工具实际执行并返回结果后，才可说已搜索或核实。未执行搜索、失败或来源不足时，明确说明，不能编造实时结论。不编造来源编号。'
     : '本次配置未接入联网搜索，不能核实实时信息；只说明本次请求的限制，不宣称模型本身没有搜索能力。'}`;
   const first = messages[0] as { role?: string; content?: unknown } | undefined;
@@ -66,11 +68,13 @@ interface SearchResponse {
   status?: string;
   error?: unknown;
   output?: ResponseItem[];
+  tool_usage?: { web_search?: { num_requests?: number } };
   usage?: { x_tools?: { web_search?: { count?: number } } };
 }
 
 /** Responses 的思考参数不能直接套用 Chat Completions；其余模型保留已有行为。 */
 function searchModelOptions(model: string): Record<string, unknown> {
+  if (/^qwen4-max$/i.test(model)) return { reasoning: { effort: 'low' } };
   // 官方 Responses 参数表：Qwen3.8 Max/Flash 默认 xhigh，支持 none。
   if (/^qwen3\.8-(?:max|flash)(?:[-\w.]*)?$/i.test(model)) return { reasoning: { effort: 'none' } };
   // Qwen3.7 仍支持此开关；这两个 Max 版本只支持思考，不能强行关闭。
@@ -108,8 +112,8 @@ export async function requestWebSearchChat(request: SearchRequest): Promise<stri
   const completed = (response: SearchResponse): string => {
     if (response.status !== 'completed' || response.error) throw new Error('回复中断，请重试');
     for (const entry of response.output ?? []) item(entry);
-    const count = response.usage?.x_tools?.web_search?.count;
-    if (Number.isSafeInteger(count) && count! > 0) searched = true;
+    const count = response.tool_usage?.web_search?.num_requests ?? response.usage?.x_tools?.web_search?.count;
+    if (!searchFailed && Number.isSafeInteger(count) && count! > 0) searched = true;
     update(searched ? 'searched' : searchFailed || state.status === 'searching' ? 'failed' : 'not-used');
     const final = (response.output ?? []).filter(entry => entry.type === 'message')
       .flatMap(entry => entry.content ?? []).filter(part => part.type === 'output_text' && typeof part.text === 'string').map(part => part.text).join('');

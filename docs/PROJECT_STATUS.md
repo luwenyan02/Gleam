@@ -1,5 +1,33 @@
 # 拾光项目状态与交接
 
+## v1.13.1 聊天检索与年度账本分析预览（2026-12-13）
+
+[预览分支](https://github.com/luwenyan02/Gleam/tree/preview/orbstack)从 [v1.13.0 的提交](https://github.com/luwenyan02/Gleam/commit/1d81f560cd17c9c49e2715f13738d18795ac373c) 继续开发。正式版仍为 v1.11.48。
+
+- 阿里百炼的 `qwen4-max` 已加入模型目录和联网名单。普通聊天按需搜索。问「先帮我查查今天的天气情况」后，先在本机确认城市。补充「北京」或直接问带城市的天气时，只发送这次查询，请求百炼执行搜索。失败不自动重发。详见[模型接入](ai-models.md)。
+- 「那你帮我分析下我这一年的消费情况吧」此前会进入普通聊天。现在先显示本机账本预览，默认当年一月至本月。「近 12 个月」包含截止月，可跨年。收入按选项单独纳入。整段合计与逐月数据分别核算，转账、借贷、退款及报销沿用原口径。
+- 每次分析都要确认问题和汇总。请求不附带逐笔记录，不启用搜索。返回时再次校验原数据和接口，失效的回复不会留在草稿里。金额、分类与月份可在本机核对，查看明细不调用模型。
+- 云端生产构建、1,888 项单元测试、21 个相关浏览器脚本和敏感信息检查通过。离线账本评测在 UTC、上海和纽约三个时区各通过 244 项。复测入口为 `test_qwen4_search.py` 和 `test_chat_ledger_year.py`，使用模拟服务及虚构账单。真实百炼账号、手机和 Mac OrbStack 仍需实际验收。[按提交查看预览检查](https://github.com/luwenyan02/Gleam/actions/workflows/preview.yml?query=branch%3Apreview%2Forbstack)。
+
+## v1.13.0 三阶段预览（2026-12-12）
+
+[预览分支](https://github.com/luwenyan02/Gleam/tree/preview/orbstack)在 [PR #20](https://github.com/luwenyan02/Gleam/pull/20) 合入后的 `30cd502` 上继续开发。当前正式安装包仍为 v1.11.48。本节记录预览差异，旧版发布证据见下节。
+
+| 阶段 | 已实现 | 验收入口 |
+| --- | --- | --- |
+| [v1.11.49](https://github.com/luwenyan02/Gleam/commit/da6ac0b65769e32ad2f6bf359c602ea2b8fc6429) | 公开正式版匿名检查和下载，保留既有更新校验，完善预览同步和更新说明 | 我的 → 关于和帮助 → 关于拾光 · [预览 CI](https://github.com/luwenyan02/Gleam/actions/runs/48940507884) |
+| [v1.12.0](https://github.com/luwenyan02/Gleam/commit/7488c375dc21160fdeb6f8d914b0f3e37583bd3c) | 本机记忆清单，按话题匹配并带入新聊天，加密备份迁移 | 和拾光聊聊 → 记忆 · [预览 CI](https://github.com/luwenyan02/Gleam/actions/runs/48941157860) |
+| v1.13.0 | 自动写日记、手动挑选片段、月度和年度回顾、往年今日，补充撤销与重试边界 | 聊天中的生活片段、拾光 → 生活回顾 · [预览检查](https://github.com/luwenyan02/Gleam/actions/workflows/preview.yml?query=branch%3Apreview%2Forbstack) |
+
+### 数据处理与回归重点
+
+- 生活 AI 默认关闭。启用后，三个自动功能默认开启，可从聊天「记忆」或「拾光 → AI 与隐私 → 个人记忆与自动保存」单独关闭。记忆最多 100 条，每条最多 240 字。关闭不清空已有内容。
+- 仅在新消息成功得到回复后，用本机规则从用户原话识别偏好和经历。不会补写历史、失败、停止或重试的消息。每轮经历按发送时的本地日期合成一篇日记，同日同文去重，回收站也计入。手动编辑可改日期。规则不能可靠识别所有敏感信息或相对日期。
+- 纯文字提问至多附一条匹配的记忆，随本轮问题发给当前配置的模型，不同时发送旧对话、照片或账本，也不使用联网搜索。带记忆的回复通过有效性检查后再显示，防止中途停用或删除时留下部分内容。语音聊不自动引用或归档为日记。
+- 回顾在本机读取正式保存且未删除、未排除 AI 的日记和照片记录。使用 [备份说明](data-backup.md) 核验记忆清单、原会话与自动日记的不同迁移范围。
+- 本轮生产构建、1,736 项应用单测、20 项预览同步测试、7 项云环境脚本测试与敏感信息扫描通过。离线记账评估在 UTC、上海和纽约三个时区各通过 242 项。依赖审计无高危或严重项，仍有 6 项中危、1 项低危提示。
+- 云环境本轮已重新初始化。可用 `app/e2e/test_life_companion.py`、`test_chat_diary.py`、`test_life_review.py` 重测核心路径。浏览器验收使用虚构数据和模拟服务，覆盖 360、390、400、430 和 1280 像素。真实模型效果、小米 14 收音和升级、本机 [OrbStack](LOCAL_PREVIEW.md) 待验收。
+
 ## v1.11.48 短语音记账时间修复（2026-12-08）
 
 截至 2026-12-12，[v1.11.48](https://github.com/luwenyan02/Gleam/releases/tag/v1.11.48) 是 GitHub 最新正式版。Android 版本为 `1.11.48 / 11148`，发布页提供原证书签名的 APK 和 SHA-256 校验文件。安装与校验步骤见[发布指南](release.md)。
@@ -9,7 +37,7 @@
 - [PR #19](https://github.com/luwenyan02/Gleam/pull/19) 已合入 `main`，发布标签固定在 [`078d6bcdef8b2c50e679d20ebb3ca38825667263`](https://github.com/luwenyan02/Gleam/commit/078d6bcdef8b2c50e679d20ebb3ca38825667263)。后续文档提交不改变安装包的源码版本。
 - [PR 检查](https://github.com/luwenyan02/Gleam/actions/runs/48031634868)和[合并后主分支检查](https://github.com/luwenyan02/Gleam/actions/runs/48036251885)各 8 项通过。发布前的验证记录包括 1,669 项应用单测、192 项 Android 单测、三组浏览器回归、生产构建和安装包核验。更新构建依赖后，审计未发现高危或严重项。
 - 12 月 12 日，`preview/orbstack` 从 [`0c97828`](https://github.com/luwenyan02/Gleam/commit/0c97828880fae1104e6cd8af39e106b5cf6ceb0a) 快进至发布提交 `078d6bc`，同步前没有预览分支独有的提交。[本次预览检查](https://github.com/luwenyan02/Gleam/actions/runs/48931277293)三项全部通过。后续开发前请核对两个远端分支的实际提交。
-- 12 月 7 日，云开发环境启动失败（`environment_startup_failed`），恢复情况待确认。下次使用时按[云开发环境指南](CLOUD_DEVELOPMENT.md)检查启动和依赖。本机 [OrbStack 预览](LOCAL_PREVIEW.md)需另行验收。
+- 12 月 7 日的云开发环境曾启动失败（`environment_startup_failed`）。12 月 12 日已在新的工作区完成初始化、构建和浏览器验证。下次使用时按[云开发环境指南](CLOUD_DEVELOPMENT.md)检查启动和依赖。本机 [OrbStack 预览](LOCAL_PREVIEW.md)需另行验收。
 
 ### 短语音真机验收
 

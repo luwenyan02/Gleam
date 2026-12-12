@@ -1,5 +1,5 @@
 import { validateChatChart, type ChatChart } from './chatChart';
-import { lifeLedgerCategoryShares, lifeLedgerPeriods, lifeLedgerScopeLabel, type LifeLedgerReview } from './repo/lifeLedgerContextRepo';
+import { isAnnualLedgerMode, lifeLedgerCategoryShares, lifeLedgerPeriods, lifeLedgerScopeLabel, type LifeLedgerReview } from './repo/lifeLedgerContextRepo';
 
 export function isChatChartQuestion(question: string): boolean {
   return /图表|柱状图|条形图|折线图|饼图|环形图|(?:画|绘制|生成|做|转成).{0,40}图/.test(question);
@@ -14,7 +14,11 @@ export function ledgerChatChart(review: LifeLedgerReview): ChatChart | undefined
 function ledgerChart(review: LifeLedgerReview): ChatChart {
   const periods = lifeLedgerPeriods(review);
   const summary = review.summary;
-  const trend = periods.length > 1 || /收支|收入/.test(review.question);
+  const annual = isAnnualLedgerMode(summary.analysis?.kind);
+  // 年度分类图取整段合计，逐月图才按各月绘制，不把合计误作最后一个月。
+  const categoriesRequested = /饼图|环形图|分类|占比|构成|分布/.test(review.question)
+    && !/收支|收入|各月|每月|逐月|月度|走势|趋势/.test(review.question);
+  const trend = annual ? !categoriesRequested : periods.length > 1 || /收支|收入/.test(review.question);
   let labels: string[];
   let series: ChatChart['series'];
   if (trend) {
@@ -38,8 +42,9 @@ function ledgerChart(review: LifeLedgerReview): ChatChart {
   const donut = !trend && lifeLedgerCategoryShares(summary).every(value => value !== null)
     && /饼图|环形图|占比/.test(review.question) && series.length === 1
     && series[0].values.every(value => value >= 0) && series[0].values.some(value => value > 0);
+  const subject = annual && trend ? (series.length > 1 ? '月度收支' : '月度净支出') : trend ? '收支' : '支出分类';
   return validateChatChart({ version: 1, type: donut ? 'donut' : /折线/.test(review.question) ? 'line' : 'bar',
-    title: `${lifeLedgerScopeLabel(summary.scope)}${summary.analysis?.kind === 'trend' ? ' · 近6月' : summary.analysis?.kind === 'compare' ? ' · 月度对比' : ''}${trend ? '收支' : '支出分类'}`,
+    title: `${lifeLedgerScopeLabel(summary.scope)}${summary.analysis?.kind === 'trend' ? ' · 近6月' : summary.analysis?.kind === 'compare' ? ' · 月度对比' : annual ? ' · ' : ''}${subject}`,
     labels, series, unit: '元', valueDivisor: 100 });
 }
 

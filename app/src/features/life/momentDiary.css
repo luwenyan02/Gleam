@@ -1,0 +1,23 @@
+.moment-diary{display:grid;grid-template-columns:minmax(0,1fr);gap:12px;margin-top:0;font-size:var(--text-body)}
+.moment-line,.moment-row,.moment-row label,.moment-exclude{display:flex;align-items:center;gap:10px}
+.moment-line{justify-content:space-between;font-size:var(--text-meta);color:var(--muted)}
+.moment-list{max-height:25vh;max-height:25dvh;overflow-y:auto;background:var(--bg);border-radius:var(--r-s);padding:0 10px}
+.moment-row+.moment-row{border-top:1px solid var(--border)}
+.moment-row label,.moment-exclude{flex:1;min-width:0;min-height:44px;line-height:1.6;cursor:pointer}
+.moment-row,.moment-row label{align-items:flex-start}
+.moment-row label{padding-block:8px}
+.moment-row label span{min-width:0;overflow-wrap:anywhere;white-space:pre-wrap}
+.moment-row input[type=checkbox]{margin-top:calc(.8 * var(--text-body) - 10px)}
+.moment-row button{flex:none;min-width:44px;min-height:44px;color:var(--primary);font-size:var(--text-meta);font-weight:600}
+.moment-diary input[type=checkbox]{width:20px;height:20px;flex:none;accent-color:var(--primary)}
+.moment-diary label:has(input[type=checkbox]:focus-visible){outline:2px solid var(--input-focus);outline-offset:-2px;border-radius:var(--r-s)}
+.moment-field{display:grid;grid-template-columns:minmax(0,1fr);gap:6px;font-weight:600;font-size:var(--text-meta)}
+.moment-field .note{margin:0;padding:10px 12px;line-height:1.65;font-size:var(--text-body);font-weight:400}
+.moment-field textarea{resize:vertical;min-height:108px}
+.moment-exclude{font-size:var(--text-meta);color:var(--muted)}
+.moment-diary [data-moment-suggestion]{background:var(--accent-soft);padding:12px;border-radius:var(--r-s)}
+.moment-diary [data-moment-suggestion] p{margin:8px 0 12px;line-height:1.7;white-space:pre-wrap;overflow-wrap:anywhere}
+.moment-status{font-size:var(--text-meta);color:var(--muted);line-height:1.6;max-height:12vh;overflow:auto;overflow-wrap:anywhere;margin-bottom:8px}
+.moment-status:empty{display:none}
+.moment-actions{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+.moment-actions .btn{padding:10px 6px}

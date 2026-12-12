@@ -23,6 +23,12 @@ it('gives distinct recovery instructions for credentials, integrity and installa
   expect(updateError({ code: 'RECHECK' })).toContain('重新检查');
 });
 
+it('公开发布访问失败不会提示一个不存在的 Token 已过期，旧凭据可移除', () => {
+  expect(updateError({ code: 'NOT_FOUND' })).not.toMatch(/Token/);
+  expect(updateError({ code: 'FORBIDDEN' })).toContain('稍后');
+  expect(updateError({ code: 'AUTH' })).toContain('移除');
+});
+
 it('下载进度只接受当前请求及版本，单调递增，校验完成前不显示百分之百', () => {
   const event = { requestId: 'current', releaseId: '17', received: 420, total: 1000 };
   expect(updateProgress(0, event, 'current', '17')).toBe(42);

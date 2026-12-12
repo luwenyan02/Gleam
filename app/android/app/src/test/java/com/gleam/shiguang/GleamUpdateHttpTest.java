@@ -17,6 +17,41 @@ public class GleamUpdateHttpTest {
         if(location!=null) result.header("Location",location);
         return result.build();
     }
+    @Test public void publicReleasesAndAssetsNeverSendABearerPlaceholder() throws Exception {
+        for (String optionalToken : new String[] {null, ""}) {
+            List<Request> requests=new ArrayList<>();
+            OkHttpClient client=new OkHttpClient.Builder().followRedirects(false).addInterceptor(chain->{
+                Request request=chain.request(); requests.add(request);
+                return request.url().encodedPath().contains("/assets/")
+                    ? response(request,302,"https://release-assets.githubusercontent.com/example")
+                    : response(request,200,null);
+            }).build();
+            try(Response ignored=GleamUpdateHttp.get(client,guard,GleamUpdateRelease.API+"/latest",optionalToken,false)) {}
+            try(Response ignored=GleamUpdateHttp.get(client,guard,GleamUpdateRelease.API+"/assets/22",optionalToken,true)) {}
+            try(Response ignored=GleamUpdateHttp.get(client,guard,GleamUpdateRelease.API+"/assets/21",optionalToken,true)) {}
+            assertEquals(5,requests.size());
+            for(Request request:requests) assertNull(request.header("Authorization"));
+            assertEquals("application/vnd.github+json",requests.get(0).header("Accept"));
+            assertEquals("application/octet-stream",requests.get(1).header("Accept"));
+            assertEquals("2022-11-28",requests.get(0).header("X-GitHub-Api-Version"));
+            assertNull(requests.get(2).header("X-GitHub-Api-Version"));
+        }
+    }
+    @Test public void anonymousErrorsDoNotReportAnExpiredTokenOrRetryWithCredentials() throws Exception {
+        for(int status:new int[]{302,401,403,404,429}) {
+            List<Request> requests=new ArrayList<>();
+            OkHttpClient client=new OkHttpClient.Builder().followRedirects(false).addInterceptor(chain->{
+                requests.add(chain.request());
+                return response(chain.request(),status,"https://unapproved.example/file");
+            }).build();
+            try { GleamUpdateHttp.get(client,guard,GleamUpdateRelease.API+"/assets/21",null,true); fail(); }
+            catch(GleamUpdateHttp.Failure error) {
+                assertEquals(status==302 ? "DOWNLOAD_SOURCE" : status==404 ? "NOT_FOUND" : "FORBIDDEN",error.code);
+            }
+            assertEquals(1,requests.size());
+            assertNull(requests.get(0).header("Authorization"));
+        }
+    }
     @Test public void authenticatesOnlyTheFirstApiHop() throws Exception {
         List<Request> requests=new ArrayList<>();
         OkHttpClient client=new OkHttpClient.Builder().followRedirects(false).followSslRedirects(false).addInterceptor(chain->{

@@ -1,10 +1,28 @@
+import { formatFen } from '../../core/money';
 import { esc } from '../../core/esc';
 import { monthKey, shiftMonthKey } from '../../core/period';
 import { getLifeAiDestination } from '../../core/repo/lifeAiRepo';
-import { approveLifeLedgerReview, getLifeLedgerReview, lifeLedgerReviewText, suggestLifeLedgerScope, recentLifeLedgerScope, type LifeLedgerGrant, type LifeLedgerReview, type LifeLedgerScope, lifeLedgerReviewCount } from '../../core/repo/lifeLedgerContextRepo';
+import { approveLifeLedgerReview, getLifeLedgerReview, isAnnualLedgerMode, lifeLedgerReviewText, suggestLifeLedgerScope, recentLifeLedgerScope, type LifeLedgerGrant, type LifeLedgerReview, type LifeLedgerScope, lifeLedgerReviewCount } from '../../core/repo/lifeLedgerContextRepo';
 import { getSetting, setSetting } from '../../core/repo/settingsRepo';
 import { openMonthWheel } from '../../shared/dateTimeWheel';
 import { closeSheet, openSheet } from '../shell/sheet';
+
+// 年度的完整逐月明细较长。先展示本次问题、准确日期与总计，展开即可核对全部待发内容。
+function renderLedgerPreview(el: HTMLElement, review: LifeLedgerReview): void {
+  const { summary, question } = review;
+  const text = lifeLedgerReviewText(review);
+  if (!summary.analysis || !isAnnualLedgerMode(summary.analysis.kind)) {
+    el.textContent = text;
+    return;
+  }
+  el.innerHTML = `<div class="life-ledger-year-preview">
+    <p>${esc(question)}</p>
+    <small>${esc(summary.range.label)}</small>
+    <div><span>净支出</span><b>¥${formatFen(summary.totals.expenseFen)}</b></div>
+    ${summary.income ? `<div><span>收入</span><b>¥${formatFen(summary.income.incomeFen)}</b></div>` : ''}
+    <details><summary>核对发送内容 · 分类及 ${summary.analysis.periods.length} 个月汇总</summary><p>${esc(text)}</p></details>
+  </div>`;
+}
 
 export interface ConfirmedLifeLedger {
   ledgerGrant: LifeLedgerGrant;
@@ -40,7 +58,7 @@ export async function confirmLifeLedgerAi(question: string, signal: AbortSignal,
         <div class="sheet-scroll life-ledger-review">
           <div class="life-ledger-month"><button class="icon-btn" data-ledger-prev aria-label="上个月">‹</button><button class="pick-trigger" data-ledger-month aria-label="选择分析月份"></button><button class="icon-btn" data-ledger-next aria-label="下个月">›</button></div>
           <div class="life-ledger-period" role="group" aria-label="统计范围"><button class="chip" data-ledger-period="calendar">自然月</button><button class="chip" data-ledger-period="accounting">财务月</button><button class="chip" data-ledger-period="recent">近30天</button></div>
-          <div class="life-ledger-period life-ledger-modes" role="group" aria-label="分析方式"><button class="chip" data-ledger-analysis="month">单月分类</button><button class="chip" data-ledger-analysis="compare">对比上月</button><button class="chip" data-ledger-analysis="trend">近 6 月</button></div>
+          <div class="life-ledger-period life-ledger-modes" role="group" aria-label="分析方式"><button class="chip" data-ledger-analysis="month">单月分类</button><button class="chip" data-ledger-analysis="compare">对比上月</button><button class="chip" data-ledger-analysis="trend">近 6 月</button><button class="chip" data-ledger-analysis="year">年初至所选月</button><button class="chip" data-ledger-analysis="rollingYear">近 12 个月</button></div>
           <label class="lc-check"><input type="checkbox" data-ledger-income ${scope.includeIncome ? 'checked' : ''}>同时包含收入汇总</label>
           <p class="sub" data-ledger-scope-help></p>
           <div class="life-ledger-preview" data-ledger-preview aria-live="polite">正在本机汇总…</div>
@@ -61,12 +79,17 @@ export async function confirmLifeLedgerAi(question: string, signal: AbortSignal,
         el.querySelector<HTMLElement>('.life-ledger-modes')!.hidden = scope.period === 'recent';
         el.querySelector<HTMLElement>('[data-ledger-scope-help]')!.textContent = scope.period === 'recent'
           ? '最近 30 个自然日，具体日期见下方范围。'
+          : scope.analysis === 'year' ? '从所选年份的 1 月到所选月份，按自然月汇总。'
+          : scope.analysis === 'rollingYear' ? '含所选月份，向前共 12 个自然月。'
           : '以所选月份为截止月。自然月从 1 日开始；财务月使用设置中的月起始日。';
         el.querySelectorAll<HTMLButtonElement>('[data-ledger-period]').forEach(button => {
           const selected = button.dataset.ledgerPeriod === scope.period;
           button.classList.toggle('active', selected); button.setAttribute('aria-pressed', String(selected));
         });
         el.querySelectorAll<HTMLButtonElement>('[data-ledger-analysis]').forEach(button => {
+          if (button.dataset.ledgerAnalysis === 'year' || button.dataset.ledgerAnalysis === 'rollingYear') {
+            button.hidden = scope.period !== 'calendar';
+          }
           const selected = button.dataset.ledgerAnalysis === (scope.analysis ?? 'month');
           button.classList.toggle('active', selected); button.setAttribute('aria-pressed', String(selected));
         });
@@ -74,7 +97,7 @@ export async function confirmLifeLedgerAi(question: string, signal: AbortSignal,
           const next = await getLifeLedgerReview(question, scope);
           if (settled || signal.aborted || currentVersion !== version) return;
           review = next;
-          preview.textContent = lifeLedgerReviewText(next);
+          renderLedgerPreview(preview, next);
           const count = lifeLedgerReviewCount(next);
           approve.disabled = count === 0;
           if (!count) error.textContent = '所选范围暂无账单，不会发送 AI 请求。可以切换范围查看。';
@@ -98,13 +121,16 @@ export async function confirmLifeLedgerAi(question: string, signal: AbortSignal,
         if (period === 'recent') scope = recentLifeLedgerScope(Date.now(), scope.includeIncome);
         else {
           const { endDate: _old, ...monthly } = scope;
+          if (isAnnualLedgerMode(monthly.analysis)) delete monthly.analysis;
           scope = { ...monthly, period };
         }
         void refresh();
       }));
       el.querySelectorAll<HTMLButtonElement>('[data-ledger-analysis]').forEach(button => button.addEventListener('click', () => {
         const { analysis: _old, ...base } = scope;
-        scope = button.dataset.ledgerAnalysis === 'month' ? base : { ...base, analysis: button.dataset.ledgerAnalysis as 'compare' | 'trend' };
+        const mode = button.dataset.ledgerAnalysis;
+        if (scope.period === 'recent' || (scope.period !== 'calendar' && (mode === 'year' || mode === 'rollingYear'))) return;
+        scope = mode === 'month' ? base : { ...base, analysis: mode as LifeLedgerScope['analysis'] };
         void refresh();
       }));
       el.querySelector<HTMLInputElement>('[data-ledger-income]')!.onchange = event => {

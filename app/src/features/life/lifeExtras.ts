@@ -1,3 +1,4 @@
+import { openPersonalMemorySheet } from './personalMemorySheet';
 import { esc } from '../../core/esc';
 import { iconHtml } from '../../assets/icons';
 import { getSetting, setSetting } from '../../core/repo/settingsRepo';
@@ -17,14 +18,16 @@ export async function openLifeAiControls(): Promise<void> {
       <label class="life-ai-toggle"><span>启用生活 AI</span><input type="checkbox" role="switch" id="life-ai-enabled" ${enabled ? 'checked' : ''}></label>
       <div class="life-ai-privacy">
         <div class="life-ai-privacy-copy">
-          <p>${iconHtml('ic-lock', 16)}<span><strong>本机保存：</strong>记录默认留在本机。</span></p>
-          <p>${iconHtml('ic-cloud', 16)}<span><strong>按需发送：</strong>聊天与附件发送后、语音连接后，传给你配置的 AI 服务。</span></p>
+          <p>${iconHtml('ic-lock', 16)}<span><strong>本机保存：</strong>默认从聊天原话中记住偏好并把经历写成日记。</span></p>
+          <p>${iconHtml('ic-cloud', 16)}<span><strong>按需发送：</strong>聊天和本轮附件、通话中的声音发给你配置的 AI 服务。纯文字提问默认可附一条相关记忆。</span></p>
           <p>${iconHtml('ic-eye', 16)}<span><strong>隐私确认：</strong>在整理记录、生成周刊、分析账单数据前，需确认发送内容。</span></p>
         </div>
         <details><summary>更多隐私说明</summary><p>关闭 AI 仍可记录、阅读已收藏周刊。单条记录可在「标题与更多」中排除。周刊可单独清理，不会自动生成，也不发送照片和账单。</p></details>
       </div>
+      <button class="life-ai-settings" data-life-memories><span>个人记忆与自动保存</span>${iconHtml('ic-right', 18)}</button>
       <button class="life-ai-settings" data-life-ai-config><span>AI 接口设置</span>${iconHtml('ic-right', 18)}</button></div>`;
     el.querySelector('[data-life-close]')!.addEventListener('click', closeSheet);
+    el.querySelector('[data-life-memories]')!.addEventListener('click', () => { closeSheet(); openPersonalMemorySheet(); });
     el.querySelector('[data-life-ai-config]')!.addEventListener('click', () => { closeSheet(); openAiSettings(); });
     el.querySelector<HTMLInputElement>('#life-ai-enabled')!.onchange = async event => {
       const checkbox = event.target as HTMLInputElement;
