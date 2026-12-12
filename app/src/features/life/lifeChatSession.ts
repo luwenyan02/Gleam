@@ -1,3 +1,4 @@
+import { chatLookup } from '../../core/chatLookup';
 import { automaticMemoryTurn } from '../../core/repo/memoryTurn';
 import { captureLifeTurn } from '../../core/repo/lifeCaptureRepo';
 import type { LifeDraft } from '../../core/types';
@@ -137,7 +138,9 @@ export function startChatReply(
       const question = draft.messages[messageIndex].content;
       const capture = !regenerate && options.captureAt != null && !options.ledgerAnalysis
         && !options.ledgerGrant && !draft.aiExcluded && !draft.messages[messageIndex].ledgerAnalysis;
-      const memoryGrant = options.memoryGrant ?? (capture && !options.skipRecall && options.expectedDestination && !options.photos?.length
+      const lookup = !options.photos?.length && chatLookup(draft.messages.slice(Math.max(0, messageIndex - 2), messageIndex + 1));
+      const directQuery = lookup && lookup.kind !== 'offline';
+      const memoryGrant = options.memoryGrant ?? (capture && !directQuery && !options.skipRecall && options.expectedDestination && !options.photos?.length
         ? await automaticMemoryTurn(question, options.expectedDestination).catch(() => undefined) : undefined);
       const turn = await continueLifeChat({
         memoryGrant,
@@ -180,7 +183,7 @@ export function startChatReply(
         ...(turn.search ? { search: structuredClone(turn.search) } : {}),
         ...(options.ledgerAnalysis ? { ledgerAnalysis: true } : {}) });
       draft.chatReply = undefined;
-      if (capture) {
+      if (capture && !directQuery) {
         // 附加保存失败也必须保留已收到的正常回复。
         reply.captureFeedback = await captureLifeTurn(draft, question, options.captureAt!, signal)
           .catch(() => signal.aborted ? '已停止自动保存' : '自动保存未完成，原话仍在聊天中');
