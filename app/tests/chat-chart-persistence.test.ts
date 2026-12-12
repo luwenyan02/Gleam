@@ -106,3 +106,25 @@ it('旧会话独有的图片引用仍受回收保护，永久删除最后引用�
   await softDeleteLifeNote(id); await purgeLifeNote(id);
   expect(await db.attachments.get(ref)).toBeUndefined();
 });
+
+it.each(['year', 'rollingYear'] as const)('年度图表按请求使用完整期间的分类或逐月趋势，保留已确认的收入范围 · %s', kind => {
+  const months = Array.from({ length: 12 }, (_, i) => summary('2026-' + String(i + 1).padStart(2, '0'), i + 1, 200));
+  const annual = summary('2026-12', 78, 2400);
+  annual.scope.analysis = kind;
+  annual.analysis = { kind, periods: months, change: { expenseChangeFen: 11, expenseChangePercent: 1100, reason: 'comparable' } };
+  annual.categories = [{ name: '餐饮', expenseFen: 55, count: 8 }, { name: '交通', expenseFen: 23, count: 4 }];
+  const chart = (question: string) => ledgerChatChart({ question, summary: annual });
+  expect(chart('分析我的年度消费')).toBeUndefined();
+  expect(chart('画今年消费分类柱状图')).toMatchObject({
+    type: 'bar', labels: ['餐饮', '交通'], series: [{ name: '净支出', values: [55, 23] }],
+  });
+  expect(chart('画年度收支趋势折线图')).toMatchObject({
+    type: 'line', labels: months.map(m => m.scope.month), series: [
+      { name: '净支出', values: months.map(m => m.totals.expenseFen) },
+      { name: '收入', values: months.map(() => 200) },
+    ],
+  });
+  for (const period of [...months, annual]) { delete period.income; period.scope.includeIncome = false; }
+  expect(chart('画年度支出趋势图')?.title).toContain('月度净支出');
+  expect(chart('画年度支出趋势图')?.series).toHaveLength(1);
+});

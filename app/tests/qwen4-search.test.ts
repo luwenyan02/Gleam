@@ -1,4 +1,5 @@
 import 'fake-indexeddb/auto';
+import { approveLifeLedgerReview, getLifeLedgerReview } from '../src/core/repo/lifeLedgerContextRepo';
 import { ASK_WEATHER_CITY, chatLookup } from '../src/core/chatLookup';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { db } from '../src/core/db';
@@ -144,6 +145,31 @@ it.each([0,undefined])('未确认搜索用量时不标为成功 %s',async count=
   const result=await send([user(city)]);
   expect(result.search?.status).toBe(count===0?'not-used':'unknown');
   if (count===0) expect(result.reply).toContain('没有执行搜索');
+});
+
+it('在百炼用 Qwen4-Max 分析年度账本只发确认的汇总，不带搜索或历史', async () => {
+  const text = '那你帮我分析下我这一年的消费情况吧。';
+  await db.entries.put({ id:1, type:'expense', amount:12000, occurredAt:new Date(2026, 8, 10).getTime(),
+    accountId:1, reimburseStatus:'none', deletedAt:0, createdAt:1, updatedAt:1, note:'虚构备注' });
+  const review = await getLifeLedgerReview(text, { month:'2026-09', period:'calendar', analysis:'year', includeIncome:false });
+  const destination = { baseUrl:baseUrl + '/responses', model };
+  await setSetting('ai.baseUrl',destination.baseUrl);
+  const ledgerGrant = approveLifeLedgerReview(review, destination);
+  const network=vi.fn(async (_url:string,_init:RequestInit)=>json({choices:[{message:{content:'已记录支出120元。'}}]}));
+  vi.stubGlobal('fetch',network);
+  const reply = await continueLifeChat({ body:'', messages:[user('上轮贴出的私密内容'), user(text)], ledgerGrant, expectedDestination:destination, onDelta:vi.fn() });
+  expect(network).toHaveBeenCalledOnce();
+  const [url,init] = network.mock.calls[0];
+  expect(url).toBe(baseUrl+'/chat/completions');
+  const body=JSON.parse(String(init.body));
+  expect(body.reasoning_effort).toBe('low');
+  expect(body.enable_search).toBeUndefined();
+  expect(body.tools).toBeUndefined();
+  expect(body.messages).toHaveLength(2);
+  expect(JSON.parse(body.messages[1].content)).toEqual(review);
+  expect(body.messages[1].content).not.toMatch(/上轮贴出的私密内容|虚构备注/);
+  expect(reply.search).toBeUndefined();
+  expect(reply.reply).toContain('120元');
 });
 
 it.each(['我喜欢今天的天气','昨晚看了天气预报','今天天气很好，我去公园散步了','每次下雨我都会带伞','昨晚睡前查了天气'])('天气叙述仍走日常聊天和记忆流程 %s', text => {

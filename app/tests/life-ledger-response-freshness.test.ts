@@ -33,3 +33,18 @@ it.each(['provider', 'amount', 'same-total-source'] as const)('does not adopt an
   await expect(continueLifeChat({ body: '', messages: [{ role: 'user', content: question }], ledgerGrant: grant, expectedDestination: destination })).rejects.toThrow('重新确认');
   expect(mock).toHaveBeenCalledOnce();
 });
+
+it('年度汇总生成时账本被改动，过期的流式金额不会显示或进入草稿', async () => {
+  const text = '那你帮我分析下我这一年的消费情况吧。';
+  const review = await getLifeLedgerReview(text, { month:'2026-09', period:'calendar', analysis:'year', includeIncome:false });
+  const grant = approveLifeLedgerReview(review, destination);
+  const onDelta = vi.fn();
+  vi.stubGlobal('fetch', vi.fn(async () => {
+    await db.entries.update(1, { amount: 50000 });
+    const frame = { choices: [{ delta: { content: '你花了120元' }, finish_reason: 'stop' }] };
+    return new Response('data: ' + JSON.stringify(frame) + '\n\ndata: [DONE]\n\n', { headers: { 'Content-Type': 'text/event-stream' } });
+  }));
+  await expect(continueLifeChat({ body:'', messages:[{role:'user',content:text}], ledgerGrant:grant, expectedDestination:destination, onDelta }))
+    .rejects.toThrow(/变化|重新确认/);
+  expect(onDelta).not.toHaveBeenCalled();
+});

@@ -1,5 +1,14 @@
 # 拾光项目状态与交接
 
+## v1.13.1 聊天检索与年度账本分析预览（2026-12-13）
+
+[预览分支](https://github.com/luwenyan02/Gleam/tree/preview/orbstack)从 [v1.13.0 的提交](https://github.com/luwenyan02/Gleam/commit/1d81f560cd17c9c49e2715f13738d18795ac373c) 继续开发。正式版仍为 v1.11.48。
+
+- 阿里百炼的 `qwen4-max` 已加入模型目录和联网名单。普通聊天按需搜索。问「先帮我查查今天的天气情况」后，先在本机确认城市。补充「北京」或直接问带城市的天气时，只发送这次查询，请求百炼执行搜索。失败不自动重发。详见[模型接入](ai-models.md)。
+- 「那你帮我分析下我这一年的消费情况吧」此前会进入普通聊天。现在先显示本机账本预览，默认当年一月至本月。「近 12 个月」包含截止月，可跨年。收入按选项单独纳入。整段合计与逐月数据分别核算，转账、借贷、退款及报销沿用原口径。
+- 每次分析都要确认问题和汇总。请求不附带逐笔记录，不启用搜索。返回时再次校验原数据和接口，失效的回复不会留在草稿里。金额、分类与月份可在本机核对，查看明细不调用模型。
+- 云端生产构建、1,888 项单元测试、21 个相关浏览器脚本和敏感信息检查通过。离线账本评测在 UTC、上海和纽约三个时区各通过 244 项。复测入口为 `test_qwen4_search.py` 和 `test_chat_ledger_year.py`，使用模拟服务及虚构账单。真实百炼账号、手机和 Mac OrbStack 仍需实际验收。[按提交查看预览检查](https://github.com/luwenyan02/Gleam/actions/workflows/preview.yml?query=branch%3Apreview%2Forbstack)。
+
 ## v1.13.0 三阶段预览（2026-12-12）
 
 [预览分支](https://github.com/luwenyan02/Gleam/tree/preview/orbstack)在 [PR #20](https://github.com/luwenyan02/Gleam/pull/20) 合入后的 `30cd502` 上继续开发。当前正式安装包仍为 v1.11.48。本节记录预览差异，旧版发布证据见下节。

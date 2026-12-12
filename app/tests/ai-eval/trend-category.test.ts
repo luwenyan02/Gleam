@@ -42,7 +42,10 @@ afterEach(async () => { await secretStore.remove('ai.apiKey'); vi.useRealTimers(
 function checkAggregates(review: LifeLedgerReview, rows: readonly Entry[], cats: readonly Category[], start = 1, asIncome = false): void {
   const { summary } = review;
   const scope = summary.scope;
-  const months = oracleMonths(scope.month, scope.analysis === 'compare' ? 2 : scope.analysis === 'trend' ? 6 : 1);
+  const annual = scope.analysis === 'year' || scope.analysis === 'rollingYear';
+  const length = scope.analysis === 'year' ? Number(scope.month.slice(5)) : scope.analysis === 'rollingYear' ? 12
+    : scope.analysis === 'compare' ? 2 : scope.analysis === 'trend' ? 6 : 1;
+  const months = oracleMonths(scope.month, length);
   const expected = months.map(month => oracleSummary(rows, cats, oracleRange(month, start), asIncome ? 'income' : 'offset', scope.includeIncome));
   const actual = scope.analysis ? summary.analysis!.periods : [summary];
   expect(actual.map(period => period.scope.month)).toEqual(months);
@@ -61,7 +64,11 @@ function checkAggregates(review: LifeLedgerReview, rows: readonly Entry[], cats:
   if (scope.analysis) {
     expect(summary.analysis!.kind).toBe(scope.analysis);
     expect(summary.analysis!.change).toEqual(oracleChange(expected[0], expected.at(-1)!));
-    expect(summary).toMatchObject(expected.at(-1)!);
+    if (annual) {
+      const range = { from: oracleRange(months[0]).from, to: oracleRange(scope.month).to };
+      expect(summary.range).toMatchObject(range);
+      expect(summary).toMatchObject(oracleSummary(rows, cats, range, asIncome ? 'income' : 'offset', scope.includeIncome));
+    } else expect(summary).toMatchObject(expected.at(-1)!);
   }
   expect(lifeLedgerPeriods(review)).toEqual(actual);
   const count = expected.reduce((sum, item) => sum + item.totals.expenseCount + item.totals.refundCount + (item.income?.count ?? 0), 0);
@@ -112,7 +119,17 @@ describe('verified analysis independent monthly aggregates', () => {
     expect(JSON.stringify(review)).not.toContain('2026-08');
   });
 
-  it.each(['monthly', 'year', 'all', '', 6, null])('rejects invalid explicit analysis %s rather than silently widening/reinterpreting it', async analysis => {
+  it.each(['year', 'rollingYear'] as const)('%s verifies the whole range and individual months independently', async analysis => {
+    await db.entries.bulkPut(structuredClone(fixtureEntries));
+    await readOnly(async () => {
+      for (const includeIncome of [false, true]) {
+        const review = await getLifeLedgerReview('分析我这一年的消费', { ...baseScope, analysis, includeIncome });
+        checkAggregates(review, fixtureEntries, categories);
+      }
+    });
+  });
+
+  it.each(['monthly', 'decade', 'all', '', 6, null])('rejects invalid explicit analysis %s rather than silently widening/reinterpreting it', async analysis => {
     await expect(getLifeLedgerReview(question, { ...baseScope, analysis } as unknown as LifeLedgerScope)).rejects.toThrow();
     expect(outbound.requests).toHaveLength(0);
   });

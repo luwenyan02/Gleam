@@ -25,7 +25,7 @@ def run(page, width):
         expect(manual.get_by_role('heading', name=topic, exact=True)).to_be_in_viewport()
     expect(manual).to_contain_text('我的 → 关于和帮助 → 使用手册')
     expect(manual).not_to_contain_text('我的 → 应用设置 → 关于拾光')
-    for rule in ('自动记忆', '自动写日记', '自动使用', '聊天随记', '往年今日', '个人记忆清单'):
+    for rule in ('自动记忆', '自动写日记', '自动使用', '聊天随记', '往年今日', '个人记忆清单', 'qwen4-max', '年初至所选月', '近 12 个月'):
         expect(manual).to_contain_text(rule)
     for details in manual.locator('details').all():
         details.locator('summary').click()
