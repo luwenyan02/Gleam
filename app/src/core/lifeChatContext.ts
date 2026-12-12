@@ -5,6 +5,8 @@ export function recentChatContext(messages: LifeChatMessage[]): LifeChatMessage[
   let size = 0;
   const recent: LifeChatMessage[] = [];
   for (const message of messages.slice(-30).reverse()) {
+    // 记忆相关的旧回答可能包含原文，后续轮次只能重新匹配当前仍有效的记忆。
+    if (message.memoryContext) break;
     size += message.content.length + 80;
     if (size > 22_000) break;
     recent.unshift(message);

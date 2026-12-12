@@ -1,3 +1,7 @@
+import { grantMemoryTurn } from '../../core/repo/memoryTurn';
+import { withoutPersonalContext } from '../../core/lifeFragments';
+import type { PersonalMemory } from '../../core/repo/personalMemoryRepo';
+import { openPersonalMemorySheet } from './personalMemorySheet';
 import { esc } from '../../core/esc';
 import { lifeDraftPhotos } from '../../core/lifeDraftPhotos';
 import { prepareLifeSummary } from '../../core/lifeSummaryContext';
@@ -206,8 +210,9 @@ function renderChat(host: HTMLElement, launch: Launch): void {
       <div class="chat-compose-fields">
       <div class="life-chat-photos" id="life-chat-photos"></div>
       <input id="lchat-file" type="file" accept="image/jpeg,image/png,image/webp" multiple hidden>
+      <button type="button" class="chat-memory-pick" data-chat-unpick hidden aria-label="取消本次指定的记忆"><span></span><b aria-hidden="true">×</b></button>
       <label class="sr-only" for="life-chat-input">和拾光说说</label><textarea id="life-chat-input" rows="1" maxlength="8000" placeholder="想说什么，都可以…"></textarea>
-      <div class="chat-compose-tools"><button data-life-chat-photo aria-label="添加照片" title="添加照片">${chatIcon('photo')}<span>照片</span></button><button data-chat-voice aria-label="实时语音" title="实时语音">${chatIcon('voice')}<span>语音聊</span></button><button data-chat-organize aria-label="整理成记录" title="整理成记录">${chatIcon('bookmark')}<span>整理</span></button><button class="btn primary life-chat-send" data-life-chat-send aria-label="发送" title="发送">${chatIcon('send')}</button><button class="btn ghost life-chat-stop" data-life-chat-stop aria-label="停止" title="停止" hidden>${chatIcon('stop')}</button></div>
+      <div class="chat-compose-tools"><button data-life-chat-photo aria-label="添加照片" title="添加照片">${chatIcon('photo')}<span>照片</span></button><button data-chat-voice aria-label="实时语音" title="实时语音">${chatIcon('voice')}<span>语音聊</span></button><button data-chat-memory aria-label="个人记忆" title="个人记忆">${chatIcon('idea')}<span>记忆</span></button><button data-chat-organize aria-label="整理成记录" title="整理成记录">${chatIcon('bookmark')}<span>整理</span></button><button class="btn primary life-chat-send" data-life-chat-send aria-label="发送" title="发送">${chatIcon('send')}</button><button class="btn ghost life-chat-stop" data-life-chat-stop aria-label="停止" title="停止" hidden>${chatIcon('stop')}</button></div>
       </div>
     </div>
   </div>`;
@@ -219,6 +224,26 @@ function renderChat(host: HTMLElement, launch: Launch): void {
   composerResize.observe(messagesEl);
   const input = host.querySelector<HTMLTextAreaElement>('#life-chat-input')!;
   input.value = draft.pendingReply ?? '';
+  let selectedMemory: PersonalMemory | undefined;
+  const selected = host.querySelector<HTMLButtonElement>('[data-chat-unpick]')!;
+  function chooseMemory(item?: PersonalMemory): void {
+    selectedMemory = item;
+    selected.hidden = !item;
+    selected.querySelector('span')!.textContent = item ? '本次参考 · ' + item.text : '';
+  }
+  selected.onclick = () => { chooseMemory(); input.focus(); };
+  host.querySelector('[data-chat-memory]')!.addEventListener('click', () => {
+    if (disposed || sending || voiceOpen || sourceState !== 'ready') return;
+    openPersonalMemorySheet({
+      prompt: input.value,
+      onChanged: () => chooseMemory(),
+      onPick: item => {
+        if (disposed || !isCurrentSession()) return;
+        chooseMemory(item);
+        input.focus();
+      },
+    });
+  });
   let statusText: string | undefined;
   let statusConfigure: boolean | undefined;
   const status = (text: string, configure = false) => {
@@ -296,7 +321,7 @@ function renderChat(host: HTMLElement, launch: Launch): void {
       const failure = (cancelled || failedMessageIndex === index) && retryIndex != null && retryIndex >= 0
         ? `<div class="life-chat-failed" data-chat-message-index="${index}" ${cancelled ? 'data-chat-cancelled' : ''}><span>${esc(cancelled?.text ?? '未完成')}</span><button class="chip" data-life-chat-retry="${retryIndex}" data-retry-regenerate="${retryRegenerate}">重试</button></div>` : '';
       const actions = message.role === 'assistant' ? `<div class="chat-message-actions"><button data-chat-copy="${index}" aria-label="复制第 ${index + 1} 条消息" title="复制">${chatIcon('copy')}</button>${index === draft.messages.length - 1 ? `<button data-chat-regenerate aria-label="重新回答" title="重新回答">${chatIcon('retry')}</button>` : ''}${replyTime ? `<time class="chat-reply-time" datetime="${new Date(message.repliedAt!).toISOString()}" title="${esc(new Date(message.repliedAt!).toLocaleString())}" aria-label="回复时间 ${replyTime}">${replyTime}</time>` : ''}</div>` : '';
-      return `<article class="life-chat-bubble ${message.role}">${message.role === 'assistant' ? `<div class="chat-speaker"><i aria-hidden="true">${chatIcon('spark')}</i>拾光 AI</div>` : ''}<div class="chat-message-content"><div class="chat-message-text">${message.role === 'user' ? esc(message.content) : renderChatText(replyText(message))}</div>${chart ? `<div data-chat-chart>${chatChartHtml(chart)}${message.ledgerAnalysis ? '<p class="sub chat-chart-source">本机账本快照 · 本次确认范围</p>' : ''}<div class="chat-chart-actions"><button class="chip" data-chat-chart-save="${index}">保存 PNG</button><button class="chip" data-chat-chart-share="${index}">分享图表</button></div></div>` : ''}${sources.length ? `<div class="life-chat-message-photos">${sources.map(({ src, ref }, photoIndex) => `<button class="chat-image-link" data-chat-image="${index}:${photoIndex}" aria-label="查看第 ${photoIndex + 1} 张图片">${src ? `<img src="${esc(src)}" alt="本轮照片 ${photoIndex + 1}">` : `<span>图片加载中</span><img hidden data-chat-photo-ref="${ref}" alt="本轮照片 ${photoIndex + 1}">`}</button>`).join('')}</div>` : ''}</div>${ledgerResults.has(index) ? lifeLedgerResultHtml(ledgerResults.get(index)!, index, sending) : ''}${actions}</article>${failure}`;
+      return `<article class="life-chat-bubble ${message.role}">${message.role === 'assistant' ? `<div class="chat-speaker"><i aria-hidden="true">${chatIcon('spark')}</i>拾光 AI${message.memoryContext ? ' · 已参考记忆' : ''}</div>` : ''}<div class="chat-message-content"><div class="chat-message-text">${message.role === 'user' ? esc(message.content) : renderChatText(replyText(message))}</div>${chart ? `<div data-chat-chart>${chatChartHtml(chart)}${message.ledgerAnalysis ? '<p class="sub chat-chart-source">本机账本快照 · 本次确认范围</p>' : ''}<div class="chat-chart-actions"><button class="chip" data-chat-chart-save="${index}">保存 PNG</button><button class="chip" data-chat-chart-share="${index}">分享图表</button></div></div>` : ''}${sources.length ? `<div class="life-chat-message-photos">${sources.map(({ src, ref }, photoIndex) => `<button class="chat-image-link" data-chat-image="${index}:${photoIndex}" aria-label="查看第 ${photoIndex + 1} 张图片">${src ? `<img src="${esc(src)}" alt="本轮照片 ${photoIndex + 1}">` : `<span>图片加载中</span><img hidden data-chat-photo-ref="${ref}" alt="本轮照片 ${photoIndex + 1}">`}</button>`).join('')}</div>` : ''}</div>${ledgerResults.has(index) ? lifeLedgerResultHtml(ledgerResults.get(index)!, index, sending) : ''}${actions}</article>${failure}`;
     }).join('');
     const proposalStale = !!draft.summaryProposal && (draft.summaryProposal.sourceMessageCount < draft.messages.length || draft.photos.length > 0);
     const card = !summaryCardHidden && (readyToSummarize || draft.summaryProposal) ? `<section class="life-summary-card"><strong>${proposalStale ? '已有建议稿，对话已有新内容' : draft.summaryProposal ? '已有一版建议稿' : '已经有一个值得留下的片段了'}</strong><p>${proposalStale ? '建议稿不会自动覆盖你的修改；需要时可手动重新整理。' : '想把这段话整理成一条记录吗？'}</p><div><button class="btn primary" data-life-chat-summary>${draft.summaryProposal ? '查看建议稿' : '生成记录'}</button><button class="btn ghost" data-life-chat-continue>再聊聊</button></div></section>` : '';
@@ -541,7 +566,7 @@ function renderChat(host: HTMLElement, launch: Launch): void {
     failedMessageIndex = undefined;
     renderPhotos(); render();
     // 同步取得请求锁，再异步保存草稿，避免连续点击插入未配对的问题。
-    const turn = requestTurn(draft.messages.length - 1);
+    const turn = requestTurn(draft.messages.length - 1, false, Date.now());
     try { await persist(); }
     catch { status('草稿暂存在当前页面，请勿刷新；可重试保存。'); }
     await turn;
@@ -558,7 +583,7 @@ function renderChat(host: HTMLElement, launch: Launch): void {
     try { await persist(); } catch { status('草稿暂存在当前页面，请勿刷新；可重试保存。'); }
     await turn;
   }
-  async function requestTurn(messageIndex: number, regenerate = false): Promise<void> {
+  async function requestTurn(messageIndex: number, regenerate = false, captureAt?: number): Promise<void> {
     if (sending || voiceOpen || disposed) return;
     if (draft.aiExcluded || existing?.aiExcluded) { status('这条记录已排除 AI，不能发送对话。'); return; }
     controller = new AbortController();
@@ -596,7 +621,12 @@ function renderChat(host: HTMLElement, launch: Launch): void {
       status('拾光正在想…');
       // 前台文字发送已确认后，让出低优先级的语音排版请求。
       voiceLayouts.cancel();
+      const question = draft.messages[messageIndex].content;
+      const memoryGrant = captureAt && selectedMemory && !ledger && !photos.length && !withoutPersonalContext(question)
+        ? grantMemoryTurn(selectedMemory, question, expectedDestination) : undefined;
+      if (captureAt) chooseMemory();
       const task = startChatReply(draft, messageIndex, regenerate, {
+        captureAt, memoryGrant,
         photos: ledger ? [] : photos, ledgerGrant: ledger ? ledger.ledgerGrant : undefined,
         expectedDestination, ledgerAnalysis: !!ledger, ledgerReview: ledger ? ledger.review : undefined,
       });
@@ -648,6 +678,7 @@ function renderChat(host: HTMLElement, launch: Launch): void {
         scheduleReplyPaint();
       }
       else {
+        if (task.captureFeedback) showToast(task.captureFeedback);
         render(false); // 完成、失败和停止不等待下一帧，保留最后一段文字。
         if (sourceState !== 'ready') void refreshSource().catch(() => {});
       }
@@ -720,7 +751,7 @@ function renderChat(host: HTMLElement, launch: Launch): void {
     host.querySelector<HTMLButtonElement>('[data-life-chat-send]')!.hidden = sending;
     host.querySelector<HTMLButtonElement>('[data-life-chat-send]')!.disabled = blocked || sourceState !== 'ready' || !hasInput;
     input.disabled = blocked;
-    host.querySelectorAll<HTMLButtonElement>('[data-life-chat-photo],[data-chat-voice]').forEach(button => { button.disabled = blocked || sourceState !== 'ready'; });
+    host.querySelectorAll<HTMLButtonElement>('[data-life-chat-photo],[data-chat-voice],[data-chat-memory]').forEach(button => { button.disabled = blocked || sourceState !== 'ready'; });
     host.querySelector('[data-chat-voice]')!.setAttribute('aria-expanded', String(voiceOpen));
     header.querySelectorAll<HTMLButtonElement>('button:not([data-act="back"])').forEach(button => { button.disabled = blocked; });
     messagesEl.querySelectorAll<HTMLButtonElement>('[data-chat-prompt],[data-chat-regenerate],[data-life-chat-retry],[data-life-chat-summary],[data-life-chat-continue],[data-ledger-evidence],[data-ledger-followup]').forEach(button => { button.disabled = blocked; });

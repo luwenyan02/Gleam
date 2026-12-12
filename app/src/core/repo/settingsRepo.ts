@@ -30,7 +30,8 @@ export async function setSetting<K extends SettingKey>(key: K, value: (typeof SE
  */
 export async function getAllSettings(): Promise<Record<SettingKey, unknown>> {
   const merged: Record<string, unknown> = { ...SETTING_DEFAULTS };
-  const rows = await db.settings.toArray();
-  for (const r of rows) merged[r.key] = r.value;
+  // 仅取设置页声明的键，不把同表的个人记忆带入通用设置对象。
+  const rows = await db.settings.bulkGet(Object.keys(SETTING_DEFAULTS));
+  for (const r of rows) if (r) merged[r.key] = r.value;
   return merged as Record<SettingKey, unknown>;
 }

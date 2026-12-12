@@ -1,0 +1,14 @@
+.personal-memory{margin-top:0;font-size:var(--text-body);line-height:1.6;overscroll-behavior:contain}
+.personal-memory strong{font-weight:600}
+.memory-setting{display:flex;align-items:center;justify-content:space-between;gap:16px;padding:8px 0}
+.memory-setting .sub{margin-top:2px;text-wrap:pretty}
+.memory-browse,.memory-editor{border-top:1px solid var(--border);margin-top:10px;padding-top:12px}
+.memory-actions{display:flex;align-items:center;gap:10px;justify-content:flex-end}
+.memory-actions>strong,.memory-actions>span,[data-memory-pick]{margin-right:auto}
+.memory-actions button{min-width:44px;min-height:44px;font-size:var(--text-meta);font-weight:600;color:var(--muted)}
+.memory-actions [data-memory-pick]{color:color-mix(in srgb,var(--primary) 88%,var(--fg))}
+.memory-actions [data-memory-delete],.memory-actions [data-memory-clear]{color:color-mix(in srgb,var(--danger) 70%,var(--fg))}
+.memory-editor .note{display:block;margin:8px 0;resize:vertical;min-height:92px;font-size:var(--text-body);line-height:1.6}
+.memory-editor:has([aria-invalid=true]) [data-memory-length]{color:var(--danger)}
+.personal-memory [data-memory-item]{background:var(--bg);margin-top:10px;padding:12px 12px 2px;border-radius:var(--r-s)}
+.personal-memory [data-memory-item] p{overflow-wrap:anywhere;white-space:pre-wrap}

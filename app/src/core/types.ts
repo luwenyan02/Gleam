@@ -328,6 +328,8 @@ export interface LifeChatMessage {
   voiceDisplay?: string;
   /** 含已确认账本分析；后续携带此会话文字时必须再次展示并确认。不是授权凭据。 */
   ledgerAnalysis?: boolean;
+  /** 此回复曾引用本机个人记忆，后续普通上下文不自动重发。 */
+  memoryContext?: boolean;
   /** AI 回复完成的时间点；旧消息和语音转写可缺省。 */
   repliedAt?: number;
   search?: ChatWebSearch;
@@ -539,6 +541,9 @@ export const SETTING_DEFAULTS = {
   'ai.pendingItems': [] as AiPendingItem[],
   /** 生活 AI 必须由用户在本机显式开启；备份恢复不会继承开启状态。 */
   'life.aiEnabled': false as boolean,
+  'life.autoRemember': true as boolean,
+  'life.autoDiary': true as boolean,
+  'life.autoRecall': true as boolean,
   /* ── [R06] 云备份设置键 ── */
   /** Android QQ 邮箱配置；SMTP 授权码仅存 SecretStore。 */
   'cloud.email': { username: '', recipient: '' } as { username: string; recipient: string },
