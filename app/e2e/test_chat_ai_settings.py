@@ -48,9 +48,8 @@ def run(page, width):
     expect(page.locator('#sp-ai-settings')).to_have_count(0)
     # 仅填地址和模型、缺少 Key 时也提供入口；补齐后可重试原消息。
     page.locator('[data-life-chat-retry]').click()
-    # 生活 AI 尚未启用时保留一次启用确认；之后的重试不再确认内容。
-    expect(page.locator('#dialog-scrim.show')).to_contain_text('开启生活 AI')
-    page.locator('#dialog-scrim [data-act="ok"]').click()
+    # 新用户默认开启，无需再经过生活 AI 主开关。
+    expect(page.locator('#dialog-scrim.show')).to_have_count(0)
     expect(page.locator('#life-chat-status')).to_contain_text('尚未配置 AI 接口')
     expect(page.locator('[data-chat-config-error]')).to_be_enabled()
     page.locator('[data-chat-config-error]').click()
@@ -74,12 +73,13 @@ def run(page, width):
 def other_entries(page, width):
     open_life(page)
     page.route('https://**/*', lambda route: route.abort())
-    page.locator('[data-life-ai-controls]').click()
-    page.locator('[data-life-ai-config]').click()
+    page.locator('[data-life-chat]').click()
+    page.locator('[data-chat-settings]').click()
     expect(page.locator('#sp-ai-settings')).to_have_attribute('aria-hidden', 'false')
     expect(page.locator('#sp-settings')).to_have_count(0)
     page.evaluate("document.dispatchEvent(new CustomEvent('gleam:system-back'))")
     expect(page.locator('#sp-ai-settings')).to_have_count(0)
+    page.locator('#sp-life-chat [data-act="back"]').click()
     expect(page.locator('#page-life')).to_have_attribute('aria-hidden', 'false')
     page.locator('#tab-home').click()
     page.locator('[data-qa="ai"]').click()

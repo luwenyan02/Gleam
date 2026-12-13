@@ -1,0 +1,121 @@
+"""只使用虚构心愿和账单。离线走完创建、完成、撤销、补记、关联及恢复。"""
+from pathlib import Path
+from playwright.sync_api import sync_playwright, expect
+from test_life_ai import open_life, read_rows
+
+OUT = Path(__file__).parents[2] / '.tmp/tests/e2e/wishes'
+OUT.mkdir(parents=True, exist_ok=True)
+
+def run(browser, width, theme):
+    ctx=browser.new_context(viewport=dict(width=width, height=825), timezone_id='Asia/Shanghai',
+                            color_scheme=theme, reduced_motion='reduce', service_workers='block')
+    p=ctx.new_page()
+    p.set_default_timeout(5500)
+    errors=[]
+    p.on('pageerror', lambda e: errors.append(str(e)))
+    open_life(p)
+    p.evaluate("""() => new Promise(resolve=>{
+      const r=indexedDB.open('GleamDB'); r.onsuccess=()=>{
+        const db=r.result, tx=db.transaction('entries','readwrite');
+        [3800,400].forEach((amount,i)=>tx.objectStore('entries').put({
+          id:99001+i,amount,type:'expense',deletedAt:0,reimburseStatus:'none',occurredAt:Date.now()+i,createdAt:10+i,
+          updatedAt:10+i,note:i?'地铁票':'番茄牛腩面',lifeNoteId:456
+        })); tx.oncomplete=()=>{db.close();resolve()}
+      }
+    })""")
+    bills=read_rows(p,'entries')
+    ctx.set_offline(True)
+    def shot(name):
+        p.wait_for_timeout(350)
+        p.locator('#toast.show').wait_for(state='hidden',timeout=3500)
+        assert p.evaluate("""()=>[...document.querySelectorAll('.subpage.open[aria-hidden="false"] .sub-body,#sheet.open .sheet-scroll')].every(el=>el.scrollWidth<=el.clientWidth+1)""")
+        p.screenshot(path=OUT/f'{width}-{name}.png')
+    def click(sel):
+        p.locator(sel).click()
+    p.evaluate('''() => new Promise(resolve=>{
+        const r=indexedDB.open('GleamDB'); r.onsuccess=()=>{
+        const db=r.result, tx=db.transaction('lifeNotes','readwrite');
+        const t=Date.now();
+        for (const [id,title,body] of [[411,'窗边的火车','终于吃到了阿岚推荐的番茄牛腩面。第一口汤还没喝完，火车就来了。'],[412,'给书架腾了个位置','把去山里那本书，留在床头慢慢读。']]) {
+          tx.objectStore('lifeNotes').put({id,kind:'diary',title,body,occurredAt:t-(id-411)*86400000,createdAt:t,updatedAt:t,deletedAt:0});
+        }
+        tx.oncomplete=()=>{db.close();resolve()}
+    }})''')
+    click('#lf-prev')
+    click('#lf-next')
+    expect(p.locator('#lf-feed')).to_contain_text('窗边的火车')
+    shot('entry')
+    click('[data-life-wishes]')
+    expect(p.locator('[data-wish-list]')).to_contain_text('想做')
+    shot('empty')
+    click('[data-wish-add]')
+    p.locator('[data-wish-title]').fill('日落面馆')
+    click('[data-wish-kind="想吃"]')
+    click('[data-wish-more]')
+    p.locator('[data-wish-who]').fill('阿岚')
+    p.locator('[data-wish-note]').fill('坐在窗边等火车')
+    shot('edit')
+    click('[data-wish-save]')
+    expect(p.locator('[data-wish-view]')).to_have_count(1)
+    click('[data-wish-done]')
+    expect(p.locator('[data-wish-view]')).to_have_count(0)
+    click('[data-wish-undo]')
+    expect(p.locator('[data-wish-done]')).to_have_count(1)
+    for k,name in [('想读','《去山里住几天》'),('电影','海边的放映室'),('想去','山谷里的书店')]:
+        click('[data-wish-add]')
+        p.locator('[data-wish-title]').fill(name)
+        click('[data-wish-kind="'+k+'"]')
+        click('[data-wish-save]')
+    shot('list')
+    click('[data-wish-filter="想吃"]')
+    expect(p.locator('[data-wish-view]')).to_have_count(1)
+    click('[data-wish-search]')
+    p.locator('[data-wish-query]').fill('窗边')
+    click('[data-wish-done]')
+    click('[data-wish-supplement]')
+    p.locator('[data-visit-text]').fill('汤很好喝，火车也来了')
+    click('[data-wish-save]')
+    click('[data-wish-link]')
+    click('[data-wish-bill="99001"]')
+    click('[data-wish-bill="99002"]')
+    expect(p.locator('[data-wish-save]')).to_contain_text('42')
+    shot('bills')
+    click('[data-wish-save]')
+    expect(p.locator('[data-wish-cost]')).to_contain_text('42')
+    shot('detail')
+    click('[data-wish-entry="99001"]')
+    expect(p.locator('[data-entry-wish]')).to_contain_text('日落面馆')
+    click('[data-entry-wish]')
+    expect(p.locator('#sp-entry-view')).to_have_count(0)
+    expect(p.locator('#sp-wish')).to_have_count(1)
+    click('[data-wish-link]')
+    click('[data-wish-bill="99002"]')
+    click('[data-wish-save]')
+    expect(p.locator('[data-wish-cost]')).to_contain_text('38')
+    click('[data-wish-repeat]')
+    click('#sp-wish [data-act="back"]')
+    expect(p.locator('[data-wish-query]')).to_have_value('窗边')
+    click('[data-wish-done]')
+    click('[data-wish-supplement]')
+    click('[data-visit-free]')
+    click('[data-wish-save]')
+    expect(p.locator('[data-wish-cost]')).to_have_text(['没有花钱','¥38.00'])
+    click('[data-wish-archive]')
+    click('#sp-wish [data-act="back"]')
+    click('[data-wish-tab="已收起"]')
+    click('[data-wish-view]')
+    click('[data-wish-archive]')
+    click('#sp-wish [data-act="back"]')
+    click('[data-wish-tab="已完成"]')
+    expect(p.locator('[data-wish-view]')).to_contain_text('日落面馆')
+    assert read_rows(p,'entries')==bills
+    assert not errors,errors
+    ctx.close()
+    print('PASS wishes',width,flush=True)
+
+if __name__=='__main__':
+    with sync_playwright() as driver:
+        browser=driver.chromium.launch()
+        for width in [360,390,400,430,1280]:
+            run(browser,width,'dark' if width==400 else 'light')
+        browser.close()

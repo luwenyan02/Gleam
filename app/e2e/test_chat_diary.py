@@ -122,14 +122,16 @@ def run(browser, width):
         assert any([m['content'] for m in draft.get('messages', []) if m['role'] == 'user']
                    == [FIRST, REFUSED, OFF, LAST] for draft in read_rows(page, 'lifeDrafts'))
         assert read_rows(page, 'entries') == ledger
-        # 从另一入口检查三个开关与记忆，再核对自动日记已进入生活回顾，私密内容没有进入。
+        # 从聊天记忆入口检查三个开关与记忆，再核对自动日记已进入生活回顾，私密内容没有进入。
         page.locator('#sp-life-chat [data-act="back"]').click()
         page.locator('#sp-life-chat').wait_for(state='detached')
-        page.locator('[data-life-ai-controls]').click()
-        page.locator('[data-life-memories]').click()
+        page.locator('[data-life-chat]').click()
+        page.locator('[data-chat-memory]').click()
         expect(page.locator('[data-memory-toggle][aria-checked="true"]')).to_have_count(3)
         expect(page.locator('[data-memory-item] p')).to_have_text([OFF])
         page.locator('[data-memory-close]').click()
+        page.locator('#sp-life-chat [data-act="back"]').click()
+        page.locator('#sp-life-chat').wait_for(state='detached')
         page.locator('[data-life-review]').click()
         page.locator('[data-lr-toggle]').click()
         review = page.locator('#sp-life-review')

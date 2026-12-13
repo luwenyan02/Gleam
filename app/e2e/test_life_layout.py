@@ -24,6 +24,9 @@ def run(page, width):
     account_gap = heading_gap(page, '#page-acct .brand', '#page-acct .page-head .sub')
     page.locator('[data-page="page-life"]').click()
     page.locator('#lf-month').wait_for()
+    assert page.locator('.lf-tools button').all_text_contents() == ['快速记录', '拾光周刊', '生活回顾', '心愿清单']
+    assert not page.locator('#page-life [data-life-ai-controls]').count()
+    assert page.locator('.lf-tools button').evaluate_all('(buttons) => new Set(buttons.map(b=>b.offsetTop)).size') == 1
     life_gap = heading_gap(page, '.lf-header .brand', '.lf-tagline')
     assert abs(life_gap - home_gap) < 0.5, (width, life_gap, home_gap)
     assert abs(life_gap - account_gap) < 0.5, (width, life_gap, account_gap)

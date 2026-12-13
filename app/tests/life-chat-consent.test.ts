@@ -15,6 +15,7 @@ const signal = () => new AbortController().signal;
 beforeEach(async () => {
   vi.resetAllMocks();
   await db.delete(); await db.open();
+  await setSetting('life.aiEnabled', false);
   mocks.destination.mockResolvedValue(destination);
 });
 afterEach(() => vi.restoreAllMocks());

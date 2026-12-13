@@ -29,7 +29,8 @@ import type { Habit, LifeNote } from '../../core/types';
 import { openLifeComposer } from './lifeComposer';
 import { initLifeChat, openLifeChat } from './lifeChat';
 import { initLifeEdition, openLifeEdition } from './lifeEdition';
-import { openLifeAiControls, renderLifeRevisits } from './lifeExtras';
+import { openWishes } from './wishes';
+import { renderLifeRevisits } from './lifeExtras';
 import './lifeAi.css';
 import { openMonthWheel } from '../../shared/dateTimeWheel';
 
@@ -105,7 +106,7 @@ export function initLife(): void {
             <button id="lf-next" aria-label="查看下一月">${iconHtml('ic-right', 16)}</button>
           </div>
         </header>
-        <div class="lf-tools" aria-label="拾光工具"><button data-life-capture>${iconHtml('ic-pen', 16)}<span>快速记录</span></button><button data-life-edition>${iconHtml('ic-book', 16)}<span>拾光周刊</span></button><button data-life-review>${iconHtml('ic-chart', 16)}<span>生活回顾</span></button><button data-life-ai-controls>${iconHtml('ic-set', 16)}<span>AI 与隐私</span></button></div>
+        <div class="lf-tools" aria-label="拾光工具"><button data-life-capture>${iconHtml('ic-pen', 16)}<span>快速记录</span></button><button data-life-edition>${iconHtml('ic-book', 16)}<span>拾光周刊</span></button><button data-life-review>${iconHtml('ic-chart', 16)}<span>生活回顾</span></button><button data-life-wishes>${iconHtml('ic-tag', 16)}<span>心愿清单</span></button></div>
         <div id="lf-revisits"></div>
         <p class="sub" id="lf-today-sum" style="padding:0 4px 12px"></p>
         <div id="lf-feed"></div>
@@ -117,7 +118,7 @@ export function initLife(): void {
         if (target.closest('[data-life-chat]')) { void openLifeChat(); return; }
         if (target.closest('[data-life-review]')) { openLifeReview(viewMonth); return; }
         if (target.closest('[data-life-edition]')) { openLifeEdition(); return; }
-        if (target.closest('[data-life-ai-controls]')) { void openLifeAiControls(); return; }
+        if (target.closest('[data-life-wishes]')) { openWishes(); return; }
         if (target.closest('#lf-prev')) { shiftMonth(-1); return; }
         if (target.closest('#lf-next')) { shiftMonth(1); return; }
         if (target.closest('#lf-month')) {

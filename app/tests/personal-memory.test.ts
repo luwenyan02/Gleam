@@ -30,7 +30,7 @@ it('手动写入只在本机保存文字，不广播内容，不改会话或授�
     expect(JSON.stringify(await getAllSettings())).not.toContain(first.text);
     expect(await db.lifeNotes.count()).toBe(0);
     expect(await db.lifeDrafts.count()).toBe(0);
-    expect(await getSetting('life.aiEnabled')).toBe(false);
+    expect(await getSetting('life.aiEnabled')).toBe(true);
     expect(send).not.toHaveBeenCalled();
   } finally { off(); }
 });
@@ -66,7 +66,7 @@ it('默认自动记住本轮有效内容，跳过非法、重复、超长条目�
     expect(await rememberAutomatically(['散步'])).toEqual([]);
     expect(changed).toHaveBeenCalledTimes(1);
     expect(JSON.stringify(changed.mock.calls)).not.toContain('散步');
-    expect(await getSetting('life.aiEnabled')).toBe(false);
+    expect(await getSetting('life.aiEnabled')).toBe(true);
   } finally { off(); }
 });
 

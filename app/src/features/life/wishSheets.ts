@@ -1,0 +1,173 @@
+import { iconHtml } from '../../assets/icons';
+import { esc } from '../../core/esc';
+import { formatFenCny } from '../../core/money';
+import { dayKey } from '../../core/repo/entryRepo';
+import {
+  createWish, pickableBills, updateWish, wishCategories, wishTotal,
+  type BillRef, type Visit, type Wish, type WishBill, type WishCategory, type WishDraft,
+} from '../../core/repo/wishRepo';
+import { openDateWheel } from '../../shared/dateTimeWheel';
+import { openSheet, closeSheet } from '../shell/sheet';
+import { showToast } from '../shell/toast';
+
+export const wishIcons: Record<WishCategory,string> = {
+  想吃:'ic-bowl', 想读:'ic-book', 电影:'ic-film', 追剧:'ic-eye', 想去:'ic-plane', 想买:'ic-cart', 其他:'ic-tag',
+};
+
+export function wishError(reason: unknown): void {
+  showToast(reason instanceof Error ? reason.message : '没有保存，请重试');
+}
+
+function sheet(title: string, body: string, init: (el: HTMLElement, save: HTMLButtonElement) => () => Promise<void>) {
+  openSheet({ ariaLabel: title, render(el) {
+    el.innerHTML = `<div class="sheet-head"><h3>${title}</h3><button data-wish-close class="icon-btn" aria-label="关闭">${iconHtml('ic-close',18)}</button></div>
+      <div class="sheet-scroll ws-form">${body}</div>
+      <button class="btn primary" data-wish-save>保存</button>`;
+    const save = el.querySelector<HTMLButtonElement>('[data-wish-save]')!;
+    const submit = init(el,save);
+    el.querySelector<HTMLButtonElement>('[data-wish-close]')!.onclick = closeSheet;
+    save.onclick = async () => {
+      save.disabled = true;
+      try { await submit(); if (save.isConnected) closeSheet(); }
+      catch (reason) { save.disabled = false; wishError(reason); }
+    };
+  } });
+}
+
+export function editWish(item?: Wish, afterCreate?: () => void) {
+  let category = item?.category ?? '其他';
+  const cleanTitle = (text: string) => text.trim();
+  sheet(item ? '编辑心愿' : '记心愿', `<label>想做什么
+      <input class="ws-input" maxlength="160" data-wish-title placeholder="一本书、一家店，或者想去的地方" value="${esc(item?.title ?? '')}"></label>
+    <div class="ws-choices" role="group" aria-label="心愿分类">${wishCategories.map(k =>
+      `<button class="chip" data-wish-kind="${k}">${iconHtml(wishIcons[k],16)}${k}</button>`).join('')}</div>
+    <details ${item?.who || item?.note ? 'open':''}><summary data-wish-more>推荐人、来源与备注</summary>
+      <label>谁推荐的<input class="ws-input" maxlength="64" data-wish-who placeholder="选填" value="${esc(item?.who ?? '')}"></label>
+      <label>来源与备注<textarea class="ws-input" data-wish-note maxlength="1000" rows="3" placeholder="在哪里看到的，哪一点打动了你？">${esc(item?.note ?? '')}</textarea></label>
+    </details>`, (el,save) => {
+    const title = el.querySelector<HTMLInputElement>('[data-wish-title]')!;
+    const kinds = el.querySelectorAll<HTMLButtonElement>('[data-wish-kind]');
+    let explicit = !!item;
+    function refresh() {
+      save.disabled = !cleanTitle(title.value);
+      for (const b of kinds) {
+        const active = category === b.dataset.wishKind;
+        b.classList.toggle('active',active); b.setAttribute('aria-pressed',String(active));
+      }
+    }
+    title.oninput = () => {
+      const s = title.value;
+      if (!explicit) category = /想吃|餐厅|饭店|面馆|火锅|咖啡/.test(s) ? '想吃' :
+        /电影|影片/.test(s) ? '电影' : /追剧|电视剧|剧集/.test(s) ? '追剧' :
+        /想读|读完|本书|看书/.test(s) ? '想读' : /想去|旅行|公园/.test(s) ? '想去' : /想买|入手/.test(s) ? '想买' : '其他';
+      refresh();
+    };
+    for (const b of kinds) b.onclick = () => {
+      explicit = true; category = b.dataset.wishKind as WishCategory; refresh();
+    };
+    title.onkeydown = e => { if (!e.isComposing && e.key === 'Enter') { e.preventDefault(); save.click(); } };
+    refresh();
+    if (!item) requestAnimationFrame(() => { if (title.isConnected && !el.inert) title.focus({preventScroll:true}); });
+    return async () => {
+      const draft: WishDraft = { title:cleanTitle(title.value), category,
+        who:el.querySelector<HTMLInputElement>('[data-wish-who]')!.value.trim(),
+        note:el.querySelector<HTMLTextAreaElement>('[data-wish-note]')!.value.trim() };
+      if (item) await updateWish(item,draft);
+      else { await createWish(draft); afterCreate?.(); }
+      showToast(item ? '心愿已更新' : '已记入心愿清单');
+    };
+  });
+}
+
+function patchVisit(w: Wish, visit: Visit, patch: Partial<Visit>) {
+  return updateWish(w,{ visits:w.visits.map(v => v.id === visit.id ? {...v,...patch} : v) });
+}
+
+export function editVisit(w: Wish, v: Visit) {
+  let date = v.date;
+  sheet('补充这次体验', `<strong>${esc(w.title)}</strong>
+    <div class="field"><span>实际日期</span><button class="pick-trigger" data-visit-date></button></div>
+    <div class="ws-between"><span class="sub">${dayKey(v.markedAt)} 勾选</span><button data-visit-clear class="ws-action">记不清了</button></div>
+    <label>感受<textarea class="ws-input" data-visit-text maxlength="1000" rows="3" placeholder="有什么想留下的？">${esc(v.text)}</textarea></label>
+    ${v.bills.length ? '<p class="sub">已关联账单，可在详情中调整。</p>' :
+      `<label class="ws-free"><input type="checkbox" data-visit-free ${v.free?'checked':''}>这次没有花钱</label>`}`, el => {
+    const dateBtn = el.querySelector<HTMLButtonElement>('[data-visit-date]')!;
+    const clear = el.querySelector<HTMLButtonElement>('[data-visit-clear]')!;
+    function showDate() { dateBtn.textContent = date || '暂不填写'; clear.hidden = !date; }
+    showDate();
+    clear.onclick = () => { date = ''; showDate(); dateBtn.focus(); };
+    dateBtn.onclick = () => {
+      const [year,month,day] = (date || dayKey(Date.now())).split('-').map(Number);
+      document.body.appendChild(openDateWheel({ initial:{year,month,day}, onConfirm(d) {
+        const chosen = dayKey(new Date(d.year,d.month-1,d.day).getTime());
+        if (chosen > dayKey(Date.now())) { showToast('实际日期不能晚于今天'); return; }
+        date = chosen; showDate();
+      } }));
+    };
+    return async () => {
+      const text = el.querySelector<HTMLTextAreaElement>('[data-visit-text]')!.value.trim();
+      const free = !!el.querySelector<HTMLInputElement>('[data-visit-free]')?.checked;
+      await patchVisit(w,v,{text,date,free}); showToast('已保存这次体验');
+    };
+  });
+}
+
+export function billLine(b: WishBill) {
+  return `<span class="ws-copy"><strong>${esc(b.label)}</strong><small>${b.date}${b.detail ? ' · '+esc(b.detail) : ''}</small></span><b class="amt">${formatFenCny(b.fen)}</b>`;
+}
+
+export function chooseBills(w: Wish, v?: Visit) {
+  const original = v?.bills ?? w.bills;
+  sheet('关联账单', `<input type="search" class="ws-input" data-wish-find aria-label="查找支出" placeholder="搜索商家、分类、日期或金额">
+    <p class="sub">仅关联已有支出，按退款和报销后的账本口径计算。</p>
+    <div data-wish-options>正在读取本机账单…</div>`, (el,save) => {
+    const options = el.querySelector<HTMLElement>('[data-wish-options]')!;
+    const search = el.querySelector<HTMLInputElement>('[data-wish-find]')!;
+    const selected = new Map(original.map(r => [r.id,r]));
+    let bills = new Map<number,WishBill>();
+    let limit = 40;
+    save.disabled = true;
+    function update() {
+      const cost = wishTotal([...selected.values()],bills);
+      save.textContent = selected.size ? '保存关联 · '+selected.size+' 笔'+(cost === null ? '' : '  '+formatFenCny(cost)) :
+        original.length ? '解除关联' : '选择账单';
+      save.disabled = !selected.size && !original.length;
+    }
+    function render() {
+      const q = search.value.trim().toLowerCase();
+      const rows = Array.from(bills.values()).filter(b => [b.label,b.detail,b.date,b.fen/100].join(' ').toLowerCase().includes(q));
+      const missing = original.filter(r => bills.get(r.id)?.createdAt !== r.createdAt);
+      options.innerHTML = missing.map(r => `<button data-wish-bill="${r.id}" class="ws-bill" aria-pressed="${selected.has(r.id)}">原账单已失效 · 点此解绑</button>`).join('') +
+        rows.slice(0,limit).map(b => `<button class="ws-bill" data-wish-bill="${b.id}" aria-pressed="${selected.has(b.id)}">${billLine(b)}<span class="ws-mark"></span></button>`).join('') +
+        (rows.length > limit ? '<button class="ws-action" data-bill-next>显示更多</button>' : '') +
+        (!rows.length ? `<p class="ws-empty">${q ? '没有找到这笔支出' : '还没有可关联的支出'}</p>` : '');
+      update();
+    }
+    void pickableBills(original).then(items => {
+      if (!options.isConnected) return;
+      const sorted = items.filter(b => !selected.has(b.id) || selected.get(b.id)?.createdAt === b.createdAt)
+        .sort((a,b) => Number(selected.has(b.id))-Number(selected.has(a.id)));
+      bills = new Map(sorted.map(b => [b.id,b]));
+      render();
+      search.oninput = () => { limit = 40; render(); };
+      options.onclick = event => {
+        const btn = (event.target as HTMLElement).closest('button');
+        if (!btn) return;
+        if (btn.hasAttribute('data-bill-next')) { limit += 40; render(); return; }
+        const id = Number(btn.dataset.wishBill);
+        if (selected.has(id)) selected.delete(id);
+        else {
+          const b = bills.get(id) ?? original.find(r => r.id === id);
+          if (b) selected.set(id,{id,createdAt:b.createdAt});
+        }
+        btn.setAttribute('aria-pressed',String(selected.has(id))); update();
+      };
+    }).catch(() => { options.textContent = '读取账单失败，请重新打开'; });
+    return async () => {
+      const refs: BillRef[] = [...selected.values()];
+      if (v) await patchVisit(w,v,{bills:refs,free:false});
+      else await updateWish(w,{bills:refs});
+      showToast(refs.length ? '已更新关联' : '已解除关联，原账单保留');
+    };
+  });
+}

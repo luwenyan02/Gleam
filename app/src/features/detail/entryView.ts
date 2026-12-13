@@ -1,3 +1,4 @@
+import { bindEntryWish } from '../life/wishes';
 import { entryDisplayAmount } from '../../core/entryAmount';
 import { displayEntryNote } from './entryRowText';
 import { categoryIcon } from '../../core/categoryIcons';
@@ -35,11 +36,14 @@ export async function renderEntryView(body: HTMLElement): Promise<void> {
   subpage.appendChild(actionBar);
   let current: Entry | undefined;
   let refreshToken = 0;
+  let releaseWish: (() => void) | undefined;
+  subpage.dataset.entryId = String(entryId);
 
   async function refreshView(): Promise<void> {
     const token = ++refreshToken;
     const data = await getEntryViewData(targetEntryId);
     if (!body.isConnected || token !== refreshToken) return;
+    releaseWish?.();
     if (!data) {
       body.innerHTML = '<div class="placeholder"><p class="sub">账单不存在或已进入回收站</p></div>';
       actionBar.remove();
@@ -98,6 +102,9 @@ export async function renderEntryView(body: HTMLElement): Promise<void> {
       button.onclick = () => previewReceipt(receipts[Number(button.dataset.viewReceipt)]!);
     });
     body.querySelectorAll<HTMLButtonElement>('[data-view-tag]').forEach(button => { button.onclick = () => openEntityInsight('tag', Number(button.dataset.viewTag)); });
+    const wishHost = document.createElement('div');
+    body.querySelector('.entry-life-story')!.append(wishHost);
+    releaseWish = bindEntryWish(entry,subpage,wishHost);
     body.querySelector('[data-entry-life]')!.addEventListener('click', () => { void openEntryLifeStory(entry.id, subpage); });
     body.querySelectorAll<HTMLButtonElement>('[data-view-merchant]').forEach(button => { button.onclick = () => openEntityInsight('merchant', Number(button.dataset.viewMerchant)); });
 
@@ -124,6 +131,6 @@ export async function renderEntryView(body: HTMLElement): Promise<void> {
     if (!body.isConnected) { off(); return; }
     void refreshView();
   });
-  subpage.addEventListener(SUBPAGE_CLOSE_EVENT, () => { refreshToken++; off(); }, { once: true });
+  subpage.addEventListener(SUBPAGE_CLOSE_EVENT, () => { refreshToken++; off(); releaseWish?.(); }, { once: true });
   await refreshView();
 }

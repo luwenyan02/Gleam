@@ -15,6 +15,7 @@ import { validateLifeDraft } from '../../core/repo/lifeDraftRepo';
 import { lifeDraftAttachmentRefs } from '../../core/lifeDraftPhotos';
 import { validateChatChart } from '../../core/chatChart';
 import { validateLifeEdition } from '../../core/repo/lifeEditionRepo';
+import { WISH_KEY, validateWishes } from '../../core/repo/wishRepo';
 import { PERSONAL_MEMORY_KEY, validatePersonalMemories } from '../../core/repo/personalMemoryRepo';
 
 /** 按需加载 JSZip（仅备份/恢复时才需要） */
@@ -238,6 +239,9 @@ export async function parseSkbak(
   }
 
   const dump = parseTableDump(dataJson, manifest);
+  const wishes = dump.settings.filter((r): r is Record<string, unknown> => isRecord(r) && r.key === WISH_KEY);
+  if (wishes.length > 1) throw new Error('备份包心愿清单重复');
+  if (wishes.length) validateWishes(wishes[0].value);
   for (const key of ['life.autoRemember', 'life.autoDiary', 'life.autoRecall']) {
     const settings = dump.settings.filter((row): row is Record<string, unknown> => isRecord(row) && row.key === key);
     if (settings.length > 1 || (settings.length && typeof settings[0].value !== 'boolean')) {

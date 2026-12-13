@@ -541,8 +541,8 @@ export const SETTING_DEFAULTS = {
   'ai.modelCatalogCache': null as { baseUrl: string; ids: string[] } | null,
   /** AI 收件箱待确认队列持久化（与 recurring.pendingConfirms 同模式，确认/忽略后移除） */
   'ai.pendingItems': [] as AiPendingItem[],
-  /** 生活 AI 必须由用户在本机显式开启；备份恢复不会继承开启状态。 */
-  'life.aiEnabled': false as boolean,
+  /** 生活 AI 新安装默认开启。已有关闭选择和备份恢复的授权隔离仍然有效。 */
+  'life.aiEnabled': true as boolean,
   'life.autoRemember': true as boolean,
   'life.autoDiary': true as boolean,
   'life.autoRecall': true as boolean,
