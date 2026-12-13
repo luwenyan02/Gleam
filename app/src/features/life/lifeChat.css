@@ -212,3 +212,9 @@
 .life-ledger-window:not([hidden]){display:flex;gap:8px;align-items:center;justify-content:space-between;flex-wrap:wrap}
 .life-ledger-window .lc-check{margin:0;min-height:44px}
 .life-ledger-review [data-agent-info]{color:var(--fg)}
+
+.ledger-query-summary{padding:2px 0 8px}
+.ledger-query-summary+.ledger-query-summary{border-top:1px solid var(--border);padding-top:8px}
+[data-query-preview] .life-ledger-year-preview details p{white-space:pre-wrap;overflow-wrap:anywhere}
+[data-query-results] .life-ledger-months p{margin:0 0 10px}
+[data-query-results] .btn{width:100%;min-height:44px;margin-top:8px}
