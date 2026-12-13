@@ -33,10 +33,13 @@ import { confirmLifeLedgerAi } from './lifeLedgerConsent';
 import { planLedgerLookup } from '../../core/ledgerLookupPlan';
 import { dayKey } from '../../core/repo/entryRepo';
 import { ledgerRequest as planRequest, localOnlyLedger, plainLedgerReport } from '../../core/ledgerPlan';
+import { lifeRequest, localOnlyLife } from '../../core/lifeSearchPlan';
+import { prepareLife, approveLife, type LifeGrant } from '../../core/repo/lifePlanner';
+import { bindLifeResults, chooseLifeFocus, confirmLifeSearch, lifeResultsHtml } from './lifeEvidenceView';
 import { prepareQuery, queryModelConfigured, type QueryGrant } from '../../core/repo/ledgerPlanner';
 import { bindQueryResults, confirmQuery, queryResultsHtml } from './ledgerQueryView';
 import { bindLookupResults, lookupResultsHtml } from './ledgerLookupResults';
-import { getActiveChatReply, queryEvidence, persistChatDraft, stageChatDraft, startChatReply, unsavedChatDrafts, type ChatReply } from './lifeChatSession';
+import { getActiveChatReply, lifeEvidence, queryEvidence, reportEvidence, persistChatDraft, stageChatDraft, startChatReply, unsavedChatDrafts, type ChatReply } from './lifeChatSession';
 import { bindLifeLedgerResults, lifeLedgerResultHtml } from './lifeLedgerResult';
 import { parseChatChartResponse, validateChatChart, type ChatChart } from '../../core/chatChart';
 import { chatChartHtml, bindChatCharts, chatChartPng } from './chatChart';
@@ -328,6 +331,7 @@ function renderChat(host: HTMLElement, launch: Launch): void {
     const messages = draft.messages.map((message, index) => {
       const sources = [...(message.photos ?? []).map(photo => ({ src: photo.dataUrl || messagePhotoUrls.get(photo.attachmentId!), ref: photo.attachmentId })), ...(message.photoRefs ?? []).map(ref => ({ src: messagePhotoUrls.get(ref), ref }))];
       const chart = messageChart(message);
+      const result = lifeEvidence.get(message)?.result;
       const replyTime = formatChatReplyTime(message.repliedAt);
       const cancelled = cancelledTurns.get(message);
       const retryIndex = cancelled ? draft.messages.indexOf(cancelled.question) : failedMessageIndex;
@@ -335,7 +339,7 @@ function renderChat(host: HTMLElement, launch: Launch): void {
       const failure = (cancelled || failedMessageIndex === index) && retryIndex != null && retryIndex >= 0
         ? `<div class="life-chat-failed" data-chat-message-index="${index}" ${cancelled ? 'data-chat-cancelled' : ''}><span>${esc(cancelled?.text ?? '未完成')}</span><button class="chip" data-life-chat-retry="${retryIndex}" data-retry-regenerate="${retryRegenerate}">重试</button></div>` : '';
       const actions = message.role === 'assistant' ? `<div class="chat-message-actions"><button data-chat-copy="${index}" aria-label="复制第 ${index + 1} 条消息" title="复制">${chatIcon('copy')}</button>${index === draft.messages.length - 1 ? `<button data-chat-regenerate aria-label="重新回答" title="重新回答">${chatIcon('retry')}</button>` : ''}${replyTime ? `<time class="chat-reply-time" datetime="${new Date(message.repliedAt!).toISOString()}" title="${esc(new Date(message.repliedAt!).toLocaleString())}" aria-label="回复时间 ${replyTime}">${replyTime}</time>` : ''}</div>` : '';
-      return `<article class="life-chat-bubble ${message.role}">${message.role === 'assistant' ? `<div class="chat-speaker"><i aria-hidden="true">${chatIcon('spark')}</i>拾光 AI${message.memoryContext ? ' · 已参考记忆' : ''}</div>` : ''}<div class="chat-message-content"><div class="chat-message-text">${message.role === 'user' ? esc(message.content) : renderChatText(replyText(message))}</div>${chart ? `<div data-chat-chart>${chatChartHtml(chart)}${message.ledgerAnalysis ? '<p class="sub chat-chart-source">本机账本快照 · 本次确认范围</p>' : ''}<div class="chat-chart-actions"><button class="chip" data-chat-chart-save="${index}">保存 PNG</button><button class="chip" data-chat-chart-share="${index}">分享图表</button></div></div>` : ''}${sources.length ? `<div class="life-chat-message-photos">${sources.map(({ src, ref }, photoIndex) => `<button class="chat-image-link" data-chat-image="${index}:${photoIndex}" aria-label="查看第 ${photoIndex + 1} 张图片">${src ? `<img src="${esc(src)}" alt="本轮照片 ${photoIndex + 1}">` : `<span>图片加载中</span><img hidden data-chat-photo-ref="${ref}" alt="本轮照片 ${photoIndex + 1}">`}</button>`).join('')}</div>` : ''}</div>${lookupResultsHtml(message,index,sending)}${queryResultsHtml(message,index,sending,index===draft.messages.length-1)}${ledgerResults.has(index) ? lifeLedgerResultHtml(ledgerResults.get(index)!, index, sending) : ''}${actions}</article>${failure}`;
+      return `<article class="life-chat-bubble ${message.role}">${message.role === 'assistant' ? `<div class="chat-speaker"><i aria-hidden="true">${chatIcon('spark')}</i>拾光 AI${message.memoryContext ? ' · 已参考记忆' : ''}</div>` : ''}<div class="chat-message-content"><div class="chat-message-text">${message.role === 'user' ? esc(message.content) : renderChatText(replyText(message))}</div>${chart ? `<div data-chat-chart>${chatChartHtml(chart)}${message.ledgerAnalysis ? '<p class="sub chat-chart-source">本机账本快照 · 本次确认范围</p>' : ''}<div class="chat-chart-actions"><button class="chip" data-chat-chart-save="${index}">保存 PNG</button><button class="chip" data-chat-chart-share="${index}">分享图表</button></div></div>` : ''}${sources.length ? `<div class="life-chat-message-photos">${sources.map(({ src, ref }, photoIndex) => `<button class="chat-image-link" data-chat-image="${index}:${photoIndex}" aria-label="查看第 ${photoIndex + 1} 张图片">${src ? `<img src="${esc(src)}" alt="本轮照片 ${photoIndex + 1}">` : `<span>图片加载中</span><img hidden data-chat-photo-ref="${ref}" alt="本轮照片 ${photoIndex + 1}">`}</button>`).join('')}</div>` : ''}</div>${result?lifeResultsHtml(result,index,sending):''}${lookupResultsHtml(message,index,sending)}${queryResultsHtml(message,index,sending,index===draft.messages.length-1)}${ledgerResults.has(index) ? lifeLedgerResultHtml(ledgerResults.get(index)!, index, sending) : ''}${actions}</article>${failure}`;
     }).join('');
     const proposalStale = !!draft.summaryProposal && (draft.summaryProposal.sourceMessageCount < draft.messages.length || draft.photos.length > 0);
     const card = !summaryCardHidden && (readyToSummarize || draft.summaryProposal) ? `<section class="life-summary-card"><strong>${proposalStale ? '已有建议稿，对话已有新内容' : draft.summaryProposal ? '已有一版建议稿' : '已经有一个值得留下的片段了'}</strong><p>${proposalStale ? '建议稿不会自动覆盖你的修改；需要时可手动重新整理。' : '想把这段话整理成一条记录吗？'}</p><div><button class="btn primary" data-life-chat-summary>${draft.summaryProposal ? '查看建议稿' : '生成记录'}</button><button class="btn ghost" data-life-chat-continue>再聊聊</button></div></section>` : '';
@@ -397,6 +401,8 @@ function renderChat(host: HTMLElement, launch: Launch): void {
     });
     bindChatCharts(messagesEl);
     bindArtifacts();
+    bindLifeResults(messagesEl,index=>!disposed && !sending && !voiceOpen && sourceState==='ready'
+      ? lifeEvidence.get(draft.messages[index])?.result : undefined);
     bindQueryResults(messagesEl,draft.messages,() => !disposed && !sending && !voiceOpen && sourceState==='ready',status,
       () => void sendLedgerFollowup('复核刚才这些记录，哪些可能和原本要查的项目无关？'));
     bindLookupResults(messagesEl,draft.messages,() => !disposed && !sending && !voiceOpen && sourceState==='ready',status);
@@ -590,7 +596,8 @@ function renderChat(host: HTMLElement, launch: Launch): void {
   }
   function sourcePreview(photos: string[]): string {
     return [
-      ...(draft.messages.some(message => message.ledgerAnalysis) ? ['本次会发送以下会话文字，其中含先前的账本分析；不会重新读取账本。'] : []),
+      ...(draft.messages.some(message => message.plannedLife) ? ['本次会发送以下会话文字，其中含先前的本机查询回答。不会重新读取原始记录。']
+        : draft.messages.some(message => message.ledgerAnalysis) ? ['本次会发送以下会话文字，其中含先前的账本分析；不会重新读取账本。'] : []),
       ...draft.messages.map(message => `${message.role === 'user' ? '我' : '拾光'}：${message.content}`), `照片：${photos.length} 张${photos.length ? '（仅本条消息附件）' : '，不发送图片'}`].join('\n');
   }
   async function send(): Promise<void> {
@@ -647,32 +654,43 @@ function renderChat(host: HTMLElement, launch: Launch): void {
       const report = isLifeLedgerQuestion(message.content);
       const direct = !ledgerScopes.has(messageIndex) && !photos.length;
       const offline = localOnlyLedger(message.content) || navigator.onLine === false;
-      const request = direct && !message.localLedger && (message.plannedLedger || (!message.ledgerAnalysis && (!report || !plainLedgerReport(message.content))))
-        ? planRequest(history,dayKey(Date.now())) : undefined;
-      const quick = direct && !message.ledgerAnalysis && !!planLedgerLookup(history);
+      const today = dayKey(Date.now());
+      const life = direct ? lifeRequest(history,today) : undefined;
+      if (localOnlyLife(message.content) || (life && offline)) throw new Error('当前不会发送问题或记录。生活检索需要模型规划，请在拾光里直接查看记录。');
+      if (message.plannedLife && !life) throw new Error('请用文字重新指定生活检索条件');
+      const request = direct && !life && !message.localLedger && (message.plannedLedger || (!message.ledgerAnalysis && (!report || !plainLedgerReport(message.content))))
+        ? planRequest(history,today) : undefined;
+      const quick = direct && !life && !message.ledgerAnalysis && !!planLedgerLookup(history);
       const localLookup = !!message.localLedger || (quick && (!request || offline || !await queryModelConfigured()));
       if (!localLookup && (localOnlyLedger(message.content) || (request && offline))) {
         throw new Error('这组条件需要模型规划。当前未联网，可用月份和关键词在本机查找。');
       }
       if (message.plannedLedger && !request) throw new Error('请用文字重新指定查账条件');
-      const ledgerRequest = !request && !localLookup && (message.ledgerAnalysis || ledgerScopes.has(messageIndex) || report);
+      const ledgerRequest = !life && !request && !localLookup && (message.ledgerAnalysis || ledgerScopes.has(messageIndex) || report);
       const ledger = ledgerRequest ? await confirmLifeLedgerAi(draft.messages[messageIndex].content, signal, {
         scope: ledgerScopes.get(messageIndex), onScopeChange: scope => ledgerScopes.set(messageIndex, scope),
       }) : undefined;
       let expectedDestination = localLookup ? undefined : ledgerRequest
         ? (ledger ? ledger.expectedDestination : false) : await getLifeChatDestination(signal);
+      let lifeGrant:LifeGrant|undefined;
       let queryGrant:QueryGrant|undefined;
       let queryStarted = false;
-      if (request && !localLookup && expectedDestination && !disposed && isCurrentSession()) {
-        const review = await prepareQuery(request,expectedDestination,signal,{
-          previous: queryEvidence.get(history[messageIndex-1]),
-          onStep: step=>status(step),
-          check: async()=>{
-            if (disposed || !isCurrentSession() || draft.aiExcluded || !await refreshSource()) {
-              throw new Error('当前会话已变化，查账已停止');
-            }
-          },
+      const check = async()=>{
+        if (disposed || !isCurrentSession() || draft.aiExcluded || !await refreshSource()) {
+          throw new Error('当前会话已变化，查询已停止');
+        }
+      };
+      const previous = queryEvidence.get(history[messageIndex-1]);
+      if (life && expectedDestination && !disposed && isCurrentSession()) {
+        const review = await prepareLife(life,expectedDestination,signal,{
+          previous: lifeEvidence.get(history[messageIndex-1]), choose:chooseLifeFocus, ledger: previous, onStep: step=>status(step), check,
         });
+        queryStarted = true;
+        const choice = review.cancelled ? false : review.result ? await confirmLifeSearch(review.result,signal,{...expectedDestination,question:life.question}) : 'local';
+        if (!choice) expectedDestination = false;
+        else lifeGrant = approveLife(review,choice==='analyze');
+      } else if (request && !localLookup && expectedDestination && !disposed && isCurrentSession()) {
+        const review = await prepareQuery(request,expectedDestination,signal,{previous,report: reportEvidence.get(history[messageIndex-1]),onStep:step=>status(step),check});
         queryStarted = true;
         const grant = await confirmQuery(review,signal);
         if (!grant) expectedDestination = false;
@@ -694,14 +712,14 @@ function renderChat(host: HTMLElement, launch: Launch): void {
       // 前台文字发送已确认后，让出低优先级的语音排版请求。
       voiceLayouts.cancel();
       const question = draft.messages[messageIndex].content;
-      const memoryGrant = captureAt && expectedDestination && selectedMemory && !ledger && !queryGrant && !photos.length && recallTopic(question)
+      const memoryGrant = captureAt && expectedDestination && selectedMemory && !ledger && !queryGrant && !lifeGrant && !photos.length && recallTopic(question)
         ? grantMemoryTurn(selectedMemory, question, expectedDestination) : undefined;
       const skipRecall = skipRecallOnce || !!selectedMemory;
       if (captureAt) { chooseMemory(); skipRecallOnce = false; }
       const task = startChatReply(draft, messageIndex, regenerate, {
         captureAt, memoryGrant, skipRecall,
         photos: ledger ? [] : photos, ledgerGrant: ledger ? ledger.ledgerGrant : undefined,
-        expectedDestination, localLookup, queryGrant, ledgerAnalysis: !!ledger || localLookup || !!queryGrant, ledgerReview: ledger ? ledger.review : undefined,
+        expectedDestination, localLookup, queryGrant, lifeGrant, ledgerAnalysis: !!ledger || localLookup || !!queryGrant || !!lifeGrant, ledgerReview: ledger ? ledger.review : undefined,
       });
       cancelledTurns.clear();
       // 从这里起请求归会话持有；页面销毁只解除订阅，不中止已确认的发送。
@@ -827,7 +845,7 @@ function renderChat(host: HTMLElement, launch: Launch): void {
     host.querySelectorAll<HTMLButtonElement>('[data-life-chat-photo],[data-chat-voice],[data-chat-memory]').forEach(button => { button.disabled = blocked || sourceState !== 'ready'; });
     host.querySelector('[data-chat-voice]')!.setAttribute('aria-expanded', String(voiceOpen));
     header.querySelectorAll<HTMLButtonElement>('button:not([data-act="back"])').forEach(button => { button.disabled = blocked; });
-    messagesEl.querySelectorAll<HTMLButtonElement>('[data-chat-prompt],[data-chat-regenerate],[data-life-chat-retry],[data-life-chat-summary],[data-life-chat-continue],[data-ledger-evidence],[data-ledger-followup]').forEach(button => { button.disabled = blocked; });
+    messagesEl.querySelectorAll<HTMLButtonElement>('[data-chat-prompt],[data-chat-regenerate],[data-life-chat-retry],[data-life-chat-summary],[data-life-chat-continue],[data-ledger-evidence],[data-ledger-followup],[data-life-expand],[data-life-hit],[data-more-life]').forEach(button => { button.disabled = blocked; });
     const organize = host.querySelector<HTMLButtonElement>('[data-chat-organize]')!;
     organize.disabled = blocked || sourceState !== 'ready' || !canOrganize;
     organize.querySelector('span')!.textContent = draft.summaryProposal ? '草稿' : '整理';

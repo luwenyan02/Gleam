@@ -11,6 +11,7 @@ import { prepareLifeSummary, groupSummaryNotes, summaryNotesSource, LIFE_SUMMARY
 import { LIFE_CHAT_PROMPT, LIFE_CHAT_TEXT_STYLE } from '../lifeChatPrompt';
 import { chatChartInstruction } from '../lifeChatChart';
 import { analyzeWithTools } from './ledgerAgent';
+import { finishLife, type LifeGrant, type LifeReview } from './lifePlanner';
 import { finishQuery, type QueryGrant, type QueryReview } from './ledgerPlanner';
 import { lookupLedgerEntries, planLedgerLookup, type LedgerLookupResult } from './ledgerLookup';
 import { hasLedgerToolPermission, assertLifeLedgerReviewFresh, consumeLifeLedgerGrant, revokeLifeLedgerGrant, type LifeLedgerGrant } from './lifeLedgerContextRepo';
@@ -34,6 +35,7 @@ export interface LifeAiInput {
   /** 当次账本摘要的一次性授权；不写入草稿、记录或备份。 */
   ledgerGrant?: LifeLedgerGrant;
   queryGrant?: QueryGrant;
+  lifeGrant?: LifeGrant;
   /** 只在本机执行。未能解析时也不能降级为外部请求。 */
   localLookup?: boolean;
   memoryGrant?: MemoryTurn;
@@ -53,6 +55,7 @@ export interface LifeAiInput {
 export interface LifeChatTurnResult {
   lookupResult?: LedgerLookupResult;
   queryResult?: QueryReview;
+  lifeResult?: LifeReview;
   reply: string;
   readyToSummarize: boolean;
   search?: ChatWebSearch;
@@ -167,15 +170,18 @@ export async function continueLifeChat(input: LifeAiInput): Promise<LifeChatTurn
         throw new Error('对话内容无效');
       }
     }
-    if (input.queryGrant) {
+    if (input.queryGrant || input.lifeGrant) {
       const message = input.messages.at(-1);
       if (input.localLookup || input.ledgerGrant || input.memoryGrant || input.photos?.length || input.body
-        || !input.expectedDestination || message?.role !== 'user') throw new Error('请重新确认本次账本查询');
+        || (input.lifeGrant && input.queryGrant) || !input.expectedDestination || message?.role !== 'user') throw new Error('请重新确认本次查询');
       input.onAgentStep?.('复核本机记录并整理结果');
-      const result = await finishQuery(input.queryGrant,message.content,input.expectedDestination,input.signal,async()=>{
+      const check = async()=>{
         await checkEnabled(input.signal,true);
         await checkSource(input);
-      },input.onAgentStep);
+      };
+      const result = input.lifeGrant
+        ? await finishLife(input.lifeGrant,message.content,input.expectedDestination,input.signal,check)
+        : await finishQuery(input.queryGrant!,message.content,input.expectedDestination,input.signal,check,input.onAgentStep);
       return {...result,readyToSummarize:false};
     }
     if (input.localLookup) {

@@ -1,0 +1,334 @@
+import { db } from '../db';
+import { typeName } from '../entryAmount';
+import { withoutPersonalContext } from '../lifeFragments';
+import { formatFenCny } from '../money';
+import { currentMemories } from '../memoryRecall';
+import type { Entry, LifeNote } from '../types';
+import { dayKey } from './entryRepo';
+import { listPersonalMemories } from './personalMemoryRepo';
+import { getSetting } from './settingsRepo';
+import { listWishes, type BillRef, type Visit } from './wishRepo';
+
+export type LifeSource = 'diary'|'memory'|'wish'|'ledger';
+export type LifeRelation = 'match'|'linked'|'sameDay';
+export type LifeFocus = {source:'wish'|'diary'; id:number|string; visitId?:string};
+export interface LifePlan {
+  from:string;
+  to:string;
+  terms:string[];
+  exclude?:string[];
+  sources:LifeSource[];
+}
+interface Evidence {
+  ref:number;
+  source:LifeSource;
+  date:string;
+  kind:string;
+  relation:LifeRelation;
+  related:number[];
+  amountFen?:number;
+}
+export interface LifeRow extends Evidence {
+  id:number|string;
+  visitId?:string;
+  recommender?:string;
+  free?:boolean;
+  title:string;
+  detail:string;
+  createdAt:number;
+  updatedAt:number;
+}
+interface ModelItem extends Evidence { excerpt:string; category?:string }
+export interface LifeResult {
+  plan:LifePlan;
+  anchors?:number[];
+  focus?:LifeFocus;
+  rows:LifeRow[];
+  model:{summary:string;items:ModelItem[];omitted:number};
+  memoryOff:boolean;
+}
+
+type Field = [name:string,text?:string];
+interface Candidate {
+  row:LifeRow;
+  matches:boolean;
+  links:Candidate[];
+  clue?:Field;
+  term?:string;
+  category?:string;
+}
+const modelLimit=20;
+const scanLimit=50_000;
+const compact=(s:string)=>s.normalize('NFKC').toLowerCase().replace(/[\s\u200b-\u200f\ufeff]/gu,'');
+const validDay=(s:string)=>/^\d{4}-\d\d-\d\d$/.test(s) && dayKey(+new Date(s+'T00:00:00'))===s;
+function range(plan:LifePlan, anchors?:readonly number[], focus?:LifeFocus){
+  const {from,to,sources,terms,exclude=[]}=plan;
+  if(!validDay(to) || (from!=='all' && (!validDay(from)||from>to))
+    || !sources.some(s=>s!=='ledger') || sources.some(s=>!['diary','memory','wish','ledger'].includes(s))
+    || (anchors && (!sources.includes('ledger') || !anchors.length || anchors.length>scanLimit
+      || anchors.some(id=>!Number.isSafeInteger(id)||id<1)))
+    || (focus && (anchors || !sources.includes('ledger') || !sources.includes(focus.source)
+      || (focus.source==='diary' ? typeof focus.id!=='number' || !Number.isSafeInteger(focus.id) || focus.id<1 || focus.visitId!=null
+        : focus.source!=='wish' || typeof focus.id!=='string' || !focus.id || (focus.visitId!=null && !focus.visitId))))
+    || (!terms.length && from==='all' && !anchors && !focus)
+    || [terms,exclude].some(words=>words.length>12 || words.some(t=>!compact(t)||t.length>32))) {
+    throw new Error('请检查检索条件和日期范围');
+  }
+  const end=new Date(to+'T00:00:00');
+  end.setDate(end.getDate()+1);
+  return {start:from==='all'?Number.MIN_SAFE_INTEGER:+new Date(from+'T00:00:00'),end:+end};
+}
+function checkCount(n:number){
+  if(n>scanLimit) throw new Error('记录超过 5 万条，请缩小日期范围');
+}
+
+/** 只检查业务白名单内的文字。排除命中时，真实关联也不能把它重新带回。 */
+function matcher(plan:LifePlan){
+  const terms=plan.terms.map(compact), exclude=plan.exclude?.map(compact);
+  return (fields:Field[])=>{
+    let clue:Field|undefined, term:string|undefined;
+    for(const field of fields){
+      if(!field[1]) continue;
+      const text=compact(field[1]);
+      if(exclude?.some(t=>text.includes(t))) return;
+      if(!clue){
+        term=terms.find(t=>text.includes(t));
+        if(term) clue=field;
+      }
+    }
+    return {matches:!terms.length || !!term,clue:clue??fields.find(f=>f[1]),term};
+  };
+}
+
+/** 短摘录只取一个命中字段。敏感文本、姓名字段、标识串与数字不用于外部分析。 */
+function masked(text:string,names:string[]){
+  const normalized=compact(text);
+  if(names.some(name=>normalized.includes(name))) return '';
+  if(withoutPersonalContext(text) || /电话|邮箱|账号|账户|姓名|联系人|推荐人|收款人|付款人|地址|微信|订单|单号|编号|证件|车牌|银行卡|住址|病史|密码|我叫|我的名字|[〇零一二三四五六七八九]{5}/u.test(normalized)) return '';
+  return text.normalize('NFKC').replace(/\s+/gu,'').replace(/[^\p{Script=Han}。，、！？；]+/gu,'…').replace(/^…+|…+$/gu,'');
+}
+
+function excerpt(c:Candidate,names:string[]){
+  const [field,raw]=c.clue??['',''];
+  const fallback=c.term?field+'命中检索词':'';
+  if(!raw || field==='推荐人' || field==='商家') return fallback;
+  const text=masked(raw,names);
+  const index=c.term?text.indexOf(c.term):0;
+  const size=Math.min(26,text.length-1);
+  if(index<0 || size<Math.max(5,c.term?.length??0)) return fallback;
+  const start=Math.max(0,index-Math.min(8,size-(c.term?.length??0)));
+  // 截掉否定词会反转语义。不能保留上下文时，仅说明命中了哪一个字段。
+  if(/不|没|未|无|否|别|非|取消|放弃/.test(text.slice(0,start)+text.slice(start+size))) return fallback;
+  return field+' · '+(start?'…':'')+text.slice(start,start+size)+(start+size<text.length?'…':'');
+}
+
+function projection(candidates:Candidate[],summary:string){
+  const names=[...new Set(candidates.map(c=>compact(c.row.recommender??'')).filter(Boolean))];
+  const items:ModelItem[]=candidates.slice(0,modelLimit).map(c=>{
+    // 独立列出允许的字段，不展开本机行。行号仅对本轮有效。
+    const {ref,source,date,kind,relation,related,amountFen}=c.row;
+    const category=c.category && masked(c.category,names).slice(0,16);
+    const clues=[c.row.recommender?'有推荐人（仅本机可见）':'',c.row.free?'没有花钱':'',excerpt(c,names)];
+    return {ref,source,date,kind,relation,related:related.filter(n=>n<=modelLimit),excerpt:clues.filter(Boolean).join(' · '),
+      ...(amountFen!=null?{amountFen}:{}),...(category?{category}:{})};
+  });
+  return {items,summary,omitted:candidates.length-items.length};
+}
+
+function summarize(rows:LifeRow[],focus?:LifeFocus){
+  if(!rows.length) return '在所选来源和时间范围内没有找到匹配记录。';
+  const diary=rows.filter(r=>r.source==='diary'), memories=rows.filter(r=>r.source==='memory');
+  const wishes=rows.filter(r=>r.source==='wish'&&!r.visitId), visits=rows.filter(r=>r.visitId);
+  const undated=visits.filter(r=>!r.date).length;
+  const bills=rows.filter(r=>r.source==='ledger');
+  const parts=[
+    diary.length?'日记 '+diary.length+' 篇（'+new Set(diary.map(r=>r.date)).size+' 天）':'',
+    memories.length?'个人记忆 '+memories.length+' 条（按更新日）':'',
+    wishes.length?'待完成心愿 '+wishes.length+' 条（按创建日）':'',
+    visits.length?'已完成体验 '+visits.length+' 条'+(undated?'（'+undated+' 条日期不详）':''):'',
+  ].filter(Boolean);
+  if(bills.length){
+    const linked=bills.filter(r=>r.relation==='linked'), same=bills.filter(r=>r.relation==='sameDay');
+    parts.push('账单 '+bills.length+' 笔，其中明确关联 '+linked.length+' 笔'+(same.length?'，仅同日线索 '+same.length+' 笔':''));
+    const expenses=linked.filter(r=>r.kind==='支出');
+    if(expenses.length){
+      const amount=expenses.reduce((a,r)=>a+r.amountFen!,0);
+      if(!Number.isSafeInteger(amount)) throw new Error('金额超出计算范围，请缩小日期范围');
+      parts.push('明确关联的支出原额合计 '+formatFenCny(amount)+'（未扣退款或报销）');
+    }
+  }
+  if(focus && !bills.length) parts.push('所选时段内没有明确关联的账单');
+  return parts.join('，')+'。'+(bills.length?'账单不能用来推算活动次数。':'');
+}
+
+export function localLifeAnswer(result:LifeResult):string {
+  const hint=result.rows.some(r=>r.recommender)?'可在本机心愿来源查看推荐人。':'';
+  return result.model.summary+hint+(result.memoryOff?'自动使用记忆已关闭，本次没有检索个人记忆。':'');
+}
+
+/** 仅在用户指定账单来源时取数。锚定上轮时先按主键取原账，绝不退回全表检索。 */
+async function readBills(period:ReturnType<typeof range>,match:ReturnType<typeof matcher>,anchors?:number[],noteId?:number){
+  const {start,end}=period;
+  const records=anchors?await db.entries.bulkGet(anchors)
+    :noteId?await db.entries.where('lifeNoteId').equals(noteId).limit(scanLimit+1).toArray()
+    :await db.entries.where('[deletedAt+occurredAt]').between([0,start],[0,end],true,false).limit(scanLimit+1).toArray();
+  checkCount(records.length);
+  const entries=records.filter((e):e is Entry=>!!e && e.deletedAt===0 && e.occurredAt>=start && e.occurredAt<end && Number.isSafeInteger(e.amount));
+  const bills=new Map<number,Candidate>(), byDiary=new Map<number,Candidate[]>();
+  if(!entries.length) return {bills,byDiary};
+  const ids=(values:(number|undefined)[])=>[...new Set(values.filter((v):v is number=>v!=null))];
+  const [categories,merchants,links]=await Promise.all([
+    db.categories.bulkGet(ids(entries.map(e=>e.categoryId))),
+    db.merchants.bulkGet(ids(entries.map(e=>e.merchantId))),
+    db.entryTags.where('entryId').anyOf(entries.map(e=>e.id)).toArray(),
+  ]);
+  const parents=await db.categories.bulkGet(ids(categories.map(c=>c?.parentId)));
+  const tagNames=await db.tags.bulkGet(ids(links.map(l=>l.tagId)));
+  const cats=new Map([...categories,...parents].map(c=>[c?.id,c]));
+  const shops=new Map(merchants.map(m=>[m?.id,m?.name]));
+  const tags=new Map(tagNames.map(t=>[t?.id,t?.name]));
+  const byEntry=new Map<number,Field[]>();
+  for(const link of links){
+    const list=byEntry.get(link.entryId)??[];
+    list.push(['标签',tags.get(link.tagId)]);
+    byEntry.set(link.entryId,list);
+  }
+  for(const e of entries){
+    const {id,createdAt,updatedAt}=e;
+    const category=cats.get(e.categoryId), merchant=shops.get(e.merchantId);
+    const hit=match([['备注',e.note],['商家',merchant],['分类',category?.name],
+      ['分类',cats.get(category?.parentId)?.name],...byEntry.get(id)??[]]);
+    if(!hit) continue;
+    const kind=typeName(e), title=e.note||merchant||category?.name||kind;
+    const row:LifeRow={ref:0,source:'ledger',id,createdAt,updatedAt,date:dayKey(e.occurredAt),kind,title:title.slice(0,90),
+      detail:[merchant,category?.name].filter(s=>s&&s!==title).join(' · '),amountFen:e.amount,related:[],relation:'match'};
+    const bill:Candidate={...hit,row,links:[],category:category?.name};
+    bills.set(id,bill);
+    if(e.lifeNoteId){
+      const list=byDiary.get(e.lifeNoteId)??[];
+      list.push(bill);
+      byDiary.set(e.lifeNoteId,list);
+    }
+  }
+  return {bills,byDiary};
+}
+
+/** 同日仅标注已匹配账单，不用于查找其他记录。追问指定账单或原件时只认真实关联。 */
+function references(candidates:Candidate[],sameDay:boolean){
+  // 明确关联优先，让有限的发送行尽量同时出现两端的依据。
+  candidates.sort((a,b)=>Number(!!b.links.length)-Number(!!a.links.length) || b.row.date.localeCompare(a.row.date));
+  const selected=[...new Set(candidates.flatMap(c=>[c,...c.links]))];
+  const byDay=new Map<string,number[]>();
+  selected.forEach(({row,links},i)=>{
+    row.ref=i+1;
+    if(links.length) row.relation='linked';
+    if(sameDay && row.date && (row.source==='diary'||row.visitId)){
+      const list=byDay.get(row.date)??[];
+      list.push(row.ref);
+      byDay.set(row.date,list);
+    }
+  });
+  for(const {row,links} of selected){
+    if(links.length) row.related=links.map(l=>l.row.ref).sort((a,b)=>a-b);
+    else if(row.source==='ledger' && byDay.has(row.date)){
+      row.relation='sameDay';
+      row.related=byDay.get(row.date)!.slice(0,modelLimit);
+    }
+  }
+  return selected;
+}
+
+export async function searchLife(input:LifePlan, previous?:readonly number[], target?:LifeFocus):Promise<LifeResult>{
+  const plan=structuredClone(input), anchors=previous && [...new Set(previous)];
+  const focus=target && {source:target.source,id:target.id,...(target.visitId!=null?{visitId:target.visitId}:{})};
+  const period=range(plan,anchors,focus), match=matcher(plan);
+  const use=(s:LifeSource)=>plan.sources.includes(s) && (!focus || focus.source===s || s==='ledger');
+  const tables=[db.settings,...(use('diary')?[db.lifeNotes]:[]),
+    ...(use('ledger')?[db.entries,db.categories,db.merchants,db.entryTags,db.tags]:[])];
+  return db.transaction('r',tables,async()=>{
+    const wishes=use('wish')?(await listWishes()).filter(w=>!w.archived && (!focus || w.id===focus.id)):[];
+    const focusRefs=focus?.source==='wish'
+      ?wishes.flatMap(w=>focus.visitId ? w.visits.find(v=>v.id===focus.visitId)?.bills??[] : w.bills)
+      :undefined;
+    const noteId=focus?.source==='diary'?Number(focus.id):undefined;
+    const {bills,byDiary}=use('ledger')?await readBills(period,match,focusRefs?.map(b=>b.id)??anchors,noteId)
+      :{bills:new Map<number,Candidate>(),byDiary:new Map<number,Candidate[]>()};
+    const candidates:Candidate[]=[];
+    const include=(date:string)=>plan.to>=date && (plan.from==='all'||date>=plan.from);
+    function add(info:Omit<LifeRow,'ref'|'relation'|'related'>,fields:Field[],links:Candidate[]=[]){
+      if(anchors && !links.length) return;
+      const hit=match(fields);
+      if(!hit || (!hit.matches && !links.length)) return;
+      const row:LifeRow={...info,ref:0,relation:'match',related:[]};
+      const candidate:Candidate={...hit,row,links};
+      for(const bill of links) bill.links.push(candidate);
+      candidates.push(candidate);
+    }
+    if(use('diary')){
+      let scanned=0;
+      const diary=(n?:LifeNote)=>{
+        checkCount(++scanned);
+        if(!n || n.kind!=='diary'||n.aiExcluded||n.deletedAt!==0) return;
+        const {id,createdAt,updatedAt}=n;
+        const fields:Field[]=[['正文',n.body],['标题',n.title]];
+        for(const t of n.tags??[]) fields.push(['标签',t]);
+        add({source:'diary',id,createdAt,updatedAt,date:dayKey(n.occurredAt),kind:'日记',
+          title:n.title?.slice(0,80)||'日记',detail:(n.body||n.tags?.join('、')||'').slice(0,100)},fields,byDiary.get(id));
+      };
+      if(noteId) diary(await db.lifeNotes.get(noteId));
+      else if(anchors) (await db.lifeNotes.bulkGet([...byDiary.keys()])).forEach(diary);
+      else await db.lifeNotes.where('[deletedAt+occurredAt]').between([0,period.start],[0,period.end],true,false).each(diary);
+    }
+    if(use('wish')){
+      const linked=(refs:BillRef[])=>refs.map(r=>{
+        const b=bills.get(r.id);
+        return b?.row.createdAt===r.createdAt?b:undefined;
+      }).filter((b):b is Candidate=>!!b);
+      for(const w of wishes){
+        const {id,createdAt,updatedAt,title}=w;
+        const collect=(visit?:Visit)=>{
+          // 不把勾选日期当作实际体验日期。追问上轮账单时，日期筛选针对原账。
+          const date=visit?visit.date:dayKey(createdAt);
+          if(focus && visit?.id!==focus.visitId) return;
+          if(!focus && !anchors && (!include(date)||(!date && dayKey(visit!.markedAt)>plan.to))) return;
+          const free=visit?.free?'没有花钱':'';
+          const detail=[w.who?'推荐人：'+w.who:'',free,visit?visit.text:w.note].filter(Boolean).join(' · ');
+          const fields:Field[]=[['感受',visit?.text],['心愿',title],['说明',w.note],['分类',w.category],['推荐人',w.who]];
+          add({source:'wish',id,createdAt,updatedAt,title,date,kind:visit?'已完成体验':'待完成心愿',
+            ...(visit?{visitId:visit.id,free:visit.free}:{}),...(w.who?{recommender:w.who}:{}),
+            detail:detail.slice(0,100)},fields,linked(visit?.bills??w.bills));
+        };
+        if(w.planned) collect();
+        w.visits.forEach(collect);
+      }
+    }
+    const memories=use('memory') && !anchors;
+    const memoryOff=memories && await getSetting('life.autoRecall')!==true;
+    if(memories && !memoryOff){
+      for(const {id,text,updatedAt} of currentMemories(await listPersonalMemories())){
+        const date=dayKey(updatedAt);
+        if(include(date)) add({source:'memory',id,date,createdAt:updatedAt,updatedAt,kind:'个人记忆',
+          title:'个人记忆',detail:text},[['记忆',text]]);
+      }
+    }
+    // 仅当原账或它直接关联的一端命中时，保留这笔账及两端。另一端的其他账单不随之纳入。
+    const selectedBills=new Set([...bills.values()].filter(b=>(!focus && b.matches)||b.links.some(c=>c.matches)));
+    const matched=candidates.filter(c=>{
+      c.links=c.links.filter(b=>selectedBills.has(b));
+      return c.matches||c.links.length>0;
+    });
+    const selected=references([...matched,...selectedBills],!anchors && !focus);
+    const rows=selected.map(c=>c.row);
+    return {plan,...(anchors?{anchors}:{}),...(focus?{focus}:{}),rows,memoryOff,model:projection(selected,summarize(rows,focus))};
+  });
+}
+
+/** 重新读取原件和关联，不把旧行或旧授权当作事实。 */
+export async function isLifeResultCurrent(result:LifeResult):Promise<boolean>{
+  const fresh=await searchLife(result.plan,result.anchors,result.focus);
+  return JSON.stringify(fresh)===JSON.stringify(result);
+}
+
+export async function isLifeRowCurrent(result:LifeResult,row:LifeRow):Promise<boolean>{
+  return JSON.stringify(row)===JSON.stringify(result.rows[row.ref-1]) && isLifeResultCurrent(result);
+}

@@ -174,6 +174,7 @@ export function validateLifeDraft(input: unknown): asserts input is LifeDraft {
     }
     if (message.ledgerAnalysis != null && typeof message.ledgerAnalysis !== 'boolean') throw new Error('账本分析标记无效');
     if (message.unanswered != null && (message.role !== 'user' || typeof message.unanswered !== 'boolean')) throw new Error('待回答消息标记无效');
+    if (message.plannedLife != null && (typeof message.plannedLife !== 'boolean' || !message.ledgerAnalysis || message.localLedger || message.plannedLedger)) throw new Error('生活检索标记无效');
     if (message.plannedLedger != null && (typeof message.plannedLedger !== 'boolean' || !message.ledgerAnalysis || message.localLedger)) throw new Error('智能查账标记无效');
     if (message.localLedger != null && (typeof message.localLedger !== 'boolean' || !message.ledgerAnalysis)) throw new Error('本机查账标记无效');
     if (message.memoryContext != null && (message.role !== 'assistant' || typeof message.memoryContext !== 'boolean')) throw new Error('个人记忆标记无效');
@@ -211,6 +212,7 @@ function sameMessage(left: LifeChatMessage, right: LifeChatMessage): boolean {
 function preservePrivacyMarkers(preferred: LifeChatMessage[], known: LifeChatMessage[]): LifeChatMessage[] {
   const identity = (message: LifeChatMessage) => JSON.stringify([message.role, message.content, message.photoRefs ?? [], message.photos ?? []]);
   const marked = new Set(known.filter(message => message.ledgerAnalysis).map(identity));
+  const life = new Set(known.filter(message => message.plannedLife).map(identity));
   const planned = new Set(known.filter(message => message.plannedLedger).map(identity));
   const local = new Set(known.filter(message => message.localLedger).map(identity));
   const privateReplies = new Set(known.filter(message => message.memoryContext).map(identity));
@@ -218,10 +220,14 @@ function preservePrivacyMarkers(preferred: LifeChatMessage[], known: LifeChatMes
   return preferred.map(message => {
     const key = identity(message);
     const copy = { ...message };
-    if (planned.has(key)) delete copy.localLedger;
+    if (life.has(key)) {
+      delete copy.localLedger;
+      delete copy.plannedLedger;
+      copy.plannedLife = copy.ledgerAnalysis = true;
+    } else if (planned.has(key)) delete copy.localLedger;
     return { ...copy, ...(marked.has(key) ? { ledgerAnalysis: true } : {}),
-      ...(planned.has(key) ? { plannedLedger: true, ledgerAnalysis: true } : {}),
-      ...(local.has(key) && !planned.has(key) ? { localLedger: true, ledgerAnalysis: true } : {}),
+      ...(!life.has(key) && planned.has(key) ? { plannedLedger: true, ledgerAnalysis: true } : {}),
+      ...(!life.has(key) && local.has(key) && !planned.has(key) ? { localLedger: true, ledgerAnalysis: true } : {}),
       ...(privateReplies.has(key) ? { memoryContext: true } : {}) };
   });
 }
@@ -273,7 +279,7 @@ export async function getLifeDraft(key: string): Promise<LifeDraft | undefined> 
 
 function conversationIdentity(messages: LifeChatMessage[], privacy = true): string {
   return JSON.stringify(messages.map(message => [message.role, message.content, message.photoRefs ?? [], message.photos ?? [],
-    message.voiceDisplay, message.chart, message.search, message.repliedAt, privacy ? !!message.ledgerAnalysis : false, ...(privacy && message.memoryContext ? [true] : []), ...(privacy && message.localLedger ? ['local'] : []), ...(privacy && message.plannedLedger ? ['planned'] : [])]));
+    message.voiceDisplay, message.chart, message.search, message.repliedAt, privacy ? !!message.ledgerAnalysis : false, ...(privacy && message.memoryContext ? [true] : []), ...(privacy && message.localLedger ? ['local'] : []), ...(privacy && message.plannedLedger ? ['planned'] : []), ...(privacy && message.plannedLife ? ['life'] : [])]));
 }
 
 async function conversationHash(messages: LifeChatMessage[]): Promise<string> {
@@ -495,6 +501,7 @@ export async function saveLifeDraft(key: string): Promise<number> {
         ...(message.repliedAt != null ? { repliedAt: message.repliedAt } : {}),
         ...(message.search ? { search: structuredClone(message.search) } : {}),
         ...(message.ledgerAnalysis ? { ledgerAnalysis: true } : {}),
+        ...(message.plannedLife ? { plannedLife: true } : {}),
         ...(message.plannedLedger ? { plannedLedger: true } : {}),
         ...(message.localLedger ? { localLedger: true } : {}),
         ...(message.memoryContext ? { memoryContext: true } : {}),

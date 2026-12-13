@@ -2,7 +2,8 @@ import { chatLookup } from '../../core/chatLookup';
 import { automaticMemoryTurn } from '../../core/repo/memoryTurn';
 import { captureLifeTurn } from '../../core/repo/lifeCaptureRepo';
 import type { LifeDraft, LifeChatMessage } from '../../core/types';
-import type { QueryReview } from '../../core/repo/ledgerPlanner';
+import type { LifeReview } from '../../core/repo/lifePlanner';
+import type { QueryReview, ReportBase } from '../../core/repo/ledgerPlanner';
 import type { LedgerLookupResult } from '../../core/repo/ledgerLookup';
 import { continueLifeChat, type LifeAiInput } from '../../core/repo/lifeAiRepo';
 import { putLifeDraft } from '../../core/repo/lifeDraftRepo';
@@ -14,8 +15,10 @@ import { isChatChartQuestion, ledgerChatChart } from '../../core/lifeChatChart';
 import { copyLifeDraft, lifeDraftPhotos } from '../../core/lifeDraftPhotos';
 
 // 只标记当前页面中已完成的本机读取，无原始参数或模型思考内容，刷新后随核对卡一起释放。
+export const lifeEvidence = new WeakMap<LifeChatMessage,LifeReview>();
 export const queryEvidence = new WeakMap<LifeChatMessage,QueryReview>();
 export const localEvidence = new WeakMap<LifeChatMessage,LedgerLookupResult>();
+export const reportEvidence = new WeakMap<LifeChatMessage,ReportBase>();
 export const ledgerSteps = new WeakMap<LifeLedgerReview, string[]>();
 export const unsavedChatDrafts = new Map<string, LifeDraft>();
 interface DraftWrite {
@@ -100,7 +103,7 @@ export function getActiveChatReply(key: string): ChatReply | undefined { return 
 /** 仅在本次素材/目的地已获确认后启动。持有请求的是会话，而非聊天页面。 */
 export function startChatReply(
   draft: LifeDraft, messageIndex: number, regenerate: boolean,
-  options: Pick<LifeAiInput, 'photos' | 'localLookup' | 'queryGrant' | 'ledgerGrant' | 'memoryGrant' | 'expectedDestination'> & { captureAt?: number; skipRecall?: boolean; ledgerAnalysis?: boolean; ledgerReview?: LifeLedgerReview },
+  options: Pick<LifeAiInput, 'photos' | 'localLookup' | 'lifeGrant' | 'queryGrant' | 'ledgerGrant' | 'memoryGrant' | 'expectedDestination'> & { captureAt?: number; skipRecall?: boolean; ledgerAnalysis?: boolean; ledgerReview?: LifeLedgerReview },
 ): ChatReply {
   const running = active.get(draft.key);
   if (running) return running;
@@ -144,16 +147,16 @@ export function startChatReply(
       if (signal.aborted) throw new Error('已停止');
       const question = draft.messages[messageIndex].content;
       const capture = !regenerate && options.captureAt != null && !options.ledgerAnalysis
-        && !options.ledgerGrant && !draft.aiExcluded && !draft.messages[messageIndex].ledgerAnalysis;
+        && !options.ledgerGrant && !options.queryGrant && !options.lifeGrant && !options.localLookup && !draft.aiExcluded && !draft.messages[messageIndex].ledgerAnalysis;
       const lookup = !options.photos?.length && chatLookup(draft.messages.slice(Math.max(0, messageIndex - 2), messageIndex + 1));
       const directQuery = lookup && lookup.kind !== 'offline';
       const memoryGrant = options.memoryGrant ?? (capture && !directQuery && !options.skipRecall && options.expectedDestination && !options.photos?.length
-        ? await automaticMemoryTurn(question, options.expectedDestination).catch(() => undefined) : undefined);
+        ? await automaticMemoryTurn(question, options.expectedDestination, draft.messages.slice(0,messageIndex)).catch(() => undefined) : undefined);
       const turn = await continueLifeChat({
         memoryGrant,
         body: '', messages: structuredClone(draft.messages.slice(0, messageIndex + 1)
           .filter((message, index) => index === messageIndex || !message.unanswered)),
-        photos: options.photos, queryGrant: options.queryGrant, localLookup: options.localLookup, ledgerGrant: options.ledgerGrant, expectedDestination: options.expectedDestination,
+        photos: options.photos, lifeGrant: options.lifeGrant, queryGrant: options.queryGrant, localLookup: options.localLookup, ledgerGrant: options.ledgerGrant, expectedDestination: options.expectedDestination,
         signal, noteId: draft.noteId, sourceUpdatedAt: draft.sourceUpdatedAt,
         onAgentStep: step => {
           if (signal.aborted || !reply.running) return;
@@ -185,6 +188,7 @@ export function startChatReply(
       const answered = draft.messages[messageIndex];
       delete answered.unanswered;
       if (options.ledgerAnalysis) answered.ledgerAnalysis = true;
+      if (turn.lifeResult) answered.plannedLife = true;
       if (turn.queryResult) answered.plannedLedger = true;
       if (turn.lookupResult) answered.localLedger = true;
       // 多条取消后若仅重试较早的问题，让它和本次回答成对，不把后续未发送内容当作已获回复。
@@ -200,9 +204,14 @@ export function startChatReply(
         ...(chart ? { chart } : {}),
         ...(memoryGrant ? { memoryContext: true } : {}),
         ...(turn.search ? { search: structuredClone(turn.search) } : {}),
+        ...(turn.lifeResult ? {plannedLife:true} : {}),
         ...(turn.queryResult ? {plannedLedger:true} : {}),
         ...(turn.lookupResult ? {localLedger:true} : {}),
         ...(options.ledgerAnalysis ? { ledgerAnalysis: true } : {}) });
+      if (options.ledgerReview && options.expectedDestination) reportEvidence.set(draft.messages.at(-1)!,{
+        review:options.ledgerReview,destination:{...options.expectedDestination},
+      });
+      if (turn.lifeResult) lifeEvidence.set(draft.messages.at(-1)!,turn.lifeResult);
       if (turn.queryResult) queryEvidence.set(draft.messages.at(-1)!,turn.queryResult);
       if (turn.lookupResult) localEvidence.set(draft.messages.at(-1)!,turn.lookupResult);
       draft.chatReply = undefined;

@@ -1,0 +1,20 @@
+[data-life-review] .life-ledger-result-scope{margin-top:0;line-height:1.65}
+[data-life-review] .life-ledger-year-preview>.life-ledger-result-scope{display:block}
+[data-life-payload] .life-evidence-clue{border-top:1px solid var(--border);padding:7px 0;line-height:1.6}
+[data-life-payload] .life-evidence-clue small{margin:0 0 3px}
+[data-life-payload] pre{margin:0 0 10px;font-size:var(--text-meta);white-space:pre-wrap;overflow-wrap:anywhere;user-select:text;-webkit-user-select:text}
+[data-life-results].life-ledger-result{padding-block:4px 10px}
+[data-life-expand]{display:flex;align-items:center;justify-content:space-between;gap:10px;min-height:44px;width:100%;font:inherit;font-size:var(--text-body);text-align:left;background:transparent;border:0;color:var(--fg);padding:0;scroll-margin-top:16px}
+[data-life-expand] svg{color:var(--primary);transform:rotate(90deg)}
+[data-life-expand][aria-expanded="true"] svg{transform:rotate(-90deg)}
+[data-life-results] .life-ledger-result-scope{margin:0}
+[data-life-state]:not(:empty){margin-top:8px;color:var(--expense)}
+[data-life-items]{border-top:1px solid var(--border);margin-top:10px}
+:is([data-life-items],[data-life-focus-list]) .life-ledger-evidence-row{padding:10px 0;gap:6px}
+:is([data-life-items],[data-life-focus-list]) .life-ledger-evidence-row:last-child{border-bottom:0;padding-bottom:0}
+:is([data-life-items],[data-life-focus-list]) .life-ledger-evidence-row>span{flex:1}
+:is([data-life-items],[data-life-focus-list]) .life-ledger-evidence-row svg{color:var(--faint);flex:none}
+:is([data-life-items],[data-life-focus-list]) .life-ledger-evidence-row>span :is(b,small:last-child){display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+:is([data-life-items],[data-life-focus-list]) .life-ledger-evidence-row small{font-size:var(--text-meta)}
+:is([data-life-items],[data-life-focus-list]) .life-ledger-evidence-row strong,[data-life-payload] .life-evidence-clue strong{color:var(--primary)}
+[data-more-life]{margin-top:10px}
