@@ -744,6 +744,18 @@ export async function addAiPendingItems(items: AiPendingItem[]): Promise<void> {
   await mutateQueue((cur) => [...items, ...cur]);
 }
 
+/** 缺少配置时不进入识别态；配置读取期间已移除或被领取的素材不能再发送。 */
+export async function claimAiPendingItem(tempId: string): Promise<boolean> {
+  await loadConfig();
+  let claimed = false;
+  await mutateQueue(items => items.map(item => {
+    if (item.tempId !== tempId || item.status !== 'pending') return item;
+    claimed = true;
+    return { ...item, status: 'recognizing' };
+  }));
+  return claimed;
+}
+
 /** 更新单条条目字段 */
 export async function updateAiPendingItem(tempId: string, patch: Partial<AiPendingItem>): Promise<void> {
   await mutateQueue((cur) => cur.map((it) => (it.tempId === tempId ? { ...it, ...patch } : it)));

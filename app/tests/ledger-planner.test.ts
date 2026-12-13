@@ -4,7 +4,7 @@ import { db } from '../src/core/db';
 import type { Entry, LifeChatMessage } from '../src/core/types';
 import { setSetting } from '../src/core/repo/settingsRepo';
 import { secretStore } from '../src/core/secretStore';
-import { ledgerRequest, parseQueries } from '../src/core/ledgerPlan';
+import { ledgerRequest, parseQueries, plainLedgerReport } from '../src/core/ledgerPlan';
 import { executeQueries } from '../src/core/repo/ledgerExecutor';
 import { prepareQuery, approveQuery, finishQuery, checkEvidence } from '../src/core/repo/ledgerPlanner';
 import { recentChatContext } from '../src/core/lifeChatContext';
@@ -258,4 +258,13 @@ it('导入的负数退费参与冲减，不计作第二次消费',async()=>{
   const [expenses,refunds]=await executeQueries(parseQueries(plan(sample,{...sample,types:['refund'],where:[]}),today));
   expect(expenses.summary).toMatchObject({count:4,expenseFen:10250,refundFen:750,averageGapDays:30});
   expect(refunds.summary).toMatchObject({count:2,expenseFen:0,refundFen:750});
+});
+
+it('整体收支图保留报表确认，带类别的图仍需规划',()=>{
+  for(const chart of ['柱状图','折线图']) {
+    expect(plainLedgerReport(`把我最近六个月收支画成${chart}`)).toBe(true);
+    const filtered=`把我最近六个月餐饮支出画成${chart}`;
+    expect(plainLedgerReport(filtered)).toBe(false);
+    expect(ledgerRequest([user(filtered)],today)).toBeDefined();
+  }
 });
