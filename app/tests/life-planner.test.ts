@@ -136,3 +136,15 @@ it('相邻追问更换服务时，拒绝向新目标发送先前的检索问题�
   await expect(prepareLife(next,other,signal,{previous:first.lifeResult})).rejects.toThrow(/变化/);
   expect(mock).toHaveBeenCalledOnce();
 });
+
+it('限定日期的列表展示本机标题，不把模型返回的工具协议当成回答',async()=>{
+  const {browseText}=await import('../src/core/repo/lifeBrowse');
+  await db.lifeNotes.update(9,{title:'小屋印版'});
+  mock.mockResolvedValueOnce(tool({...plan,mode:'browse'}));
+  const review=await start();
+  mock.mockResolvedValueOnce(response({content:'ref1 来源 diary。omitted 123'}));
+  const answer=await finishLife(approveLife(review,true),question,target);
+  expect(answer.reply).not.toMatch(/ref1|diary|omitted|小屋印版/);
+  expect(browseText(answer.lifeResult)).toContain('小屋印版');
+  expect(mock.mock.calls[1][1].body).not.toContain('小屋印版');
+});

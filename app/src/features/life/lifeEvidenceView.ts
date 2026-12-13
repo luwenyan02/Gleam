@@ -18,6 +18,11 @@ function range(result:LifeResult) {
   const {from,to,sources,terms,exclude} = result.plan;
   const period = from === 'all' ? '全部记录至 '+to : from+' 至 '+to;
   if (result.keepsake) return `<div class="life-ledger-result-scope">本次引用和直接关联账单${result.keepsake.related ? ' · 已联查相关心愿、日记'+(result.memoryOff?'':'与记忆') : ''}</div>`;
+  if (result.plan.mode && (result.focus || !terms.length)) {
+    const scope = sources.filter(s=>s!=='ledger').map(s=>s==='diary' && result.plan.noteKind==='photo'?'照片记录':names[s]).join('、');
+    const linked = result.plan.mode==='linked'?'及其直接关联的账单':'';
+    return `<div class="life-ledger-result-scope">${result.focus?'上轮选中的':''}${esc(scope)}${linked} · ${esc(period)}</div>`;
+  }
   if (result.focus) return `<div class="life-ledger-result-scope">所选${names[result.focus.source]}的直接关联账单<br>${esc(period)}</div>`;
   const dates = result.anchors ? '上轮账单 · '+period : period;
   const words = [terms.join('、'), exclude?.length ? '排除「'+exclude.join('、')+'」' : ''].filter(Boolean);
@@ -88,11 +93,11 @@ export function confirmLifeSearch(result:LifeResult,signal:AbortSignal,target:De
   });
 }
 
-export async function chooseLifeFocus(result:LifeResult,signal:AbortSignal):Promise<LifeRow|false> {
-  const choices = result.rows.filter(row=>row.source==='diary'||row.source==='wish');
+export async function chooseLifeFocus(result:LifeResult,signal:AbortSignal,includeMemory=false):Promise<LifeRow|false> {
+  const choices = result.rows.filter(row=>row.source==='diary'||row.source==='wish'||(includeMemory && row.source==='memory'));
   if (!choices.length) return false;
   return ask<LifeRow>('想查哪条记录？',signal,`
-    <p class="sub">选一条日记或心愿，只查它直接关联的账单。</p>
+    <p class="sub">上次找到了多条记录，选一条继续看。</p>
     <div class="sheet-scroll" data-life-focus-list>${page(choices,0,true)}</div>`,(el,finish)=>{
     const list = el.querySelector<HTMLElement>('[data-life-focus-list]')!;
     list.onclick = event => {
@@ -116,12 +121,25 @@ function localRecommendations(result:LifeResult) {
   return `<div class="life-ledger-result-scope" data-life-recommender>${esc(who)} 推荐${titles ? ' · 还推荐了'+esc(titles)+more : ''}</div>`;
 }
 
-export function lifeResultsHtml(result:LifeResult,index:number,disabled:boolean) {
+// 只有完成核对的会话结果才在本机补上名称。模型、聊天草稿和确认弹窗仍只用各自的投影。
+function localSubjects(result:LifeResult) {
+  const labels=new Map<string,string>();
+  for(const row of result.rows){
+    if(row.source!=='diary' && row.source!=='wish') continue;
+    if(!row.title || row.title===row.kind) continue;
+    const who=row.recommender?' · '+row.recommender+'推荐':'';
+    labels.set(row.source+':'+row.id,'「'+row.title+'」'+who);
+    if(labels.size===3) break;
+  }
+  return labels.size?`<div class="life-ledger-result-scope" data-life-subjects>${esc([...labels.values()].join('、'))}</div>`:'';
+}
+
+export function lifeResultsHtml(result:LifeResult,index:number,disabled:boolean,showSubjects=false) {
   if (!result.rows.length) return '';
   return `<section class="life-ledger-result" data-life-results="${index}">
     <button data-life-expand aria-expanded="false" ${disabled?'disabled':''}>
       <strong>查看本机来源 · ${result.rows.length} 条</strong>${iconHtml('ic-right',17)}</button>
-    ${localRecommendations(result)}${range(result)}
+    ${showSubjects && !result.keepsake ? localSubjects(result) : ''}${localRecommendations(result)}${range(result)}
     <div data-life-items hidden></div>
     <small data-life-state role="status"></small>
   </section>`;

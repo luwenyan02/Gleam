@@ -164,3 +164,13 @@ it('选定单条记录的确认和结果都标明仅限直接关联，不显示�
   mount.querySelector('[data-life-local]').onclick!();
   await pending;
 });
+
+it('普通聊天经核对的结果直接提示本机记录名，未确认和账单、记忆原文不在提示内',()=>{
+  const data=choices();
+  const unconfirmed=lifeResultsHtml(data,1,false);
+  const confirmed=lifeResultsHtml(data,1,false,true);
+  expect(unconfirmed).not.toContain('本机标题');
+  expect(confirmed).toContain('本机标题');
+  expect(confirmed).toContain('手作 &lt;茶杯&gt;');
+  expect(confirmed).not.toMatch(/<茶杯>|原账备注|记忆原文|private-/);
+});
