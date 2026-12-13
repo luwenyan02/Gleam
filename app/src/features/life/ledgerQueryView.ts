@@ -7,6 +7,7 @@ import { approveQuery, checkEvidence, hasQueryData, localSummary, type QueryRevi
 import type { LifeChatMessage } from '../../core/types';
 import { openEntryDetail } from '../detail/entrySwipe';
 import { closeSheet, openSheet } from '../shell/sheet';
+import { bindFinanceInsights, financeInsightsHtml } from './financeInsightsView';
 import { queryEvidence } from './lifeChatSession';
 
 const fields={any:'关键词',category:'分类',merchant:'商家',account:'账户',tag:'标签',note:'备注',
@@ -163,6 +164,14 @@ function auditGroups(r:QueryResult,audit:QueryAudit,disabled:boolean){
   }).join('');
 }
 
+function queryDetails(q:LedgerPlan,r:QueryResult,disabled:boolean){
+  const rows=evidence(r,0,disabled);
+  const bills=r.insights && r.totalRows>2
+    ?`<details class="life-ledger-months"><summary>核对原账单 · ${r.totalRows} 条</summary>${rows}</details>`
+    :rows;
+  return financeInsightsHtml(r.insights,disabled)+breakdown(q,r)+bills;
+}
+
 export function queryResultsHtml(message:LifeChatMessage,index:number,disabled:boolean,latest:boolean){
   const review=queryEvidence.get(message);
   if(!review) return '';
@@ -177,7 +186,7 @@ export function queryResultsHtml(message:LifeChatMessage,index:number,disabled:b
       <small>${audit?'仅作试算，原账单未改动':review.sentMode==='detail'?'本轮已授权逐笔分析':review.sentMode==='audit'?'本轮已授权发送匹配线索':'明细仅本机可见'}</small>
       ${audit?auditGroups(r,audit,disabled):`<div class="life-ledger-result-scope">${esc(scope(q))}</div>
       ${hasQueryData(r) && !message.content.includes(localSummary(q,r))?`<p>${esc(localSummary(q,r))}</p>`:''}
-      ${breakdown(q,r)}${evidence(r,0,disabled)}`}</section>`;
+      ${queryDetails(q,r,disabled)}`}</section>`;
   }).join('');
 }
 
@@ -186,6 +195,7 @@ export function bindQueryResults(container:HTMLElement,messages:LifeChatMessage[
     const review=queryEvidence.get(messages[Number(section.dataset.queryResults)]);
     const group=Number(section.dataset.queryGroup);
     if(!review?.results[group]) continue;
+    bindFinanceInsights(section,review,group,active);
     section.onclick=async event=>{
       const button=(event.target as HTMLElement).closest('button');
       if(!active()||!button||button.disabled) return;
@@ -198,6 +208,7 @@ export function bindQueryResults(container:HTMLElement,messages:LifeChatMessage[
         button.outerHTML=evidence(review.results[group],Number(button.dataset.moreQuery),false,review.audit?.[group],verdict);
         return;
       }
+      if(button.dataset.queryHit==null) return;
       const row=Number(button.dataset.queryHit);
       button.disabled=true;
       try{

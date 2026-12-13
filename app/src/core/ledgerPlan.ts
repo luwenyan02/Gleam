@@ -5,9 +5,9 @@ import { personalRecords, recordClarification, sourceCorrection } from './record
 export interface LedgerRequest { question:string; context:string[]; today:string; source?:'records' }
 const ledgerSource = /查账|账本|账单|账目|账簿|账务|流水|记账(?:数据|记录|明细|里|中)|我的账|消费记录|支付记录|收支明细/;
 const money = /财务|消费|开销|支出|收入|收支|花了|花费|花过|我.{0,20}多少钱|开支|付过|支付|付款|扣款|缴费|商家|转账|借贷|退款|报销|余额|账上|交易/;
-const ask = /付没付|交没交|付了没|交了没|过吗|查|搜|找|翻翻|看看|看下|看一下|统计|算|对比|分析|比较|列出|按.{1,12}(?:排|分|看|汇总)|有哪些|有没有|几笔|多少|多久|哪[里天家次笔]|最[贵多高低大少后]|什么时候|上次|是否|几次|[?？]/;
+const ask = /增长|涨幅|降幅|同比|环比|波动|变化|异常|比.{0,24}[多高低少贵]|趋势|图表|画成|画图|折线图|柱状图|占比|付没付|交没交|付了没|交了没|过吗|查|搜|找|翻翻|看看|看下|看一下|统计|算|对比|分析|比较|列出|按.{1,12}(?:排|分|看|汇总)|有哪些|有没有|几笔|多少|多久|哪[里天家次笔]|最[贵多高低大少后]|什么时候|上次|是否|几次|[?？]/;
 // 入口只识别数据来源、意图和隐私边界，不在此处提取商户、品类和时间。
-const noSend = /离线|仅(?:用)?本地|只在本机|只用本地|不要外发|不外发|不出设备|不发给|不上传|(?:别|先不|不(?:要|用|允许|想|必)?|禁止|无需|请勿)(?:再|去|帮我|给我|向|把|看|读取)*(?:联网|上网|发送|外发|发给|上传|调用)/;
+export const noSend = /离线|仅(?:用)?本地|只在本机|只用本地|不要外发|不外发|不出设备|不发给|不上传|(?:别|先不|不(?:要|用|允许|想|必)?|禁止|无需|请勿)(?:再|去|帮我|给我|向|把|看|读取)*(?:联网|上网|发送|外发|发给|上传|调用)/;
 const avoid = [
   noSend,
   /(?:不(?:要|用|准|必|允许|想)|先不|请勿|别|禁止|无需)(?:再|去|帮我|给我|向|把|看|读取)*(?:查|看|翻|找|读|用|访问|分析)|不要把|别把/,
@@ -34,12 +34,15 @@ export function refersToResult(question:string){
 }
 const financial = (text:string) => ledgerSource.test(text) || (money.test(text) && ask.test(text));
 const continuation = /^(?:那|再|在帮|还有|接着|继续|换成|换为|改成|把|将|只|光看|去掉|排除|除了|按|算|加上|列|分别|最大|最高|最低|最贵|具体|上次|这几|这些|这笔|其中|哪|相隔|平均|间隔)|呢[?？。]?$|(?:间隔|几次|多久|多少钱|哪天|几笔|前几|对比|分组)/;
+// 已完成查询后的操作意图，与记录的主题、分类、商户无关。
+export const queryContinuation=(text:string)=>continuation.test(text)
+  || /^(?:请|帮我|再|重新|接着|继续)*(?:剔除|扣掉|过滤|缩小|放大|拆开|下钻|展开|追溯|细分|细看|分开|分别|占比|同比|环比|画|图表|走势|趋势|异常|波动|高峰|涨幅|变动|增加|减少|跟|和.{0,20}比|为什么.{0,18}[涨降多少高低贵]|上个?月|去年|今年|本月|改为|分[年月周日]|看看这些)/.test(text);
 export function continuesRecords(question:string){
   const text=compact(question);
-  return !financial(text) && continuation.test(text);
+  return !financial(text) && queryContinuation(text);
 }
 function plain(m?:LifeChatMessage):m is LifeChatMessage {
-  return !!m && m.role==='user' && !m.photos?.length && !m.photoRefs?.length && !!m.content.trim()
+  return !!m && m.role==='user' && !m.plannedLife && !m.photos?.length && !m.photoRefs?.length && !!m.content.trim()
     && m.content.length<=1200 && !avoid.some(pattern=>pattern.test(compact(m.content)));
 }
 
@@ -51,7 +54,7 @@ export function ledgerRequest(messages:readonly LifeChatMessage[],today:string):
   const adjacent = previous?.role==='assistant' && !previous.memoryContext && plain(original) && !original.unanswered;
   const prior = adjacent && (previous.ledgerAnalysis || original.ledgerAnalysis);
   const clarifying=prior && previous.content===recordClarification;
-  const followup = prior && (clarifying || continuation.test(text) || previous.content===clarification
+  const followup = prior && (clarifying || queryContinuation(text) || previous.content===clarification
     || (refersToResult(text) && (!!inspection(text) || ask.test(text))));
   const sourceOnly=sourceCorrection(text);
   const personal=personalRecords(text);
@@ -68,7 +71,7 @@ export function ledgerRequest(messages:readonly LifeChatMessage[],today:string):
       const lookup=records(q) || financial(q) || personalRecords(q) || (/上次|哪天|什么时候|几次|多久|哪年|几号/.test(q) && /我|以前|最近|之前/.test(q));
       if (!prompt.ledgerAnalysis && !(i===messages.length-3 && correction && lookup)) break;
       context.unshift(q);
-      if (!prompt.ledgerAnalysis || (!continuation.test(q) && !ledgerSource.test(q) && !sourceCorrection(compact(q)) && !(refersToResult(q) && inspection(q)))) break;
+      if (!prompt.ledgerAnalysis || (!queryContinuation(q) && !ledgerSource.test(q) && !sourceCorrection(compact(q)) && !(refersToResult(q) && inspection(q)))) break;
     }
   }
   const subject=sourceOnly||followup?context.find(q=>!sourceCorrection(compact(q))):undefined;
@@ -124,6 +127,18 @@ const properties={
   offset:{type:'integer',minimum:0,maximum:50,description:'按指定顺序排除前 N 笔，再截取 limit 笔'},
   groupBy:strings(groups),order:strings(orders),limit:{type:'integer',minimum:1,maximum:50,description:'仅最近一笔、最大 N 笔等明确取样才填，先排序取样再汇总'},
 };
+export function ledgerTool(previous?:LedgerPlan[]){
+  if(!previous?.length || previous.some(p=>p.records)) return queryTool;
+  const items=queryTool.function.parameters.properties.queries.items;
+  return {...queryTool,function:{...queryTool.function,parameters:{
+    ...queryTool.function.parameters,properties:{queries:{...queryTool.function.parameters.properties.queries,
+      items:{...items,required:[],properties:{...items.properties,
+        inherit:{type:'integer',minimum:1,maximum:previous.length,description:'沿用 previousPlan 第几组（从 1 起），只需写变化的字段'},
+        andWhere:{...properties.where,description:'追加到继承的过滤条件，不替换原条件。与 where 互斥'},
+      }},
+    }},
+  }}};
+}
 export const queryTool={type:'function',function:{name:'query_ledger',description:'查询用户在拾光已记的交易，支持同时比较三个不同范围。只读。',
   parameters:{type:'object',required:['queries'],additionalProperties:false,properties:{
     queries:{type:'array',minItems:1,maxItems:3,items:{type:'object',additionalProperties:false,properties,required:['from','to','types','where']}},
@@ -139,6 +154,8 @@ export const planningPrompt=[
   'note 备注，category 分类，merchant 商家，account 账户，fromAccount 转出，toAccount 转入，tag 标签，loanKind 借入/借出/还款/收款，reimburseStatus 未报销/待报销/已报销。any 同时检索分类、商家、备注、标签和账户。',
   '同一个消费主题请主动生成常见近义词、缩写和口语记法，放在同一 any contains 条件。不要扩充为无关的上位类别。多个独立限制用不同条件，排除用 excludes。多个需要比较的主题或时段分别给出 queries。遇到追问时，previousPlan 是上轮已执行的筛选条件，保留本轮未修改的条件。换项目时替换主题和别名，单独提出新问题时不要套用旧条件。',
   '无时间且没有可继承范围时用 all 到今天。实际日期按 today 推算，不编造缺失的月份。金额严格大于需加 1 分。按月等按需 groupBy，默认 none。间隔、首次、最近一次、最大额由本机计算，频率问题不要截断样本。',
+  '如果工具提供 inherit，连续追问只填 inherit（上一轮第几组，从 1 开始）和变化字段，andWhere 可追加条件，where 会替换全部过滤条件。沿用多个范围须逐组继承。新查询必须给 from、to、types、where。修改排序取样时确保 offset、limit 含义仍正确，必要时改用完整计划。',
+  '给多期比较按时间从早到晚排列。同环比优先取同样的已过天数，明确要求整期时尊重原范围。用 groupBy 给出需要解释的维度；本机会另外生成趋势、对比和异常线索。分析差异时不要预先过滤掉异常项。',
   '排序可用 newest、oldest、largest、smallest。要排除最贵一笔时用 largest 和 offset=1。按 weekday 指定周几用 weekdays。时段是左闭右开，当天 0 至 24。跨午夜分成两个条件组。',
   '若没有明确的本人记账查询、条件不足、要写账或读其他数据，返回 {"clarify":true}。不得扩大为无条件全账本查询。',
 ].join('\n');
@@ -170,13 +187,29 @@ function date(value:unknown):string {
   return value;
 }
 
-export function parseQueries(raw:string,today:string):LedgerPlan[] {
+function expandQuery(item:unknown,previous?:LedgerPlan[]){
+  const input=object(item,[...Object.keys(properties),'inherit','andWhere']);
+  const {inherit,andWhere,...patch}=input;
+  if(inherit===undefined){
+    if(andWhere!==undefined) invalid();
+    return patch;
+  }
+  if(!previous?.length || previous.some(p=>p.records)) invalid();
+  const base=previous[integer(inherit,previous.length,1)-1];
+  if(andWhere!==undefined && patch.where!==undefined) invalid();
+  // 只允许从本机已执行计划补齐字段。继承后仍完整走字段、范围和最大条件数校验。
+  const merged:Record<string,unknown>={...base,analysis:undefined,...patch};
+  if(andWhere!==undefined) merged.where=[...base.where,...array(andWhere,8)];
+  return merged;
+}
+
+export function parseQueries(raw:string,today:string,previous?:LedgerPlan[]):LedgerPlan[] {
   if (typeof raw!=='string'||raw.length>12000) invalid();
   let value:unknown;
   try { value=JSON.parse(raw.trim().replace(/^```(?:json)?\s*([\s\S]*?)\s*```$/i,'$1')); } catch { invalid(); }
   const root=object(value,['queries']);
   return array(root.queries,3).map(item=>{
-    const q=object(item,Object.keys(properties));
+    const q=expandQuery(item,previous);
     const from=q.from==='all'?'all':date(q.from),to=date(q.to);
     if ((from!=='all'&&from>to)||to>date(today)) invalid();
     const types=Array.from(new Set(array(q.types,queryTypes.length).map(t=>choose(t,queryTypes))));

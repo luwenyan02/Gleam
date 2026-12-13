@@ -1,0 +1,57 @@
+/* 本机查询卡。趋势柱和横向分类条共用零线，保持负净额的方向。 */
+[data-finance]{--bar:var(--primary);margin:10px 0;font-size:14px}
+[data-finance] button{min-width:44px;min-height:44px;font-size:inherit}
+[data-finance] button span{margin-bottom:0;font-size:inherit;color:inherit}
+[data-finance] button:focus-visible{outline-offset:-2px}
+[data-finance] button:not(:disabled):is(:hover,:focus-visible){background-color:var(--bg)}
+[data-finance] .negative{--bar:var(--income)}
+.finance-chart{border-top:1px solid var(--border)}
+.finance-chart summary{cursor:pointer;min-height:44px;padding:11px 0;font-weight:600}
+.finance-chart summary:focus-visible{outline:2px solid var(--input-focus)}
+.finance-chart summary span{float:right;font-weight:400;color:var(--muted);font-size:13px}
+.finance-chart .seg{display:flex;margin-bottom:6px}
+.finance-chart .seg button{flex:1;padding:6px;white-space:nowrap}
+.finance-chart .seg .active{color:var(--primary)}
+.finance-chart [data-finance-scroll]{text-align:center;margin-top:4px}
+
+.finance-trend{display:flex;overflow-x:auto;scrollbar-width:thin;overscroll-behavior-x:contain;scroll-snap-type:x proximity}
+.finance-trend button{display:grid;grid-template-rows:auto 88px 1fr;gap:6px;flex:1 0 25%;padding:6px 0;min-width:max-content;white-space:nowrap;font-size:13px;color:var(--muted);scroll-snap-align:end}
+.finance-trend b{color:var(--fg);padding:0 8px}
+.finance-track{display:block;position:relative}
+.finance-track::before,.finance-track i{content:'';display:block;position:absolute}
+.finance-track::before{background:var(--faint)}
+.finance-track i{background:var(--bar)}
+.finance-trend .finance-track{height:88px;background:repeating-linear-gradient(var(--border) 0 1px,transparent 1px 22px)}
+.finance-trend .finance-track::before{height:1px;top:var(--zero);inset-inline:0}
+.finance-trend i{height:var(--size);width:30%;max-width:36px;top:var(--offset);inset-inline:0;margin:auto;border-radius:4px 4px 0 0}
+.finance-trend .negative i{border-radius:0 0 4px 4px}
+.finance-breakdown button{display:block;width:100%;padding:7px 0}
+.finance-breakdown .finance-track{height:7px;margin-top:5px;background:var(--border);border-radius:3px}
+.finance-breakdown .finance-track::before{width:1px;left:var(--zero);inset-block:0}
+.finance-breakdown i{width:var(--size);height:100%;left:var(--offset);border-radius:3px}
+.finance-pagination{display:flex;justify-content:space-between;align-items:center;margin-top:4px}
+.finance-pagination button{color:var(--primary);padding:0 8px}
+.finance-pagination button:disabled{color:var(--muted)}
+
+:is([data-finance],[data-finance-detail]) .finance-pair{display:flex;width:100%;align-items:center;justify-content:space-between;gap:10px;text-align:left}
+.finance-pair>:first-child{min-width:0;overflow-wrap:anywhere}
+.finance-pair>:last-child{white-space:nowrap;flex:none}
+.finance-breakdown .finance-pair>span,[data-finance-contribution] span{white-space:nowrap;text-overflow:ellipsis;overflow:hidden}
+[data-finance-change]{border-top:1px solid var(--border);padding-top:10px;margin-top:8px}
+[data-finance-change]>strong{font-size:15px}
+[data-finance-change]>small{float:right;line-height:24px}
+[data-more-changes]{width:100%;color:var(--primary)}
+.finance-periods{display:flex;flex-wrap:wrap;gap:6px;margin:6px 0}
+.finance-periods button{padding:7px 4px;background:var(--bg);border-radius:var(--r-s);flex:1 0 min-content}
+.finance-periods small{text-wrap:balance}
+.finance-periods b{white-space:nowrap}
+[data-finance-change] .finance-pair{border-bottom:1px solid var(--border)}
+[data-finance-contribution] b::after,[data-finance-anomaly] b::after{content:'›';margin-left:8px;color:var(--faint)}
+[data-finance-anomaly]{display:block;width:100%;margin:8px 0 0;padding:10px 12px;border-radius:var(--r-s);background:var(--gold-soft);text-align:left}
+[data-finance-anomaly] small{margin-top:4px}
+[data-finance-detail]{overflow-wrap:anywhere}
+[data-finance-detail] .sub{margin-top:5px;line-height:1.65;font-size:13px}
+[data-finance-detail] section{margin-top:14px}
+[data-finance-detail] .finance-pair{font-size:14px;background:var(--bg);padding:8px 10px;border-radius:var(--r-s);flex-wrap:wrap;gap:4px}
+[data-finance-detail] small{color:var(--muted);font-size:12px}
+[data-finance-detail] [data-finance-more]{margin-top:8px;width:100%;min-height:44px}

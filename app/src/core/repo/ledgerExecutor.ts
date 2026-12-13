@@ -6,6 +6,7 @@ import { LOAN_KIND_META, type Entry } from '../types';
 import { typeName } from '../entryAmount';
 import { ledgerItems, type LedgerItem } from '../ledgerEvents';
 import { summarizeLedgerEntries } from '../ledgerQuery';
+import { compareFinance, financeInsights, safe, type FinanceComparisonSummary } from '../financeInsights';
 import type { LedgerPlan } from '../ledgerPlan';
 import { dayKey } from './entryRepo';
 import { getSetting } from './settingsRepo';
@@ -15,10 +16,6 @@ const maxGroups=24;
 type Kind=LedgerPlan['types'][number];
 const kind=(e:LedgerItem):Kind=>e.kind==='reimbursement'?'reimbursement':e.refundFlag?'refund':e.type;
 const normalize=(s:string)=>s.normalize('NFKC').toLocaleLowerCase('zh-CN').replace(/\s+/g,'');
-function safe(value:number){
-  if (!Number.isSafeInteger(value)) throw new Error('金额超出计算范围，请缩小查询范围');
-  return value;
-}
 function range(q:LedgerPlan){
   const end=new Date(q.to+'T00:00:00');
   end.setDate(end.getDate()+1);
@@ -111,9 +108,9 @@ function query(rows:LedgerItem[],q:LedgerPlan,names:Names,income:boolean,aliases
     const value=normalize(raw);
     return f.values.some(needle=>f.op==='equals'?value===needle:value.includes(needle));
   }
-  const matches=(e:LedgerItem)=>{
+  const matches=(e:LedgerItem,conditions=filters)=>{
     const fields=names(e,q.records);
-    return filters.every(f=>{
+    return conditions.every(f=>{
       const match=fields[f.field].some(raw=>matchText(raw,f));
       return f.op==='excludes'?!match:match;
     });
@@ -140,9 +137,19 @@ function query(rows:LedgerItem[],q:LedgerPlan,names:Names,income:boolean,aliases
   let events=[...selected];
   if(q.types.includes('expense')){
     const ids=new Set(selected.filter(e=>kind(e)==='expense').map(e=>e.id));
+    const exclusions=filters.filter(f=>f.op==='excludes');
+    const originals=new Map<number,LedgerItem>();
+    if(exclusions.length) for(const e of rows){
+      if(kind(e)==='expense'&&inRange(e,r)) originals.set(e.id,e);
+    }
     for(const e of rows){
       if(!e.refundFlag||!inRange(e,r)||!Number.isSafeInteger(e.amount)||e.amount===0) continue;
-      if(ids.has(e.refundOfEntryId??-1) || (!offset && !q.limit && q.minFen==null && q.maxFen==null && timeMatches(e) && matches(e))) events.push(e);
+      const source=e.refundOfEntryId??-1;
+      if(ids.has(source)){events.push(e);continue;}
+      if(offset||q.limit||q.minFen!=null||q.maxFen!=null||!timeMatches(e)||!matches(e)) continue;
+      // 退款可能没填分类或备注。原支出已明确排除时，不能再让关联退款冲减其他支出。
+      const original=originals.get(source);
+      if(!original||matches(original,exclusions)) events.push(e);
     }
     events.sort(order);
   }
@@ -158,14 +165,20 @@ function query(rows:LedgerItem[],q:LedgerPlan,names:Names,income:boolean,aliases
   const spanDays=days.length<2?0:(Date.parse(latest!)-Date.parse(first))/86_400_000;
   const averageGapDays=days.length<2?null:Math.round(spanDays*10/(days.length-1))/10;
   const grouped=new Map<string,LedgerItem[]>(),labels=new Map<string,string>();
-  const group=(e:LedgerItem)=>{
-    const field=q.groupBy,day=dayKey(e.occurredAt);
-    if(field==='year') return day.slice(0,4);
-    if(field==='month') return day.slice(0,7);
+  const groupLabel=(e:LedgerItem,field:LedgerPlan['groupBy'])=>{
     if(field==='weekday') return '周'+'日一二三四五六'[new Date(e.occurredAt).getDay()];
     if(field==='type') return e.kind==='reimbursement'?'报销到账':typeName(e);
     if(field==='category'||field==='merchant'||field==='account'){
-      const label=names(e)[field].filter(Boolean).join(field==='account'?' → ':' / ')||'未指定';
+      return names(e)[field].filter(Boolean).join(field==='account'?' → ':' / ')||'未指定';
+    }
+    const day=dayKey(e.occurredAt);
+    if(field==='year') return day.slice(0,4);
+    if(field==='month') return day.slice(0,7);
+    return day;
+  };
+  const group=(e:LedgerItem)=>{
+    const field=q.groupBy,label=groupLabel(e,field);
+    if(field==='category'||field==='merchant'||field==='account'){
       const prefix={category:'分类',merchant:'商家',account:'账户'}[field];
       const id=field+':'+label;
       if(!aliases.has(id)) aliases.set(id,prefix+' '+(aliases.size+1));
@@ -173,7 +186,7 @@ function query(rows:LedgerItem[],q:LedgerPlan,names:Names,income:boolean,aliases
       labels.set(alias,label);
       return alias;
     }
-    return day;
+    return label;
   };
   if(q.groupBy!=='none') for(const e of events){
     const key=group(e),items=grouped.get(key)??[];
@@ -194,7 +207,9 @@ function query(rows:LedgerItem[],q:LedgerPlan,names:Names,income:boolean,aliases
   const visible=events.slice(0,evidenceLimit);
   const paid=new Map<number,number>();
   visible.forEach((e,i)=>{if(kind(e)==='expense') paid.set(e.id,i);});
-  return {summary,labels:Object.fromEntries(shown.map(g=>[g.key,labels.get(g.key)??g.key])),totalRows:events.length,
+  const insights=financeInsights(q,events,income,dayKey,groupLabel);
+  return {summary:summary as typeof summary & {comparison?:FinanceComparisonSummary},insights,
+    labels:Object.fromEntries(shown.map(g=>[g.key,labels.get(g.key)??g.key])),totalRows:events.length,
     rows:visible.map(e=>{
       const info=names(e,q.records);
       const field=filters.find(f=>f.op!=='excludes' && info[f.field].some(raw=>matchText(raw,f)));
@@ -244,6 +259,10 @@ export function executeQueries(plans:LedgerPlan[],signal?:AbortSignal,onStep?:(s
         const life=q.records?await matchingLifeDays(q,range(q),signal):undefined;
         results.push(query(rows,q,names,income,aliases,omit?.[i],life));
       }
+      results.forEach((result,i)=>{
+        const comparison=compareFinance(plans,results,i);
+        if(comparison) result.summary.comparison=comparison;
+      });
       return results;
     })}, {},signal,onStep);
 }
