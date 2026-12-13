@@ -112,6 +112,8 @@ public class GleamAiStreamSessionTest {
         assertEquals("POST", request.method()); assertEquals(URL, request.url().toString());
         assertEquals("{\"stream\":true}", body.readUtf8()); assertEquals("Bearer synthetic-key", request.header("Authorization"));
         assertEquals("text/event-stream", request.header("Accept"));
+        Request json = GleamAiStreamSession.request(URL, "Bearer synthetic-key", "{\"stream\":false}", true);
+        assertEquals("application/json", json.header("Accept"));
         assertFalse(GleamAiStreamSession.client().followRedirects()); assertFalse(GleamAiStreamSession.client().followSslRedirects());
         assertFalse(GleamAiStreamSession.client().retryOnConnectionFailure());
         assertEquals(120000, GleamAiStreamSession.client().callTimeoutMillis());

@@ -56,7 +56,8 @@ public final class GleamAiStreamPlugin extends Plugin {
         String id = pluginCall.getString("id");
         if (!validId(id) || !getConfig().getBoolean("enabled", true)) { reject(pluginCall, "INVALID_REQUEST"); return; }
         final Request request;
-        try { request = GleamAiStreamSession.request(pluginCall.getString("url"), pluginCall.getString("authorization"), pluginCall.getString("body")); }
+        try { request = GleamAiStreamSession.request(pluginCall.getString("url"), pluginCall.getString("authorization"), pluginCall.getString("body"),
+                Boolean.TRUE.equals(pluginCall.getBoolean("jsonResponse"))); }
         catch (RuntimeException invalid) { reject(pluginCall, "INVALID_REQUEST"); return; }
         Call call = client.newCall(request);
         GleamAiStreamSession session = new GleamAiStreamSession(call);

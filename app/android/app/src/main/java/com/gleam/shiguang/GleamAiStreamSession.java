@@ -41,6 +41,10 @@ final class GleamAiStreamSession {
     }
 
     static Request request(String url, String authorization, String body) {
+        return request(url, authorization, body, false);
+    }
+
+    static Request request(String url, String authorization, String body, boolean jsonResponse) {
         if (url == null || authorization == null || body == null || body.length() > MAX_REQUEST_CHARS) throw new IllegalArgumentException();
         URI uri = URI.create(url);
         if (!"https".equalsIgnoreCase(uri.getScheme()) || uri.getHost() == null || uri.getRawUserInfo() != null || uri.getFragment() != null
@@ -57,7 +61,7 @@ final class GleamAiStreamSession {
             if (byteLength > MAX_REQUEST_BYTES) throw new IllegalArgumentException();
         }
         byte[] bytes = body.getBytes(StandardCharsets.UTF_8);
-        return new Request.Builder().url(url).header("Authorization", authorization).header("Accept", "text/event-stream")
+        return new Request.Builder().url(url).header("Authorization", authorization).header("Accept", jsonResponse ? "application/json" : "text/event-stream")
             .post(RequestBody.create(bytes, MediaType.get("application/json; charset=utf-8"))).build();
     }
 

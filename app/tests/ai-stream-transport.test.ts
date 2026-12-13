@@ -121,3 +121,11 @@ it('并行请求按独立id读取，取消其中一个不影响另一个', async
 it.each(['http://model.example.invalid/v1/chat/completions', 'https://user:secret@example.invalid/v1/chat/completions'])('拒绝非TLS或含URL凭据的native地址 %s', async destination => {
   await expect(fetchAiStream(destination, options())).rejects.toThrow(); expect(state.start).not.toHaveBeenCalled();
 });
+
+it('千问工具轮只要求 JSON 回复，原生桥不要求流式文本',async()=>{
+  state.read.mockResolvedValueOnce(chunk('{"ok":true}'));
+  const response = await fetchAiStream(url,{...options(),body:'{"stream":false}',
+    headers:{'Content-Type':'application/json',Accept:'application/json'}});
+  expect(await response.json()).toEqual({ok:true});
+  expect(state.start).toHaveBeenCalledWith(expect.objectContaining({jsonResponse:true}));
+});

@@ -3,7 +3,7 @@ import { Capacitor, registerPlugin } from '@capacitor/core';
 interface NativeHeaders { status: number; contentType?: string; }
 interface NativeChunk { done: boolean; dataBase64?: string; }
 interface NativeAiStream {
-  start(options: { id: string; url: string; authorization: string; body: string }): Promise<NativeHeaders>;
+  start(options: { id: string; url: string; authorization: string; body: string; jsonResponse?: boolean }): Promise<NativeHeaders>;
   read(options: { id: string }): Promise<NativeChunk>;
   cancel(options: { id: string }): Promise<void>;
 }
@@ -34,7 +34,8 @@ export async function fetchAiStream(url: string, init: RequestInit): Promise<Res
     clean(); cancelNative(); rejectAbort(aborted()); controller?.error(aborted());
   };
   signal?.addEventListener('abort', abort, { once: true });
-  const pending = native.start({ id, url, authorization: headers.get('authorization') ?? '', body: init.body });
+  const pending = native.start({ id, url, authorization: headers.get('authorization') ?? '', body: init.body,
+    ...(headers.get('accept') === 'application/json' ? { jsonResponse:true } : {}) });
   // A cancellation can beat native's start dispatch; close the late-created session too.
   void pending.then(() => { if (closed) cancelNative(); }, () => {});
   let response: NativeHeaders;
