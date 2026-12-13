@@ -335,7 +335,7 @@ function renderChat(host: HTMLElement, launch: Launch): void {
       const failure = (cancelled || failedMessageIndex === index) && retryIndex != null && retryIndex >= 0
         ? `<div class="life-chat-failed" data-chat-message-index="${index}" ${cancelled ? 'data-chat-cancelled' : ''}><span>${esc(cancelled?.text ?? '未完成')}</span><button class="chip" data-life-chat-retry="${retryIndex}" data-retry-regenerate="${retryRegenerate}">重试</button></div>` : '';
       const actions = message.role === 'assistant' ? `<div class="chat-message-actions"><button data-chat-copy="${index}" aria-label="复制第 ${index + 1} 条消息" title="复制">${chatIcon('copy')}</button>${index === draft.messages.length - 1 ? `<button data-chat-regenerate aria-label="重新回答" title="重新回答">${chatIcon('retry')}</button>` : ''}${replyTime ? `<time class="chat-reply-time" datetime="${new Date(message.repliedAt!).toISOString()}" title="${esc(new Date(message.repliedAt!).toLocaleString())}" aria-label="回复时间 ${replyTime}">${replyTime}</time>` : ''}</div>` : '';
-      return `<article class="life-chat-bubble ${message.role}">${message.role === 'assistant' ? `<div class="chat-speaker"><i aria-hidden="true">${chatIcon('spark')}</i>拾光 AI${message.memoryContext ? ' · 已参考记忆' : ''}</div>` : ''}<div class="chat-message-content"><div class="chat-message-text">${message.role === 'user' ? esc(message.content) : renderChatText(replyText(message))}</div>${chart ? `<div data-chat-chart>${chatChartHtml(chart)}${message.ledgerAnalysis ? '<p class="sub chat-chart-source">本机账本快照 · 本次确认范围</p>' : ''}<div class="chat-chart-actions"><button class="chip" data-chat-chart-save="${index}">保存 PNG</button><button class="chip" data-chat-chart-share="${index}">分享图表</button></div></div>` : ''}${sources.length ? `<div class="life-chat-message-photos">${sources.map(({ src, ref }, photoIndex) => `<button class="chat-image-link" data-chat-image="${index}:${photoIndex}" aria-label="查看第 ${photoIndex + 1} 张图片">${src ? `<img src="${esc(src)}" alt="本轮照片 ${photoIndex + 1}">` : `<span>图片加载中</span><img hidden data-chat-photo-ref="${ref}" alt="本轮照片 ${photoIndex + 1}">`}</button>`).join('')}</div>` : ''}</div>${lookupResultsHtml(message,index,sending)}${queryResultsHtml(message,index,sending)}${ledgerResults.has(index) ? lifeLedgerResultHtml(ledgerResults.get(index)!, index, sending) : ''}${actions}</article>${failure}`;
+      return `<article class="life-chat-bubble ${message.role}">${message.role === 'assistant' ? `<div class="chat-speaker"><i aria-hidden="true">${chatIcon('spark')}</i>拾光 AI${message.memoryContext ? ' · 已参考记忆' : ''}</div>` : ''}<div class="chat-message-content"><div class="chat-message-text">${message.role === 'user' ? esc(message.content) : renderChatText(replyText(message))}</div>${chart ? `<div data-chat-chart>${chatChartHtml(chart)}${message.ledgerAnalysis ? '<p class="sub chat-chart-source">本机账本快照 · 本次确认范围</p>' : ''}<div class="chat-chart-actions"><button class="chip" data-chat-chart-save="${index}">保存 PNG</button><button class="chip" data-chat-chart-share="${index}">分享图表</button></div></div>` : ''}${sources.length ? `<div class="life-chat-message-photos">${sources.map(({ src, ref }, photoIndex) => `<button class="chat-image-link" data-chat-image="${index}:${photoIndex}" aria-label="查看第 ${photoIndex + 1} 张图片">${src ? `<img src="${esc(src)}" alt="本轮照片 ${photoIndex + 1}">` : `<span>图片加载中</span><img hidden data-chat-photo-ref="${ref}" alt="本轮照片 ${photoIndex + 1}">`}</button>`).join('')}</div>` : ''}</div>${lookupResultsHtml(message,index,sending)}${queryResultsHtml(message,index,sending,index===draft.messages.length-1)}${ledgerResults.has(index) ? lifeLedgerResultHtml(ledgerResults.get(index)!, index, sending) : ''}${actions}</article>${failure}`;
     }).join('');
     const proposalStale = !!draft.summaryProposal && (draft.summaryProposal.sourceMessageCount < draft.messages.length || draft.photos.length > 0);
     const card = !summaryCardHidden && (readyToSummarize || draft.summaryProposal) ? `<section class="life-summary-card"><strong>${proposalStale ? '已有建议稿，对话已有新内容' : draft.summaryProposal ? '已有一版建议稿' : '已经有一个值得留下的片段了'}</strong><p>${proposalStale ? '建议稿不会自动覆盖你的修改；需要时可手动重新整理。' : '想把这段话整理成一条记录吗？'}</p><div><button class="btn primary" data-life-chat-summary>${draft.summaryProposal ? '查看建议稿' : '生成记录'}</button><button class="btn ghost" data-life-chat-continue>再聊聊</button></div></section>` : '';
@@ -397,7 +397,8 @@ function renderChat(host: HTMLElement, launch: Launch): void {
     });
     bindChatCharts(messagesEl);
     bindArtifacts();
-    bindQueryResults(messagesEl,draft.messages,() => !disposed && !sending && !voiceOpen && sourceState==='ready',status);
+    bindQueryResults(messagesEl,draft.messages,() => !disposed && !sending && !voiceOpen && sourceState==='ready',status,
+      () => void sendLedgerFollowup('复核刚才这些记录，哪些可能和原本要查的项目无关？'));
     bindLookupResults(messagesEl,draft.messages,() => !disposed && !sending && !voiceOpen && sourceState==='ready',status);
     bindLifeLedgerResults(messagesEl, ledgerResults, {
       isActive: () => !disposed && !sending,
@@ -611,11 +612,11 @@ function renderChat(host: HTMLElement, launch: Launch): void {
     catch { status('草稿暂存在当前页面，请勿刷新；可重试保存。'); }
     await turn;
   }
-  async function sendLedgerFollowup(question: string, scope: LifeLedgerScope): Promise<void> {
+  async function sendLedgerFollowup(question: string, scope?: LifeLedgerScope): Promise<void> {
     if (sending || voiceOpen || disposed || draft.aiExcluded || existing?.aiExcluded) return;
     const messageIndex = draft.messages.length;
     draft.messages.push({ role: 'user', content: question, unanswered: true });
-    ledgerScopes.set(messageIndex, { ...scope });
+    if (scope) ledgerScopes.set(messageIndex, { ...scope });
     failedMessageIndex = undefined;
     readyToSummarize = false; summaryCardHidden = false;
     render();

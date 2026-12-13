@@ -1,6 +1,7 @@
 import { esc } from '../../core/esc';
 import { formatFenCny } from '../../core/money';
-import type { LedgerPlan } from '../../core/ledgerPlan';
+import { evidenceLimitMessage, evidencePreview, type Decision, type EvidencePreview, type QueryAudit } from '../../core/ledgerEvidence';
+import type { AnalysisMode, LedgerPlan } from '../../core/ledgerPlan';
 import type { QueryResult } from '../../core/repo/ledgerExecutor';
 import { approveQuery, checkEvidence, localSummary, type QueryReview, type QueryGrant } from '../../core/repo/ledgerPlanner';
 import type { LifeChatMessage } from '../../core/types';
@@ -41,10 +42,25 @@ function breakdown(q:LedgerPlan,result:QueryResult){
   }).join('')}${groupCount!>rows.length?`<small>共 ${groupCount} 组，仅展示 ${rows.length} 组，合计包含所有组。</small>`:''}</details>`;
 }
 
+function readablePreview(review:QueryReview,batches:EvidencePreview['batches']){
+  const rowText=(query:number,index:number,count?:number)=>{
+    const row=review.results[query].rows[index],c=row.clue;
+    const parts=[review.results.length>1?'第 '+(query+1)+' 组':undefined,
+      count?count+' 条':row.date+' · '+formatFenCny(row.amount),row.kind,c.category,c.merchant,c.snippet,c.tag,
+      c.term?'命中「'+c.term+'」':undefined];
+    return `<small>${esc(parts.filter(Boolean).join(' · '))}</small>`;
+  };
+  const rows=batches.length?batches.flat().map(({members})=>rowText(members[0].query,members[0].row,members.length))
+    :review.results.flatMap((result,q)=>result.rows.map((_,i)=>rowText(q,i)));
+  const questions=[...review.request.context,review.request.question];
+  return `<div data-query-clues>${questions.map(q=>`<div>${esc(q)}</div>`).join('')}${rows.join('')}</div>`;
+}
+
 export async function confirmQuery(review:QueryReview,signal:AbortSignal):Promise<QueryGrant|false>{
   if(signal.aborted) return false;
   if(!review.results.some(r=>r.totalRows)) return approveQuery(review,false);
   if(!document.getElementById('sheet')) return false;
+  let mode=review.suggested;
   const send=await new Promise<boolean|null>(resolve=>{
     let settled=false;
     const finish=(choice:boolean|null,close=true)=>{
@@ -57,48 +73,107 @@ export async function confirmQuery(review:QueryReview,signal:AbortSignal):Promis
     const abort=()=>finish(null);
     signal.addEventListener('abort',abort,{once:true});
     openSheet({ariaLabel:'本机查账结果',onClose:()=>finish(null,false),render(el){
-      el.innerHTML=`<div class="sheet-head"><h3>本机查账结果</h3><button class="icon-btn" data-query-close aria-label="关闭查账结果">×</button></div>
+      el.innerHTML=`<div class="sheet-head"><h3>${review.reused?'核对上次查询':'本机查账结果'}</h3><button class="icon-btn" data-query-close aria-label="关闭查账结果">×</button></div>
         <div class="sheet-scroll life-ledger-review">
+          <div class="life-ledger-period" role="group" aria-label="分析方式">
+            <button class="chip" data-query-mode="summary">仅汇总</button>
+            <button class="chip" data-query-mode="audit">复核匹配</button>
+            <button class="chip" data-query-mode="detail">逐笔分析</button>
+          </div>
           <div class="life-ledger-preview" data-query-preview><div class="life-ledger-year-preview">
           ${review.results.map((r,i)=>`<section class="ledger-query-summary">
             <small>${review.results.length>1?'第 '+(i+1)+' 组 · ':''}${esc(scope(review.plans[i]))}</small>
             <p>${esc(localSummary(review.plans[i],r))}</p>${breakdown(review.plans[i],r)}</section>`).join('')}
-          <details><summary>核对将发送的问题、条件和汇总</summary><p>${esc(JSON.stringify(JSON.parse(review.projection),null,2))}</p></details>
+          <details data-query-payload><summary></summary><div data-query-content></div></details>
           </div></div>
-          <p class="sub">模型已根据你的提问生成查询条件。选「只看结果」可直接核对原账单。选「同意并分析」才会发送上方汇总，不附原始账单、日记或记忆。</p>
+          <p class="sub" data-query-info aria-live="polite"></p>
           <p class="life-ledger-destination">模型 · ${esc(review.destination.model)}<br>${esc(review.destination.baseUrl)}</p>
         </div>
-        <div class="life-ledger-actions"><button class="btn ghost" data-query-local>只看结果</button><button class="btn primary" data-query-approve>同意并分析</button></div>`;
+        <div class="life-ledger-actions"><button class="btn ghost" data-query-local>只看结果</button><button class="btn primary" data-query-approve></button></div>`;
+      const buttons=el.querySelectorAll<HTMLButtonElement>('[data-query-mode]');
+      const approve=el.querySelector<HTMLButtonElement>('[data-query-approve]')!;
+      const payload=el.querySelector<HTMLDetailsElement>('[data-query-payload]')!;
+      const info=el.querySelector<HTMLElement>('[data-query-info]')!;
+      const refresh=()=>{
+        for(const button of buttons){
+          const active=button.dataset.queryMode===mode;
+          button.classList.toggle('active',active);
+          button.setAttribute('aria-pressed',String(active));
+        }
+        const warning=evidenceLimitMessage(review,mode);
+        approve.disabled=!!warning;
+        approve.textContent=mode==='summary'?'同意并分析':mode==='audit'?'同意发线索':'同意发明细';
+        payload.hidden=!!warning;
+        payload.open=false;
+        const content=payload.querySelector<HTMLElement>('[data-query-content]')!;
+        content.replaceChildren();
+        if(warning){info.textContent=warning;return;}
+        const {bodies,batches,size}=evidencePreview(review,mode);
+        const clues=batches.reduce((n,b)=>n+b.length,0);
+        payload.querySelector('summary')!.textContent=mode==='summary'?'核对将发送的问题、条件和汇总'
+          :mode==='audit'?'查看待发内容 · '+clues+' 组线索':'查看待发内容 · '+size+' 条明细';
+        const raw=esc(bodies.map(b=>JSON.stringify(JSON.parse(b),null,2)).join('\n\n'));
+        content.innerHTML=mode==='summary'?`<p>${raw}</p>`:readablePreview(review,batches)
+          +`<details><summary>查看完整请求数据</summary><p>${raw}</p></details>`;
+        info.textContent=mode==='summary'?'同意后仅发送问题、筛选条件和汇总。选「只看结果」可在本机查看原账单。'
+          :mode==='audit'?'复核 '+size+' 条记录，分 '+bodies.length+' 次发送相关提问、类型、分类、商家、命中词及命中的备注或标签片段。不附逐笔日期和金额，复核只做试算。'
+          :'同意后会发送相关提问、条件、汇总和 '+size+' 条明细，包括日期、金额、类型、分类、商家和命中片段。请核对可能涉及隐私的内容。';
+      };
+      for(const button of buttons) button.onclick=()=>{mode=button.dataset.queryMode as AnalysisMode;refresh();};
+      refresh();
       el.querySelector<HTMLButtonElement>('[data-query-close]')!.onclick=abort;
       el.querySelector<HTMLButtonElement>('[data-query-local]')!.onclick=()=>finish(false);
-      el.querySelector<HTMLButtonElement>('[data-query-approve]')!.onclick=()=>finish(true);
+      approve.onclick=()=>finish(true);
     }});
   });
-  return send===null||signal.aborted?false:approveQuery(review,send);
+  return send===null||signal.aborted?false:approveQuery(review,send,mode);
 }
 
-function evidence(r:QueryResult,start:number,disabled:boolean){
-  const items=r.rows.slice(start,start+5);
+type Verdict=Decision['verdict'];
+function evidence(r:QueryResult,start:number,disabled:boolean,audit?:QueryAudit,verdict?:Verdict){
+  const all=r.rows.map((h,i)=>({h,i})).filter(({i})=>!verdict||audit?.rows[i].verdict===verdict);
+  const items=all.slice(start,start+5);
   const end=start+items.length;
-  return items.map((h,i)=>`<button class="life-ledger-evidence-row" data-query-hit="${start+i}" ${disabled?'disabled':''}>
-    <span><b>${esc(h.label)}</b><small>${esc(h.date)} · ${esc(h.kind)}</small></span><b>${formatFenCny(h.amount)}</b></button>`).join('')
-    +(end<r.rows.length?`<button class="btn ghost" data-more-query="${end}" ${disabled?'disabled':''}>查看更多</button>`
-    :end<r.totalRows?`<small>仅展示前 ${end} 条原账单，汇总包含全部匹配结果。</small>`:'');
+  return items.map(({h,i})=>{
+    const reason=audit?.rows[i].reason;
+    const term=h.clue.term;
+    const label=audit?(h.clue.snippet||h.clue.merchant||h.clue.tag||h.label):h.label;
+    return `<button class="life-ledger-evidence-row" data-query-hit="${i}" ${disabled?'disabled':''}>
+      <span><b>${esc(label)}</b><small>${esc(h.date)} · ${esc(h.kind)}${term && audit?' · 命中「'+esc(term)+'」':''}</small>
+      ${reason?`<small class="ledger-audit-reason">${esc(reason)}</small>`:''}</span><b>${formatFenCny(h.amount)}</b></button>`;
+  }).join('')
+    +(end<all.length?`<button class="btn ghost" data-more-query="${end}" ${disabled?'disabled':''}>查看更多</button>`
+    :!audit && end<r.totalRows?`<small>仅展示前 ${end} 条原账单，汇总包含全部匹配结果。</small>`:'');
 }
-export function queryResultsHtml(message:LifeChatMessage,index:number,disabled:boolean){
-  const review=queryEvidence.get(message);
-  if(!review) return '';
-  return review.results.map((r,i)=>{
-    const q=review.plans[i];
-    return `<section class="life-ledger-result" data-query-results="${index}" data-query-group="${i}">
-      <div class="life-ledger-result-head"><strong>${review.results.length>1?'第 '+(i+1)+' 组':'本机查询'} · ${r.totalRows} 条记录</strong><small>明细仅本机可见</small></div>
-      <div class="life-ledger-result-scope">${esc(scope(q))}</div>
-      ${r.totalRows && !message.content.includes(localSummary(q,r))?`<p>${esc(localSummary(q,r))}</p>`:''}
-      ${breakdown(q,r)}${evidence(r,0,disabled)}</section>`;
+
+function auditGroups(r:QueryResult,audit:QueryAudit,disabled:boolean){
+  const titles={exclude:'疑似无关',unsure:'待核实',keep:'可能相关'};
+  return (['exclude','unsure','keep'] as const).map(v=>{
+    const count=audit.rows.filter(d=>d.verdict===v).length;
+    if(!count) return '';
+    return `<details class="life-ledger-months" data-decision="${v}" ${v==='keep'?'':'open'}>
+      <summary>${titles[v]} · ${count} 条</summary>${evidence(r,0,disabled,audit,v)}</details>`;
   }).join('');
 }
 
-export function bindQueryResults(container:HTMLElement,messages:LifeChatMessage[],active:()=>boolean,status:(text:string)=>void){
+export function queryResultsHtml(message:LifeChatMessage,index:number,disabled:boolean,latest:boolean){
+  const review=queryEvidence.get(message);
+  if(!review) return '';
+  return review.results.map((r,i)=>{
+    const q=review.plans[i],audit=review.audit?.[i];
+    const action=latest && i===review.results.length-1 && review.results.some(x=>x.totalRows>0) && !audit;
+    const title=review.results.length>1?'第 '+(i+1)+' 组':audit?'复核结果':'本机查询';
+    return `<section class="life-ledger-result" data-query-results="${index}" data-query-group="${i}" ${audit?'data-query-audit':''}>
+      <div class="life-ledger-result-head"><strong>${title} · ${r.totalRows} 条记录</strong>
+      ${action?`<button class="chip" data-audit-previous ${disabled?'disabled':''}>复核匹配</button>`:''}</div>
+      <small>${audit?'仅作试算，原账单未改动':review.sentMode==='detail'?'本轮已授权逐笔分析':review.sentMode==='audit'?'本轮已授权发送匹配线索':'明细仅本机可见'}</small>
+      ${audit?auditGroups(r,audit,disabled):`<div class="life-ledger-result-scope">${esc(scope(q))}</div>
+      ${r.totalRows && !message.content.includes(localSummary(q,r))?`<p>${esc(localSummary(q,r))}</p>`:''}
+      ${breakdown(q,r)}${evidence(r,0,disabled)}`}</section>`;
+  }).join('');
+}
+
+export function bindQueryResults(container:HTMLElement,messages:LifeChatMessage[],active:()=>boolean,status:(text:string)=>void,onAudit:()=>void){
   for(const section of container.querySelectorAll<HTMLElement>('[data-query-results]')){
     const review=queryEvidence.get(messages[Number(section.dataset.queryResults)]);
     const group=Number(section.dataset.queryGroup);
@@ -106,13 +181,19 @@ export function bindQueryResults(container:HTMLElement,messages:LifeChatMessage[
     section.onclick=async event=>{
       const button=(event.target as HTMLElement).closest('button');
       if(!active()||!button||button.disabled) return;
-      if(button.dataset.moreQuery){
-        button.outerHTML=evidence(review.results[group],Number(button.dataset.moreQuery),false);
+      if(button.hasAttribute('data-audit-previous')){
+        if(Number(section.dataset.queryResults)===messages.length-1) onAudit();
         return;
       }
+      if(button.dataset.moreQuery){
+        const verdict=button.closest<HTMLElement>('[data-decision]')?.dataset.decision as Verdict|undefined;
+        button.outerHTML=evidence(review.results[group],Number(button.dataset.moreQuery),false,review.audit?.[group],verdict);
+        return;
+      }
+      const row=Number(button.dataset.queryHit);
       button.disabled=true;
       try{
-        const id=await checkEvidence(review,group,Number(button.dataset.queryHit));
+        const id=await checkEvidence(review,group,row);
         if(active() && button.isConnected) openEntryDetail(id);
       }catch(e){if(active()) status(e instanceof Error?e.message:'账本暂时无法读取');}
       finally{button.disabled=false;}

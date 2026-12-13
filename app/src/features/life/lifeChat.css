@@ -218,3 +218,13 @@
 [data-query-preview] .life-ledger-year-preview details p{white-space:pre-wrap;overflow-wrap:anywhere}
 [data-query-results] .life-ledger-months p{margin:0 0 10px}
 [data-query-results] .btn{width:100%;min-height:44px;margin-top:8px}
+
+[data-query-results] .life-ledger-result-head{align-items:center;justify-content:space-between}
+[data-audit-previous]{min-height:44px;color:var(--primary);background:var(--accent-soft);border-color:transparent;font-size:13px}
+[data-query-audit] [data-decision="exclude"] summary{color:var(--primary)}
+[data-query-audit] .life-ledger-evidence-row{padding:10px 0}
+[data-query-audit] .ledger-audit-reason{color:var(--fg);margin-top:3px}
+[data-query-info]{margin:0}
+[data-query-payload] p{font-family:monospace;font-size:12px;line-height:1.55}
+[data-query-clues] small{padding:8px 0;border-top:1px solid var(--border);color:var(--fg)}
+[data-query-clues] div{margin-bottom:8px;color:var(--muted)}
