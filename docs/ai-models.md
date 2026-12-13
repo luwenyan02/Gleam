@@ -24,6 +24,21 @@
 
 ## 请求兼容与测试边界
 
+### v1.14.0 预览的只读工具调用
+
+用户选择百炼官方兼容地址和 `qwen4-max` 时，账本分析可使用 [Function Calling](https://help.aliyun.com/zh/model-studio/qwen-function-calling)。其他模型和自定义代理沿用一次汇总请求。`agentHarness.ts` 管理调用预算和参数校验，`ledgerAgent.ts` 仅注册以下只读操作。
+
+| 工具 | 允许读取的内容 |
+| --- | --- |
+| `ledger_summary` | 当前核对范围的汇总，趋势和对比模式取所选截止周期 |
+| `ledger_months` | 授权时段内各月的净支出、笔数及可选收入 |
+| `ledger_compare` | 两个先后有序的授权月份及其净支出差额，排除标记为未结束的截止月 |
+| `ledger_categories` | 指定月的支出分类，多月合计模式也可查整段分类 |
+
+每次确认仅限当前问题、目的地和本机汇总。首轮发送问题、时间范围和工具定义，模型选择工具后才按需回传核对范围内的结果。工具没有通用 SQL、逐笔查询、写账或联网搜索权限。明细、照片、心愿和历史聊天不参与本轮分析。结果卡中的步骤记录只在当前页面内存中保留。
+
+每次分析至多 5 次模型请求、6 次工具调用，工具循环限时 120 秒，每轮消息和工具定义合计上限 40,000 字符。通过 Chat Completions 请求非流式 JSON，Android 复用原生传输并明确指定 JSON 响应。取消、越权、重复调用、切换模型、账本变化或超时都会中止。接口未接受工具请求或首轮没有调用工具时，说明原因并给出本机合计，不自动换服务或重发。
+
 ### 文字聊天联网搜索（2026-12-13）
 
 百炼官方端点新增 [Qwen4-Max](https://help.aliyun.com/zh/model-studio/qwen4-max)（`qwen4-max`，图片与文本），保留已有默认模型和用户配置。普通提问走 Responses，思考强度为 `reasoning.effort = low`。明确的独立实时查询使用同一业务空间的 Chat Completions，发送 `reasoning_effort: "low"`、`enable_search: true` 和 `search_options.forced_search: true`。不先请求一次模型再决定是否重发。
