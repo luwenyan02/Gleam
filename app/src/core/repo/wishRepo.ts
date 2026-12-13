@@ -1,6 +1,7 @@
 import { liveQuery } from 'dexie';
 import { db, now } from '../db';
-import type { Entry } from '../types';
+import { ENTRY_TYPES, type Entry, type EntryType } from '../types';
+import { typeName } from '../entryAmount';
 import { summarizeLedgerEntries } from '../ledgerQuery';
 import { dayKey } from './entryRepo';
 import { getSetting } from './settingsRepo';
@@ -27,7 +28,19 @@ export interface Wish extends WishDraft {
   bills: BillRef[];
   visits: Visit[];
 }
-export interface WishBill extends BillRef { label: string; detail: string; date: string; fen: number }
+export interface WishBill extends BillRef {
+  label: string; detail: string; date: string;
+  type: EntryType; kind: string; amount: number; fen: number;
+  refundOfEntryId?: number;
+}
+export interface WishTarget { wishId: string; visitId?: string; title: string }
+export type WishChoice = WishTarget | {create: true; title: string};
+export interface WishChange {
+  /** 编辑及详情需匹配原账单身份。新建时由记账事务取得实际 ID 与创建时间。 */
+  createdAt?: number;
+  from: WishTarget | null;
+  to: WishChoice | null;
+}
 const invalid = '心愿清单数据无效，请检查内容和日期';
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 const validTime = (n: number) => Number.isSafeInteger(n) && n > 0 && n <= 8640000000000000;
@@ -81,21 +94,22 @@ export async function listWishes(): Promise<Wish[]> {
 }
 
 function eligible(row?: Entry): row is Entry {
-  return !!row && row.deletedAt === 0 && row.type === 'expense' && !row.refundFlag && row.amount > 0
+  return !!row && row.deletedAt === 0 && ENTRY_TYPES.includes(row.type) && Number.isSafeInteger(row.amount)
     && validTime(row.createdAt);
 }
 
 /** 账单仅存引用。改价、原单退款、报销、删除与还原均以当前账本为准。 */
-async function describe(rows: Entry[], allExpenses?: Entry[]): Promise<Map<number, WishBill>> {
+async function describe(rows: Entry[], allRows?: Entry[]): Promise<Map<number, WishBill>> {
   const result = new Map<number, WishBill>();
   if (!rows.length) return result;
-  const [categories, merchants, refunds, income] = await Promise.all([
-    db.categories.toArray(), db.merchants.toArray(),
-    allExpenses ?? db.entries.where('refundOfEntryId').anyOf(rows.map(e => e.id)).toArray(),
+  const [categories, merchants, accounts, refunds, income] = await Promise.all([
+    db.categories.toArray(), db.merchants.toArray(), db.accounts.toArray(),
+    allRows ?? db.entries.where('refundOfEntryId').anyOf(rows.filter(e => e.type === 'expense' && !e.refundFlag).map(e => e.id)).toArray(),
     getSetting('reimburse.countAsIncome'),
   ]);
   const cats = new Map(categories.map(c => [c.id, c.name]));
   const names = new Map(merchants.map(m => [m.id, m.name]));
+  const accountNames = new Map(accounts.map(a => [a.id,a.name]));
   const offsets = new Map<number, Entry[]>();
   for (const e of refunds) {
     if (!e.deletedAt && e.refundFlag && e.refundOfEntryId) {
@@ -104,11 +118,18 @@ async function describe(rows: Entry[], allExpenses?: Entry[]): Promise<Map<numbe
     }
   }
   for (const e of rows) {
-    const parts = [e.note?.trim(), names.get(e.merchantId ?? -1), cats.get(e.categoryId ?? -1)].filter(Boolean);
-    const fen = summarizeLedgerEntries([e, ...offsets.get(e.id) ?? []], { reimburseMode: income ? 'income' : 'offset' }).expense;
+    const kind = typeName(e);
+    const bilateral = e.type === 'transfer' || e.type === 'loan';
+    const account = bilateral
+      ? [accountNames.get(e.fromAccountId ?? -1),accountNames.get(e.toAccountId ?? -1)].filter(Boolean).join(' → ')
+      : accountNames.get(e.accountId ?? -1);
+    const parts = [e.note?.trim(), names.get(e.merchantId ?? -1), cats.get(e.categoryId ?? -1), account].filter(Boolean);
+    const fen = e.type === 'expense'
+      ? summarizeLedgerEntries([e, ...offsets.get(e.id) ?? []], { reimburseMode: income ? 'income' : 'offset' }).expense
+      : e.amount;
     if (!Number.isSafeInteger(fen)) throw new Error('账单金额超出计算范围');
-    result.set(e.id, { id: e.id, createdAt: e.createdAt, date: dayKey(e.occurredAt), label: parts[0] || '支出',
-      detail: parts.slice(1).join(' · '), fen });
+    result.set(e.id, { id:e.id, createdAt:e.createdAt, date:dayKey(e.occurredAt), label:parts[0] || kind,
+      detail:parts.slice(1).join(' · '), type:e.type, kind, amount:e.amount, fen, refundOfEntryId:e.refundOfEntryId });
   }
   return result;
 }
@@ -118,15 +139,30 @@ export async function getWishBills(refs: BillRef[]): Promise<Map<number, WishBil
   return describe(rows.filter((e, i): e is Entry => eligible(e) && e.createdAt === refs[i].createdAt));
 }
 
-export function wishTotal(refs: BillRef[], bills: Map<number, WishBill>): number | null {
-  let fen: number | null = null;
-  for (const ref of refs) {
-    const item = bills.get(ref.id);
-    if (item?.createdAt !== ref.createdAt) continue;
-    fen = (fen ?? 0) + item.fen;
-    if (!Number.isSafeInteger(fen)) throw new Error('合计金额超出计算范围');
+export function wishTotals(refs: BillRef[], bills: Map<number, WishBill>) {
+  const rows = refs.map(ref => {
+    const b = bills.get(ref.id);
+    return b?.createdAt === ref.createdAt ? b : undefined;
+  }).filter((b): b is WishBill => !!b);
+  const ids = new Set(rows.map(b => b.id));
+  let expense: number | null = null, income: number | null = null, transfers = 0, loans = 0;
+  function add(sum: number | null, fen: number) {
+    const next = (sum ?? 0) + fen;
+    if (!Number.isSafeInteger(next)) throw new Error('合计金额超出计算范围');
+    return next;
   }
-  return fen;
+  for (const b of rows) {
+    if (b.type === 'income') income = add(income,b.fen);
+    else if (b.type === 'transfer') transfers++;
+    else if (b.type === 'loan') loans++;
+    // 原支出净额已经扣除其有效退款，显式关联同一张退款单时保留明细但不重复冲减。
+    else if (!b.refundOfEntryId || !ids.has(b.refundOfEntryId)) expense = add(expense,b.fen);
+  }
+  return {expense,income,transfers,loans};
+}
+
+export function wishTotal(refs: BillRef[], bills: Map<number, WishBill>): number | null {
+  return wishTotals(refs,bills).expense;
 }
 
 export function observeWishes() {
@@ -137,15 +173,15 @@ export function observeWishes() {
   });
 }
 
-/** 仅在用户主动打开选择器时读取可选支出，已关联别处的原账不重复提供。 */
+/** 仅在用户主动打开选择器时读取可选账单，已关联别处的原账不重复提供。 */
 export async function pickableBills(current: BillRef[]): Promise<WishBill[]> {
-  return db.transaction('r', db.settings, db.categories, db.merchants, db.entries, async () => {
+  return db.transaction('r', db.settings, db.categories, db.merchants, db.accounts, db.entries, async () => {
     const taken = new Set((await listWishes()).flatMap(allRefs).map(refKey));
     for (const ref of current) taken.delete(refKey(ref));
-    // 选择器已读取全部未删支出，直接复用其中的退款，避免再对每笔原账做索引查询。
-    const expenses = await db.entries.where('[deletedAt+type]').equals([0,'expense']).sortBy('occurredAt');
-    const rows = expenses.filter(e => eligible(e) && !taken.has(refKey(e))).reverse();
-    return [...(await describe(rows,expenses)).values()];
+    // 复用已读的退款记录，不为每笔原账再发起一次索引查询。
+    const entries = await db.entries.where('deletedAt').equals(0).sortBy('occurredAt');
+    const rows = entries.filter(e => eligible(e) && !taken.has(refKey(e))).reverse();
+    return [...(await describe(rows,entries)).values()];
   });
 }
 
@@ -202,12 +238,62 @@ export async function undoFinish(item: Wish): Promise<Wish> {
 
 export const deleteWish = (item: Wish) => write(item);
 
+export function findWishTarget(items: Wish[], entry: BillRef): WishTarget | null {
+  const matches = (ref: BillRef) => ref.id === entry.id && ref.createdAt === entry.createdAt;
+  for (const w of items) {
+    const target = {wishId:w.id,title:w.title};
+    if (w.bills.some(matches)) return target;
+    const visit = w.visits.find(v => v.bills.some(matches));
+    if (visit) return {...target,visitId:visit.id};
+  }
+  return null;
+}
+
 export function observeWishForEntry(entry: Entry) {
-  return liveQuery(async () => {
-    if (!eligible(entry)) return undefined;
+  return liveQuery(async () => findWishTarget(await listWishes(), entry));
+}
+
+export function sameWishTarget(a: WishTarget | null, b: WishTarget | null) {
+  return a?.wishId === b?.wishId && a?.visitId === b?.visitId;
+}
+
+/** 账单端只调整引用。事务内重读授权的目标，避免撤销、重复体验或跨页编辑误绑。 */
+export async function changeEntryWish(entryId: number, change: WishChange): Promise<void> {
+  await db.transaction('rw', db.settings, db.entries, async () => {
+    const entry = await db.entries.get(entryId);
+    if (!eligible(entry) || (change.createdAt != null && entry.createdAt !== change.createdAt)) {
+      throw new Error('账单已变化，请重新打开');
+    }
     const items = await listWishes();
-    const owner = items.find(w => allRefs(w).some(ref => refKey(entry) === refKey(ref)));
-    const available = items.filter(w => !w.archived && (w.planned || !w.visits[0]?.free));
-    return { owner, available };
+    const current = findWishTarget(items,entry);
+    if (!sameWishTarget(current,change.from)) throw new Error('心愿关联已变化，请重新打开账单');
+    const {to} = change;
+    if ((!to || !('create' in to)) && sameWishTarget(current,to)) return;
+    const ref = {id:entry.id, createdAt:entry.createdAt};
+    const without = (refs: BillRef[]) => refs.filter(r => refKey(r) !== refKey(ref));
+    let removed: Wish | undefined;
+    if (current) {
+      const old = items.find(w => w.id === current.wishId)!;
+      removed = await updateWish(old, current.visitId
+        ? {visits:old.visits.map(v => v.id === current.visitId ? {...v,bills:without(v.bills)} : v)}
+        : {bills:without(old.bills)});
+    }
+    if (!to) return;
+    const fresh = 'create' in to;
+    const w = fresh ? await createWish({title:to.title,category:suggestWishCategory(to.title),who:'',note:''})
+      : removed?.id === to.wishId ? removed : items.find(it => it.id === to.wishId);
+    const visitId = fresh ? undefined : to.visitId;
+    if (!w || w.archived || (visitId ? !w.visits.some(v => v.id === visitId && !v.free) : !w.planned)) {
+      throw new Error('心愿或体验已变化，请重新选择');
+    }
+    await updateWish(w, visitId
+      ? {visits:w.visits.map(v => v.id === visitId ? {...v,bills:[...v.bills,ref]} : v)}
+      : {bills:[...w.bills,ref]});
   });
+}
+
+export function suggestWishCategory(s: string): WishCategory {
+  return /想吃|餐厅|饭店|面馆|火锅|咖啡/.test(s) ? '想吃' :
+    /电影|影片/.test(s) ? '电影' : /追剧|电视剧|剧集/.test(s) ? '追剧' :
+    /想读|读完|本书|看书/.test(s) ? '想读' : /想去|旅行|公园/.test(s) ? '想去' : /想买|入手/.test(s) ? '想买' : '其他';
 }

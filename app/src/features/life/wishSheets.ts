@@ -3,7 +3,7 @@ import { esc } from '../../core/esc';
 import { formatFenCny } from '../../core/money';
 import { dayKey } from '../../core/repo/entryRepo';
 import {
-  createWish, pickableBills, updateWish, wishCategories, wishTotal,
+  createWish, pickableBills, suggestWishCategory, updateWish, wishCategories, wishTotals,
   type BillRef, type Visit, type Wish, type WishBill, type WishCategory, type WishDraft,
 } from '../../core/repo/wishRepo';
 import { openDateWheel } from '../../shared/dateTimeWheel';
@@ -65,10 +65,7 @@ export function editWish(item?: Wish, afterCreate?: () => void, state?: WishEdit
       }
     }
     title.oninput = () => {
-      const s = title.value;
-      if (!manual) category = /想吃|餐厅|饭店|面馆|火锅|咖啡/.test(s) ? '想吃' :
-        /电影|影片/.test(s) ? '电影' : /追剧|电视剧|剧集/.test(s) ? '追剧' :
-        /想读|读完|本书|看书/.test(s) ? '想读' : /想去|旅行|公园/.test(s) ? '想去' : /想买|入手/.test(s) ? '想买' : '其他';
+      if (!manual) category = suggestWishCategory(title.value);
       refresh();
     };
     for (const b of kinds) b.onclick = () => {
@@ -127,34 +124,44 @@ export function editVisit(w: Wish, v: Visit) {
 }
 
 export function billLine(b: WishBill) {
-  return `<span class="ws-copy"><strong>${esc(b.label)}</strong><small>${b.date}${b.detail ? ' · '+esc(b.detail) : ''}</small></span><b class="amt">${formatFenCny(b.fen)}</b>`;
+  const title = b.kind === b.label ? b.kind : b.kind+' · '+b.label;
+  const net = b.type === 'expense' && b.fen !== b.amount && !b.refundOfEntryId
+    ? `<small>净额 ${formatFenCny(b.fen)}</small>` : '';
+  return `<span class="ws-copy"><strong>${esc(title)}</strong><small>${b.date}${b.detail ? ' · '+esc(b.detail) : ''}</small></span><b class="amt">${formatFenCny(b.amount)}${net}</b>`;
 }
 
 export function chooseBills(w: Wish, v?: Visit) {
   const original = v?.bills ?? w.bills;
-  sheet('关联账单', `<input type="search" class="ws-input" data-wish-find aria-label="查找支出" placeholder="搜索商家、分类、日期或金额">
-    <p class="sub">仅关联已有支出，按退款和报销后的账本口径计算。</p>
+  const types = {all:'全部',expense:'支出',income:'收入',transfer:'转账',loan:'借贷'};
+  sheet('关联账单', `<input type="search" class="ws-input" data-wish-find aria-label="查找账单" placeholder="搜备注、账户、分类、日期或金额">
+    <div class="ws-filters" role="group" aria-label="账单类型">${Object.entries(types).map(([key,title]) =>
+      `<button class="${key==='all'?'active':''}" data-bill-type="${key}" aria-pressed="${key==='all'}">${title}</button>`).join('')}</div>
     <div data-wish-options>正在读取本机账单…</div>`, (el,save) => {
     const options = el.querySelector<HTMLElement>('[data-wish-options]')!;
     const search = el.querySelector<HTMLInputElement>('[data-wish-find]')!;
     const selected = new Map(original.map(r => [r.id,r]));
     let bills = new Map<number,WishBill>();
     let limit = 40;
+    let filter = 'all';
+    const filters = el.querySelectorAll<HTMLButtonElement>('[data-bill-type]');
     save.disabled = true;
     function update() {
-      const cost = wishTotal([...selected.values()],bills);
+      const {expense,income,transfers,loans} = wishTotals([...selected.values()],bills);
+      const cost = income !== null || transfers || loans ? null : expense;
       save.textContent = selected.size ? '保存关联 · '+selected.size+' 笔'+(cost === null ? '' : '  '+formatFenCny(cost)) :
         original.length ? '解除关联' : '选择账单';
       save.disabled = !selected.size && !original.length;
     }
     function render() {
       const q = search.value.trim().toLowerCase();
-      const rows = Array.from(bills.values()).filter(b => [b.label,b.detail,b.date,b.fen/100].join(' ').toLowerCase().includes(q));
+      const rows = Array.from(bills.values()).filter(b => (filter === 'all' || b.type === filter) &&
+        (!q || [types[b.type],b.kind,b.label,b.detail,b.date,b.amount/100,b.fen/100,formatFenCny(b.amount)]
+          .join(' ').toLowerCase().includes(q)));
       const missing = original.filter(r => bills.get(r.id)?.createdAt !== r.createdAt);
       options.innerHTML = missing.map(r => `<button data-wish-bill="${r.id}" class="ws-bill" aria-pressed="${selected.has(r.id)}">原账单已失效 · 点此解绑</button>`).join('') +
         rows.slice(0,limit).map(b => `<button class="ws-bill" data-wish-bill="${b.id}" aria-pressed="${selected.has(b.id)}">${billLine(b)}<span class="ws-mark"></span></button>`).join('') +
         (rows.length > limit ? '<button class="ws-action" data-bill-next>显示更多</button>' : '') +
-        (!rows.length ? `<p class="ws-empty">${q ? '没有找到这笔支出' : '还没有可关联的支出'}</p>` : '');
+        (!rows.length ? `<p class="ws-empty">${q ? '没有找到匹配的账单' : '暂无可关联的账单'}</p>` : '');
       update();
     }
     void pickableBills(original).then(items => {
@@ -164,6 +171,15 @@ export function chooseBills(w: Wish, v?: Visit) {
       bills = new Map(sorted.map(b => [b.id,b]));
       render();
       search.oninput = () => { limit = 40; render(); };
+      for (const tab of filters) tab.onclick = () => {
+        filter = tab.dataset.billType!;
+        for (const option of filters) {
+          option.classList.toggle('active',option === tab);
+          option.setAttribute('aria-pressed',String(option === tab));
+        }
+        limit = 40;
+        render();
+      };
       options.onclick = event => {
         const btn = (event.target as HTMLElement).closest('button');
         if (!btn) return;

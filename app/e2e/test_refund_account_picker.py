@@ -52,7 +52,16 @@ def run(browser,width,height,theme,scale,safe):
     standard=appearance(panel)
     dismiss(page);page.locator('#sheet-close').click();page.locator('#sheet.open').wait_for(state='hidden')
 
-    open_refund(page);page.locator('#rf-amount').fill('12.34')
+    open_refund(page)
+    # 同一帧内从金额切到备注，延迟的全选不能把焦点抢回金额。
+    focus=page.evaluate("""async()=>{
+        document.querySelector('#rf-amount').focus();
+        document.querySelector('#rf-note').focus();
+        await new Promise(resolve=>requestAnimationFrame(resolve));
+        return document.activeElement.id;
+    }""")
+    assert focus=='rf-note',focus
+    page.locator('#rf-amount').fill('12.34')
     page.locator('#rf-note').fill('虚构退款账户选择草稿');page.locator('#rf-note').blur()
     date=page.locator('#rf-date').inner_text();page.locator('#rf-account').click()
     expect(panel).to_be_visible(timeout=2000)

@@ -7,7 +7,7 @@ import { exportAll, restoreAll } from '../src/core/repo/backupRepo';
 import { buildSkbak, parseSkbak } from '../src/features/backup/skbak';
 import {
   createWish, updateWish, deleteWish, listWishes, finishWish, undoFinish, getWishBills, wishTotal,
-  WISH_KEY, pickableBills, type Wish,
+  WISH_KEY, pickableBills, wishTotals, changeEntryWish, findWishTarget, type Wish,
 } from '../src/core/repo/wishRepo';
 
 beforeEach(async () => { await db.delete(); await db.open(); });
@@ -57,11 +57,11 @@ it('买书可以保留想读，补勾不猜日期，撤销恢复原关联，多�
   expect(await db.entries.get(1)).toEqual(bill(1, 3800, {lifeNoteId: 123}));
 });
 
-it('两笔合计 42 元，解绑后 38 元，原账、日记不变，排除已删除、非消费、过期和重复关联', async () => {
+it('两笔合计 42 元，解绑后 38 元，原账、日记不变，排除已删除、过期和重复关联', async () => {
   const rows = [bill(1,3800,{lifeNoteId:123}), bill(2,400), bill(3,1,{type:'transfer'}), bill(4,1,{deletedAt:1})];
   await db.entries.bulkAdd(rows);
   const w = await createWish(meal);
-  for (const links of [[...refs,refs[0]], [{id:1,createdAt:99}], [{id:3,createdAt:3}], [{id:4,createdAt:4}]]) {
+  for (const links of [[...refs,refs[0]], [{id:1,createdAt:99}], [{id:4,createdAt:4}]]) {
     await expect(updateWish(w,{bills:links})).rejects.toThrow();
   }
   const done = await finishWish(await updateWish(w, {bills:refs}));
@@ -109,4 +109,51 @@ it('验证日期、免费和消费互斥，备份迁移不会接受损坏数据'
   const row = dump.settings.find((s:any)=>s.key===WISH_KEY) as {value: Wish[]};
   row.value[0].title = '';
   await expect(parseSkbak(await (await buildSkbak(dump)).arrayBuffer())).rejects.toThrow(/心愿/);
+});
+
+it('可关联支出、收入、转账、借贷、退款和原始调整，净支出只扣一次退款',async()=>{
+  const rows=[bill(1,3800),bill(2,1200,{type:'income'}),bill(3,30000,{type:'transfer'}),
+    bill(4,10000,{type:'loan',loanKind:'borrow'}),bill(5,800,{refundFlag:true,refundOfEntryId:1}),
+    bill(6,-200,{type:'income',sourceAdjustment:{source:'wacai',rowNo:1}}),bill(7,0,{sourceAdjustment:{source:'wacai',rowNo:2}}),
+    bill(8,100,{deletedAt:2})];
+  await db.entries.bulkAdd(rows);
+  const all=rows.slice(0,-1).map(({id,createdAt})=>({id,createdAt}));
+  const picker=await pickableBills([]);
+  expect(picker.map(x=>x.id).sort()).toEqual([1,2,3,4,5,6,7]);
+  const w=await updateWish(await createWish(meal),{bills:all});
+  const bills=await getWishBills(all);
+  expect(wishTotals(all,bills)).toMatchObject({expense:3000,income:1000,transfers:1,loans:1});
+  expect(wishTotal(all.slice(1,4),bills)).toBeNull();
+  expect(wishTotal(all.slice(4,5),bills)).toBe(-800);
+  expect(wishTotal([all[0]],bills)).toBe(3000);
+  expect(wishTotal([all[4],all[0]],bills)).toBe(3000);
+  expect(await pickableBills([])).toHaveLength(0);
+  expect(await pickableBills(w.bills)).toHaveLength(7);
+  expect(await db.entries.toArray()).toEqual(rows);
+  await db.entries.update(2,{type:'transfer'});
+  expect(wishTotals(all,await getWishBills(all))).toMatchObject({expense:3000,income:-200,transfers:2,loans:1});
+  const backup=await parseSkbak(await (await buildSkbak(await exportAll(),'测试')).arrayBuffer(),'测试');
+  await deleteWish(w);
+  await restoreAll(backup.dump);
+  expect((await listWishes())[0].bills).toEqual(all);
+});
+
+it('从账单指定多次体验、换绑和解绑，过期目标或账单不能篡改原关联',async()=>{
+  const row=bill(1,8900,{type:'income'});
+  await db.entries.add(row);
+  const first=await finishWish(await createWish(meal));
+  const w=await finishWish(await updateWish(first,{planned:true}));
+  const previous={wishId:w.id,visitId:w.visits[1].id,title:w.title};
+  const latest={...previous,visitId:w.visits[0].id};
+  await changeEntryWish(1,{from:null,to:previous,createdAt:1});
+  expect(findWishTarget(await listWishes(),row)).toEqual(previous);
+  await expect(changeEntryWish(1,{from:null,to:latest,createdAt:1})).rejects.toThrow(/变化/);
+  await expect(changeEntryWish(1,{from:previous,to:null,createdAt:2})).rejects.toThrow(/变化/);
+  await expect(changeEntryWish(1,{from:previous,to:{...latest,visitId:'missing'},createdAt:1})).rejects.toThrow();
+  expect(findWishTarget(await listWishes(),row)).toEqual(previous);
+  await changeEntryWish(1,{from:previous,to:latest,createdAt:1});
+  expect(findWishTarget(await listWishes(),row)).toEqual(latest);
+  await changeEntryWish(1,{from:latest,to:null,createdAt:1});
+  expect(findWishTarget(await listWishes(),row)).toBeNull();
+  expect(await db.entries.get(1)).toEqual(row);
 });

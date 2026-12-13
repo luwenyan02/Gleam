@@ -57,6 +57,8 @@ import {
   renderCategoryButton, renderCategoryToggle, selectQuickCategories,
 } from './entryCategoryPicker';
 import { persistEntry } from './entrySaveService';
+import { findWishTarget, listWishes, sameWishTarget, type WishChoice, type WishTarget } from '../../core/repo/wishRepo';
+import { pickEntryWish, renderEntryWishButton } from '../life/entryWishPicker';
 import { listEntryAttachments } from '../../core/repo/entryAttachmentRepo';
 import { mountReceiptEditor, type ReceiptDraft } from './receiptEditor';
 import { rankMerchantSuggestions } from '../../core/repo/entityInsightsRepo';
@@ -174,6 +176,9 @@ interface SheetCtx {
   accountSelectionLocked: boolean;
   showAllCategories: boolean;
   advancedOpen: boolean;
+  originalWish: WishTarget | null;
+  selectedWish: WishChoice | null;
+  entryCreatedAt?: number;
   receipts?: ReturnType<typeof mountReceiptEditor>;
 }
 
@@ -273,6 +278,8 @@ export async function openEntrySheet(options: EntrySheetOptions = {}): Promise<v
     accountSelectionLocked: hasPresetAccount,
     showAllCategories: false,
     advancedOpen: false,
+    originalWish: null,
+    selectedWish: null,
   };
 
   const sourceId = options.entryId ?? options.repeatFromEntryId;
@@ -322,7 +329,9 @@ export async function openEntrySheet(options: EntrySheetOptions = {}): Promise<v
       };
     }
     c.origMerchantId = editEntry.merchantId;
-    c.advancedOpen = c.bx || c.tagIds.length > 0 || c.merchantId != null || editEntry.lifeNoteId != null;
+    c.entryCreatedAt = editEntry.createdAt;
+    c.originalWish = c.selectedWish = findWishTarget(await listWishes().catch(() => []),editEntry);
+    c.advancedOpen = !!c.selectedWish || c.bx || c.tagIds.length > 0 || c.merchantId != null || editEntry.lifeNoteId != null;
     initialNote = editEntry.note ?? '';
   } else if (options.repeatFromEntryId != null && sourceEntry) {
     c.amt = String(sourceEntry.amount / 100);
@@ -648,9 +657,10 @@ function refreshMeta(): void {
   const shop = c.merchants.find((m) => m.id === c.merchantId);
   q('#shop-txt').textContent = shop ? shop.name : '商家';
   q('#chip-shop').classList.toggle('active', !!shop);
+  renderEntryWishButton(q<HTMLButtonElement>('#chip-wish'),c.selectedWish);
   const advanced = q<HTMLElement>('#advanced-fields');
   const advancedToggle = q<HTMLButtonElement>('[data-act="toggle-advanced"]');
-  const activeAdvanced = Number(selectedTags.length > 0) + Number(!!shop) +
+  const activeAdvanced = Number(!!c.selectedWish) + Number(selectedTags.length > 0) + Number(!!shop) +
     Number(q('#life-toggle').getAttribute('aria-checked') === 'true');
   advanced.hidden = !c.advancedOpen;
   advancedToggle.setAttribute('aria-expanded', String(c.advancedOpen));
@@ -881,10 +891,19 @@ function bindEvents(el: HTMLElement): void {
   el.querySelector('#loan-who')!.addEventListener('click', () => void pickLoanAccount());
   el.querySelector('#chip-tag')!.addEventListener('click', () => void pickTag());
   el.querySelector('#chip-shop')!.addEventListener('click', () => void pickMerchant());
+  el.querySelector('#chip-wish')!.addEventListener('click', () => {
+    if (saving || ctx !== boundContext) return;
+    pickEntryWish(el,ctx.selectedWish,choice => {
+      if (saving || ctx !== boundContext) return;
+      ctx.selectedWish = choice;
+      refreshMeta();
+    });
+  });
   el.querySelector('[data-act="toggle-advanced"]')!.addEventListener('click', () => {
     if (!ctx) return;
     ctx.advancedOpen = !ctx.advancedOpen;
     refreshMeta();
+    if (ctx.advancedOpen) q('.advanced-meta').scrollIntoView({block:'nearest'});
   });
 
   // 报销 / 退款标记（已报销账单锁定，不允许改回）
@@ -1354,7 +1373,10 @@ async function doSave(stay: boolean): Promise<void> {
       };
     }
 
+    const to = c.selectedWish;
+    const changed = (to && 'create' in to) || !sameWishTarget(c.originalWish,to);
     const saved = await persistEntry({
+      wishChange: changed ? {createdAt:c.entryCreatedAt,from:c.originalWish,to} : undefined,
       editingId: c.editingId,
       entry: base,
       tagIds,
@@ -1382,6 +1404,7 @@ async function doSave(stay: boolean): Promise<void> {
 
   // 再记：继承类型/分类/账户/标签/商家，清空金额与随笔性内容。
   c.receipts?.clear();
+  c.selectedWish = null;
   const repeat = createRepeatDraft({
     type: c.type,
     amount: fen,

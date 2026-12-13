@@ -36,9 +36,10 @@
 .refund-note-field .note{margin:0;min-height:44px;padding:10px 48px 10px 12px;background:var(--surface)}
 #rf-note-clear{position:absolute;right:1px;top:0;width:44px;height:44px;display:flex;align-items:center;justify-content:center;color:var(--muted);border-radius:var(--r-s)}
 #rf-note-clear:active{background:var(--bg)}
-.refund-meta{display:grid;grid-template-columns:auto minmax(0,1fr);flex:none;padding:4px 0;overflow:visible}
+.refund-meta{display:grid;grid-template-columns:auto minmax(0,1fr) minmax(80px,26%);flex:none;padding:4px 0;overflow:visible}
 .refund-meta .chip{min-width:0;min-height:44px;padding:8px 10px;justify-content:flex-start}
 .refund-meta .chip svg{flex:none}
+.refund-meta #rf-wish{justify-content:center;padding-inline:5px;font-size:min(var(--text-meta),14px)}
 .refund-meta .chip span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 #sp-entry-refund #rf-keypad{grid-template-columns:repeat(4,minmax(0,1fr))}
 #sp-entry-refund .keypad .save{font-size:calc(18px * var(--seed-type));white-space:nowrap}

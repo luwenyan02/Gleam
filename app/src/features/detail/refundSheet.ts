@@ -1,12 +1,12 @@
 /**
  * 拾光 · 关联退款录入子页（sp-entry-refund）
- * 原支出摘要、金额自定义键盘、退款分类 / 账户 / 日期选择，保存走 entryRepo.createRefund。
+ * 原支出摘要、金额自定义键盘、退款分类 / 账户 / 日期选择，可随退款一起关联心愿。
  */
 import { iconHtml } from '../../assets/icons';
 import { esc } from '../../core/esc';
 import { formatFen, formatFenCny, parseYuanToFen } from '../../core/money';
 import {
-  getEntry, refundableAmount, createRefund, listEntries,
+  getEntry, refundableAmount, listEntries,
 } from '../../core/repo/entryRepo';
 import { listExpenseTree } from '../../core/repo/categoryRepo';
 import { getAccount, listAccounts } from '../../core/repo/accountRepo';
@@ -19,6 +19,9 @@ import { categoryDisplayMap } from '../../core/categoryIcons';
 import { openPickList } from '../../shared/pickList';
 import { entryKeyFeedback } from '../entry/entryKeyFeedback';
 import { openEntryAccountPicker } from '../entry/entryAccountPicker';
+import { saveRefundWithContext } from '../../core/repo/entrySaveRepo';
+import type { WishChoice } from '../../core/repo/wishRepo';
+import { pickEntryWish, renderEntryWishButton } from '../life/entryWishPicker';
 import './refund.css';
 
 export async function renderRefundPage(body: HTMLElement): Promise<void> {
@@ -51,6 +54,7 @@ export async function renderRefundPage(body: HTMLElement): Promise<void> {
   let replaceAmountOnNextKey = true;
   let saving = false;
   let choosingAccount = false;
+  let wish: WishChoice | null = null;
   const orderedCategories = originalCategory
     ? [originalCategory, ...categories.filter(category => category.id !== originalCategory.id)] : categories;
   const visibleCategories = orderedCategories.slice(0, categories.length > 20 ? 19 : 20);
@@ -81,6 +85,7 @@ export async function renderRefundPage(body: HTMLElement): Promise<void> {
     <div class="meta-row refund-meta">
       <button class="chip" id="rf-date">${iconHtml('ic-cal', 15)}<span>${dayLabel(occurredAt)}</span></button>
       <button class="chip" id="rf-account">${iconHtml('ic-wallet', 15)}<span>${esc(accounts.find((account) => account.id === accountId)?.name ?? '选择账户')}</span></button>
+      <button class="chip" type="button" id="rf-wish" aria-pressed="false"><span>关联心愿</span></button>
     </div>
     <div class="entry-keyboard">
     <div class="keypad" id="rf-keypad" aria-label="退款金额键盘">
@@ -118,7 +123,7 @@ export async function renderRefundPage(body: HTMLElement): Promise<void> {
   noteClear.addEventListener('click', () => { note.value = ''; noteClear.hidden = true; note.focus(); });
 
   amountEl.addEventListener('focus', () => {
-    requestAnimationFrame(() => amountEl.select());
+    requestAnimationFrame(() => { if (document.activeElement === amountEl) amountEl.select(); });
   });
   amountEl.addEventListener('input', () => {
     replaceAmountOnNextKey = false;
@@ -194,6 +199,15 @@ export async function renderRefundPage(body: HTMLElement): Promise<void> {
       choosingAccount = false;
     }
   });
+  const wishButton = body.querySelector<HTMLButtonElement>('#rf-wish')!;
+  wishButton.onclick = () => {
+    if (!active || saving) return;
+    pickEntryWish(subpage,wish,choice => {
+      if (!active || saving) return;
+      wish = choice;
+      renderEntryWishButton(wishButton,wish);
+    });
+  };
   body.querySelector('#rf-date')!.addEventListener('click', () => {
     const d = new Date(occurredAt);
     const today = new Date();
@@ -257,7 +271,7 @@ export async function renderRefundPage(body: HTMLElement): Promise<void> {
     saving = true;
     body.querySelectorAll<HTMLButtonElement | HTMLInputElement>('button, input').forEach(control => { control.disabled = true; });
     try {
-      await createRefund({
+      await saveRefundWithContext({
         originalEntryId: sourceEntry.id,
         amount,
         occurredAt,
@@ -265,7 +279,7 @@ export async function renderRefundPage(body: HTMLElement): Promise<void> {
         categoryId,
         merchantId: sourceEntry.merchantId,
         note: body.querySelector<HTMLInputElement>('#rf-note')!.value.trim() || undefined,
-      });
+      }, wish);
       if (active) {
         showToast(`退款已记录：${formatFenCny(amount)}，并已关联原账单`);
         closeSubpage();

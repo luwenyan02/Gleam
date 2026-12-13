@@ -4,7 +4,6 @@
  */
 import { iconHtml } from '../../assets/icons';
 import { esc } from '../../core/esc';
-import { LOAN_KIND_META, type Entry } from '../../core/types';
 import { dayKey } from '../../core/repo/entryRepo';
 import { openSheet, closeSheet } from '../shell/sheet';
 
@@ -13,15 +12,7 @@ export function fullDateTime(ts: number): string {
   return `${d.getFullYear()}/${String(d.getMonth() + 1).padStart(2, '0')}/${String(d.getDate()).padStart(2, '0')} ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
 }
 
-export function typeName(entry: Entry): string {
-  if (entry.reconcileBeforeBalance != null && entry.reconcileTargetBalance != null) return '余额对账调整';
-  if (entry.sourceAdjustment) return entry.amount === 0 ? '零金额记录' : entry.type === 'expense' ? '支出退款' : '收入冲回';
-  if (entry.refundFlag) return '支出退款';
-  if (entry.type === 'expense') return '支出';
-  if (entry.type === 'income') return '收入';
-  if (entry.type === 'transfer') return '转账';
-  return LOAN_KIND_META[entry.loanKind ?? 'borrow'].name;
-}
+export { typeName } from '../../core/entryAmount';
 
 export function dayLabel(ts: number): string {
   const key = dayKey(ts);

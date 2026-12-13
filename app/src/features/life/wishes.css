@@ -56,5 +56,11 @@
 .ws-bill b{font-size:var(--text-meta);max-width:45%;overflow-wrap:anywhere}
 .ws-bill[aria-pressed=true] b{color:var(--primary)}
 .ws-notice[hidden],.ws-input[hidden],.ws-action[hidden]{display:none}
-.entry-life-story [data-entry-wish]{margin-top:8px;white-space:normal;overflow-wrap:anywhere}
+[data-wish-cost]{display:flex;flex-wrap:wrap;gap:4px 12px;font-weight:600;font-size:var(--text-meta);font-variant-numeric:tabular-nums}
+[data-wish-cost]+button{flex:none}
+.ws-bill .amt small{display:block;margin-top:4px;text-align:right;font-size:var(--text-meta);font-weight:400;color:var(--muted)}
+.ws-bill .amt{text-align:right}
+.entry-life-story [data-entry-wish-controls]:not(:empty){display:flex;gap:8px;margin-top:8px}
+.entry-life-story [data-entry-wish]{flex:1;min-width:0;white-space:normal;overflow-wrap:anywhere}
+.entry-life-story button[data-change-wish]{width:auto;flex:none;min-width:44px;color:var(--primary)}
 @media(max-width:387px){.ws-filters button{min-width:46px}}

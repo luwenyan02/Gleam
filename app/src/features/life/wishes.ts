@@ -1,11 +1,11 @@
 import type { Entry } from '../../core/types';
-import { openPickList } from '../../shared/pickList';
+import { pickEntryWish } from './entryWishPicker';
 import { iconHtml } from '../../assets/icons';
 import { esc } from '../../core/esc';
 import { formatFenCny } from '../../core/money';
 import { dayKey } from '../../core/repo/entryRepo';
 import {
-  deleteWish, observeWishForEntry, finishWish, observeWishes, undoFinish, updateWish, wishCategories, wishTotal,
+  changeEntryWish, deleteWish, observeWishForEntry, finishWish, observeWishes, undoFinish, updateWish, wishCategories, wishTotals,
   type Visit, type Wish, type WishBill,
 } from '../../core/repo/wishRepo';
 import { openEntryDetail } from '../detail/entrySwipe';
@@ -34,8 +34,16 @@ function subscribe(body: HTMLElement, display: (s: Snapshot) => void) {
 
 function cost(bills: Snapshot['bills'], v: Wish | Visit) {
   if ('free' in v && v.free) return '没有花钱';
-  const total = wishTotal(v.bills,bills);
-  return total === null ? (v.bills.length ? '账单已失效' : '未记花费') : formatFenCny(total);
+  const {expense,income,transfers,loans} = wishTotals(v.bills,bills);
+  const parts: string[] = [];
+  if (expense !== null) {
+    const prefix = income !== null || transfers || loans || expense < 0 ? '支出 ' : '';
+    parts.push(prefix+formatFenCny(expense));
+  }
+  if (income !== null) parts.push('收入 '+formatFenCny(income));
+  if (transfers) parts.push('转账 '+transfers+' 笔');
+  if (loans) parts.push('借贷 '+loans+' 笔');
+  return parts.join(' · ') || (v.bills.length ? '账单已失效' : '未关联账单');
 }
 
 function visitDate(v: Visit) { return v.date ? v.date+' 体验' : dayKey(v.markedAt)+' 勾选'; }
@@ -139,7 +147,7 @@ function renderList(body: HTMLElement) {
 
 function billBlock(w: Wish, bills: Snapshot['bills'], v?: Visit) {
   const source = v || w;
-  const title = v ? visitDate(v) : w.visits.length ? '下一次的花费' : '相关花费';
+  const title = v ? visitDate(v) : w.visits.length ? '下一次的账单' : '关联账单';
   return `<section class="card ws-block">
     <div class="ws-between"><strong>${title}</strong>${v ? `<button class="ws-action" data-wish-visit="${v.id}">${v.text || v.date ? '编辑体验':'补充记录'}</button>` : ''}</div>
     ${v?.text ? `<p>${esc(v.text)}</p>` : ''}
@@ -147,7 +155,7 @@ function billBlock(w: Wish, bills: Snapshot['bills'], v?: Visit) {
       const bill = bills.get(ref.id);
       return bill?.createdAt === ref.createdAt ? `<button class="ws-bill" data-wish-entry="${bill.id}">${billLine(bill)}${iconHtml('ic-right',16)}</button>` : '<p class="sub">原账单已失效，未计入合计</p>';
     }).join('')}
-    <div class="ws-between"><span data-wish-cost class="amt">${cost(bills,source)}</span>
+    <div class="ws-between"><span data-wish-cost>${cost(bills,source).split(' · ').map(s => `<span>${esc(s)}</span>`).join('')}</span>
     ${v?.free ? '' : `<button class="ws-action" data-wish-link="${v?.id ?? ''}">${source.bills.length ? '管理关联':'关联账单'}</button>`}</div></section>`;
 }
 
@@ -205,36 +213,37 @@ export function openWish(id: string) {
 
 /** 账单已有的故事入口保持原样，挂接与反查心愿均不修改原始流水。 */
 export function bindEntryWish(entry: Entry, page: HTMLElement, host: HTMLElement) {
+  host.dataset.entryWishControls = '';
+  let busy = false;
   const sub = observeWishForEntry(entry).subscribe({
-    next(result) {
-      host.replaceChildren();
-      if (!result || (!result.owner && !result.available.length)) return;
-      const {owner,available} = result;
+    next(owner) {
+      const choose = () => {
+        if (busy) return;
+        pickEntryWish(page,owner,async to => {
+          if (!host.isConnected || busy) return;
+          busy = true;
+          try {
+            await changeEntryWish(entry.id,{createdAt:entry.createdAt,from:owner,to});
+            showToast(to ? '已关联心愿' : '已解除关联，原账单保留');
+          } catch (error) { wishError(error); } finally { busy = false; }
+        });
+      };
       const btn = document.createElement('button');
       btn.className = 'chip'; btn.dataset.entryWish = '';
       btn.textContent = owner ? '心愿 · '+owner.title+' ›' : '关联心愿';
-      host.append(btn);
+      host.replaceChildren(btn);
+      if (!owner) { btn.onclick = choose; return; }
       btn.onclick = () => {
-        if (owner) {
-          if ((page.previousElementSibling as HTMLElement | null)?.dataset.wishId === owner.id) closeSubpage();
-          else openWish(owner.id);
-          return;
-        }
-        openPickList({container:page, title:'关联到心愿', searchable:true,
-          items:available.map(w => ({value:w.id,label:w.title, note:w.planned ? '想做的' : visitDate(w.visits[0])})),
-          onPick(value) {
-            const w = available.find(w => w.id === value);
-            if (!w) return;
-            const ref = {id:entry.id,createdAt:entry.createdAt};
-            const change = w.planned ? {bills:[...w.bills,ref]} : {
-              visits:w.visits.map((v,i) => i === 0 ? {...v,bills:[...v.bills,ref]} : v),
-            };
-            void updateWish(w,change).then(() => showToast('已关联，原账单保留')).catch(wishError);
-          },
-        });
+        if ((page.previousElementSibling as HTMLElement | null)?.dataset.wishId === owner.wishId) closeSubpage();
+        else openWish(owner.wishId);
       };
+      const change = document.createElement('button');
+      change.className = 'chip'; change.dataset.changeWish = '';
+      change.textContent = '更改'; change.setAttribute('aria-label','更改关联心愿');
+      change.onclick = choose;
+      host.append(change);
     },
-    error: () => { host.replaceChildren(); },
+    error: () => { host.textContent = '心愿清单暂时无法读取'; },
   });
   return () => sub.unsubscribe();
 }

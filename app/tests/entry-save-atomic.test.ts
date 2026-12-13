@@ -78,3 +78,47 @@ describe('复合记账保存原子性',()=>{
     expect(notifications).toEqual([false,false]);
   });
 });
+
+it('保存账单和心愿关系同成同败，编辑可换绑、解绑，复制不继承',async()=>{
+  const {listWishes,findWishTarget,createWish}=await import('../src/core/repo/wishRepo');
+  const first=await createWish({title:'电影节',category:'电影',note:'',who:''});
+  const to={wishId:first.id,title:first.title};
+  const {entryId}=await persistEntry({...request(),wishChange:{from:null,to}});
+  const original=(await db.entries.get(entryId))!;
+  expect(findWishTarget(await listWishes(),original)).toEqual(to);
+  const stale={from:to,to:{...to,wishId:'missing'},createdAt:original.createdAt};
+  await expect(persistEntry({...request(),editingId:entryId,entry:{...request().entry,amount:999},wishChange:stale})).rejects.toThrow();
+  expect(await db.entries.get(entryId)).toEqual(original);
+  expect(await db.lifeNotes.count()).toBe(1);
+  expect((await db.accounts.get(accountId))?.balance).toBe(8800);
+  expect(findWishTarget(await listWishes(),original)).toEqual(to);
+  const edit={editingId:entryId,entry:{...request().entry,amount:500},tagIds:[]};
+  await persistEntry(edit);
+  expect(findWishTarget(await listWishes(),original)).toEqual(to);
+  await persistEntry({...edit,wishChange:{...stale,to:{create:true,title:'想去看海'}}});
+  const next=findWishTarget(await listWishes(),original);
+  expect(next?.title).toBe('想去看海');
+  expect((await db.entries.get(entryId))?.lifeNoteId).toBe(original.lifeNoteId);
+  await persistEntry({...edit,wishChange:{...stale,from:next,to:null}});
+  expect(findWishTarget(await listWishes(),original)).toBeNull();
+  const copy=await persistEntry(request());
+  expect(findWishTarget(await listWishes(),(await db.entries.get(copy.entryId))!)).toBeNull();
+});
+
+it('关联失败时回滚新账、日记、标签、余额和退款',async()=>{
+  const {saveRefundWithContext}=await import('../src/core/repo/entrySaveRepo');
+  const {listWishes}=await import('../src/core/repo/wishRepo');
+  const wishChange={from:null,to:{wishId:'已删除',title:'过期心愿'}};
+  await expect(persistEntry({...request(),wishChange})).rejects.toThrow();
+  expect(await db.entries.count()).toBe(0);
+  expect(await db.lifeNotes.count()).toBe(0);
+  expect(await db.entryTags.count()).toBe(0);
+  expect((await db.accounts.get(accountId))?.balance).toBe(10000);
+  const originalEntryId=await addEntry(request().entry);
+  const refund={originalEntryId,accountId,occurredAt:Date.now(),amount:400};
+  await expect(saveRefundWithContext(refund,wishChange.to)).rejects.toThrow();
+  expect(await db.entries.count()).toBe(1);
+  expect((await db.accounts.get(accountId))?.balance).toBe(8800);
+  const id=await saveRefundWithContext(refund,{create:true,title:'新心愿'});
+  expect((await listWishes())[0].bills[0].id).toBe(id);
+});
