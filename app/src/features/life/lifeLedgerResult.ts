@@ -1,10 +1,11 @@
+import { ledgerSteps } from './lifeChatSession';
 import { esc } from '../../core/esc';
 import { formatFen } from '../../core/money';
 import { summarizeLedgerEntries } from '../../core/ledgerQuery';
 import { listAccounts } from '../../core/repo/accountRepo';
 import { listCategories } from '../../core/repo/categoryRepo';
 import {
-  getLifeLedgerEvidence, getLifeLedgerFollowUps, isAnnualLedgerMode, lifeLedgerCategoryShares, lifeLedgerPeriods, lifeLedgerScopeLabel,
+  getLifeLedgerEvidence, getLifeLedgerFollowUps, isAggregateLedgerMode, lifeLedgerCategoryShares, lifeLedgerPeriods, lifeLedgerScopeLabel,
   type LifeLedgerReview, type LifeLedgerScope,
 } from '../../core/repo/lifeLedgerContextRepo';
 import { entryRowText } from '../detail/entryRowText';
@@ -17,9 +18,10 @@ const signed = (fen: number) => `${fen > 0 ? '+' : ''}${currency(fen)}`;
 /** 金额和操作完全来自本机结果，模型文字不能创建按钮或改变查询。 */
 export function lifeLedgerResultHtml(review: LifeLedgerReview, messageIndex: number, busy: boolean): string {
   const summary = review.summary;
+  const steps = ledgerSteps.get(review);
   const periods = lifeLedgerPeriods(review);
-  const annual = isAnnualLedgerMode(summary.analysis?.kind);
-  const change = periods.length > 1 ? summary.analysis?.change : undefined;
+  const annual = isAggregateLedgerMode(summary.analysis?.kind);
+  const change = periods.length > 1 && !summary.scope.through ? summary.analysis?.change : undefined;
   const reasons = {
     comparable: '', 'empty-baseline': '基期没有支出或退款记录，不计算变化率',
     'zero-baseline': '基期净支出为零，不计算变化率',
@@ -42,6 +44,7 @@ export function lifeLedgerResultHtml(review: LifeLedgerReview, messageIndex: num
   return `<section class="life-ledger-result" data-ledger-result="${messageIndex}" aria-label="本机核对数据">
     <div class="life-ledger-result-head"><strong>本机核对数据</strong><small>人民币 · 本次分析时已记账数据</small></div>
     <p class="life-ledger-result-scope">${esc(lifeLedgerScopeLabel(summary.scope))}${annual ? '' : summary.analysis?.kind === 'trend' ? ' · 近 6 月' : summary.analysis?.kind === 'compare' ? ' · 对比上月' : summary.scope.period === 'recent' ? ' · 分类构成' : ' · 单月分类'}</p>
+    ${steps?.length ? `<details class="life-ledger-months" data-ledger-steps><summary>本次查账 · ${steps.length} 步</summary>${steps.map((step,i) => `<p class="life-ledger-result-scope">${i+1}. ${esc(step)}</p>`).join('')}</details>` : ''}
     ${annual ? row(summary, true) : monthly}
     ${change ? `<p class="life-ledger-change">${periods.at(-1)!.scope.month} 比 ${periods[0].scope.month}：${signed(change.expenseChangeFen)}${change.expenseChangePercent == null ? `<small>${reasons[change.reason]}</small>` : `<small>变化率 ${change.expenseChangePercent > 0 ? '+' : ''}${change.expenseChangePercent.toFixed(2)}%</small>`}</p>` : ''}
     ${annual ? `<details class="life-ledger-months" data-ledger-months><summary>逐月核对 · ${periods.length} 个月</summary>${monthly}</details>` : ''}

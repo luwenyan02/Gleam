@@ -633,7 +633,7 @@ function renderChat(host: HTMLElement, launch: Launch): void {
           photos.push(await dataUrl(attachment.blob));
         }
       }
-      const ledgerRequest = ledgerScopes.has(messageIndex) || isLifeLedgerQuestion(draft.messages[messageIndex]?.content ?? '');
+      const ledgerRequest = draft.messages[messageIndex]?.ledgerAnalysis || ledgerScopes.has(messageIndex) || isLifeLedgerQuestion(draft.messages[messageIndex]?.content ?? '');
       const ledger = ledgerRequest ? await confirmLifeLedgerAi(draft.messages[messageIndex].content, signal, {
         scope: ledgerScopes.get(messageIndex), onScopeChange: scope => ledgerScopes.set(messageIndex, scope),
       }) : undefined;
@@ -700,7 +700,7 @@ function renderChat(host: HTMLElement, launch: Launch): void {
       failedMessageIndex = task.running ? undefined : checkpoint?.messageIndex;
       failedRegenerate = checkpoint?.regenerate ?? false;
       if (!task.running && !checkpoint && task.ledgerReview) ledgerResults.set(draft.messages.length - 1, task.ledgerReview);
-      const text = task.running ? (streamedReply ? '正在回复…' : '拾光正在想…')
+      const text = task.running ? (task.agentStep || (streamedReply ? '正在回复…' : '拾光正在想…'))
         : task.saveFailed ? '回复暂存在本次运行中，请勿关闭应用；可重新打开重试保存。'
           : checkpoint?.status === 'stopped' ? '已停止，已收到的内容仍保留在本机。'
             : checkpoint ? task.error instanceof Error ? task.error.message : '回复中断，可重试。' : '';

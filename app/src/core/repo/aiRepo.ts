@@ -1,3 +1,4 @@
+import type { ToolRequest } from '../agentHarness';
 /**
  * 拾光 · AI 记账仓库（aiRepo）
  * AI 记账收件箱的数据层：OpenAI 兼容 Vision/文本识别、待确认队列（settings KV）、
@@ -97,6 +98,37 @@ export interface AiChatRequest {
   requireImageModel?: boolean;
   /** 生活记录等私密内容不得读取、记录或回显远端错误正文。 */
   privateContent?: boolean;
+}
+
+export class ToolSupportError extends Error {}
+
+/** 百炼工具调用使用单个 JSON 响应。复用 Android 原生桥，只发给本轮已确认的官方接口。 */
+export async function requestToolTurn(destination: {baseUrl:string;model:string}, input:ToolRequest): Promise<unknown> {
+  const {baseUrl,model,apiKey} = await loadConfig();
+  const endpoint = webSearchEndpoint(baseUrl,model);
+  if (!endpoint || model.trim() !== destination.model || baseUrl.trim() !== destination.baseUrl || !/^qwen4-max$/i.test(model)) {
+    throw new Error('AI 配置已变化，请重新确认发送目的地');
+  }
+  if (input.signal.aborted) throw cancelledError();
+  const res = await fetchAiStream(endpoint.replace(/\/responses$/, '/chat/completions'), {
+    method:'POST', signal:input.signal, redirect:'error',
+    headers:{'Content-Type':'application/json', Accept:'application/json', Authorization:'Bearer '+apiKey},
+    body:JSON.stringify({ model,messages:input.messages,stream:false,reasoning_effort:'low',
+      ...(input.tools.length ? {tools:input.tools,tool_choice:'auto'} : {}) }),
+  }).catch(()=>{ throw new Error('分步查账连接失败，请检查网络'); });
+  if (input.signal.aborted) throw cancelledError();
+  if (!res.ok) {
+    if (res.status === 401 || res.status === 403) throw new Error('生活 AI 配置不可用，请检查设置');
+    if ([400,404,422].includes(res.status)) throw new ToolSupportError('接口未接受工具调用');
+    throw new Error('分步分析暂时不可用，请稍后重试');
+  }
+  const payload = await res.json().catch(()=>{ throw new Error('工具响应格式无效'); });
+  if (input.signal.aborted) throw cancelledError();
+  const choice = payload?.choices?.[0];
+  if (!choice?.message || payload.error || (choice.finish_reason && !['stop','tool_calls'].includes(choice.finish_reason))) {
+    throw new Error('工具响应不完整，分析已停止');
+  }
+  return choice.message;
 }
 
 function cancelledError(): Error {

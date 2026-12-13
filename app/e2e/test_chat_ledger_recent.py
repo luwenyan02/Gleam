@@ -73,6 +73,7 @@ def run(page, width):
     expect(page.locator('[data-ledger-preview]')).to_contain_text('净支出 ¥140.00')
     expect(page.locator('.life-ledger-month')).to_be_hidden()
     expect(page.locator('.life-ledger-modes')).to_be_hidden()
+    expect(page.locator('[data-window-full]')).to_be_hidden()
     page.locator('[data-ledger-approve]:enabled').wait_for()
     assert not payloads
     capture(page, 'recent-preview', width)
@@ -80,9 +81,12 @@ def run(page, width):
     page.locator('[data-ledger-approve]').scroll_into_view_if_needed()
     for button in page.locator('.life-ledger-actions button').all():
         assert button.evaluate('''el => {
-          const rect = el.getBoundingClientRect(), scroll = el.closest('.sheet-scroll').getBoundingClientRect();
-          return rect.top >= scroll.top - 1 && rect.bottom <= scroll.bottom + 1;
-        }'''), '发送确认按钮必须可以完整滚动到可见区域'
+          const rect = el.getBoundingClientRect(), sheet = el.closest('#sheet');
+          const scroll = sheet.querySelector('.sheet-scroll').getBoundingClientRect();
+          const bounds = sheet.getBoundingClientRect();
+          return rect.top >= scroll.bottom - 1 && rect.bottom <= Math.min(bounds.bottom,innerHeight)+1
+            && rect.height >= 44 && rect.left >= 0 && rect.right <= innerWidth+1;
+        }'''), '发送和取消按钮必须固定在预览内容下方，在视口内完整可见'
     shot(page, 'approval', width)
 
     # Month and rolling range are visibly different, and nothing is sent by switching.

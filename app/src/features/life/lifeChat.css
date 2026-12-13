@@ -178,7 +178,9 @@
 /* 账本结果卡只展示本机确定性数值；AI 解读和本机证据保持独立。 */
 .life-ledger-modes{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:6px}
 .life-ledger-modes .chip{grid-column:span 2;white-space:nowrap;padding-inline:6px;min-width:44px}
-.life-ledger-modes [data-ledger-analysis="year"],.life-ledger-modes [data-ledger-analysis="rollingYear"]{grid-column:span 3}
+.life-ledger-modes .chip{font-size:13px;padding-inline:3px}
+.life-ledger-review [hidden]{display:none}
+.life-ledger-actions{padding-top:8px}
 .life-ledger-preview:has(.life-ledger-year-preview){padding:12px 14px 2px;white-space:normal}
 .life-ledger-year-preview p{white-space:pre-wrap;margin:0}
 .life-ledger-year-preview small{display:block;color:var(--muted);font-size:13px;margin:4px 0}
@@ -206,3 +208,7 @@
 .chat-fragments svg{width:16px;height:16px;color:var(--primary)}
 .life-chat:has(.voice-dock-open) .chat-fragments{display:none}
 .chat-welcome .chat-auto-note{margin-top:14px;line-height:1.65;text-wrap:pretty}
+
+.life-ledger-window:not([hidden]){display:flex;gap:8px;align-items:center;justify-content:space-between;flex-wrap:wrap}
+.life-ledger-window .lc-check{margin:0;min-height:44px}
+.life-ledger-review [data-agent-info]{color:var(--fg)}

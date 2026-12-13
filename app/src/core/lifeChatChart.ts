@@ -1,5 +1,5 @@
 import { validateChatChart, type ChatChart } from './chatChart';
-import { isAnnualLedgerMode, lifeLedgerCategoryShares, lifeLedgerPeriods, lifeLedgerScopeLabel, type LifeLedgerReview } from './repo/lifeLedgerContextRepo';
+import { isAggregateLedgerMode, lifeLedgerCategoryShares, lifeLedgerPeriods, lifeLedgerScopeLabel, type LifeLedgerReview } from './repo/lifeLedgerContextRepo';
 
 export function isChatChartQuestion(question: string): boolean {
   return /图表|柱状图|条形图|折线图|饼图|环形图|(?:画|绘制|生成|做|转成).{0,40}图/.test(question);
@@ -14,7 +14,7 @@ export function ledgerChatChart(review: LifeLedgerReview): ChatChart | undefined
 function ledgerChart(review: LifeLedgerReview): ChatChart {
   const periods = lifeLedgerPeriods(review);
   const summary = review.summary;
-  const annual = isAnnualLedgerMode(summary.analysis?.kind);
+  const annual = isAggregateLedgerMode(summary.analysis?.kind);
   // 年度分类图取整段合计，逐月图才按各月绘制，不把合计误作最后一个月。
   const categoriesRequested = /饼图|环形图|分类|占比|构成|分布/.test(review.question)
     && !/收支|收入|各月|每月|逐月|月度|走势|趋势/.test(review.question);

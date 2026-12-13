@@ -9,7 +9,7 @@ import { dayKey } from './entryRepo';
 import { getSetting } from './settingsRepo';
 import { ledgerEntriesInRange, monthRange } from './statsRepo';
 
-type Analysis = 'compare' | 'trend' | 'year' | 'rollingYear';
+type Analysis = 'compare' | 'trend' | 'year' | 'rollingYear' | 'window';
 
 export interface LifeLedgerScope {
   month: string;
@@ -19,6 +19,9 @@ export interface LifeLedgerScope {
   endDate?: string;
   /** year 从自然年一月起，rollingYear 取近十二个自然月。month 始终表示截止月。 */
   analysis?: Analysis;
+  /** 连续自然月窗口。through 存放未完月的本地截止日，重试时不随今天滑动。 */
+  months?: number;
+  through?: string;
 }
 
 export interface LifeLedgerSummary {
@@ -34,7 +37,7 @@ export interface LifeLedgerSummary {
     kind: Analysis;
     /** 按时间正序，各周期自身不再嵌套 analysis。 */
     periods: LifeLedgerSummary[];
-    change: { expenseChangeFen: number; expenseChangePercent: number | null; reason: 'comparable' | 'empty-baseline' | 'zero-baseline' | 'negative-baseline' | 'negative-current' | 'unsafe-percentage' };
+    change?: { expenseChangeFen: number; expenseChangePercent: number | null; reason: 'comparable' | 'empty-baseline' | 'zero-baseline' | 'negative-baseline' | 'negative-current' | 'unsafe-percentage' };
   };
 }
 
@@ -42,6 +45,15 @@ export interface LifeLedgerReview { question: string; summary: LifeLedgerSummary
 type Destination = { baseUrl: string; model: string };
 /** 只存在于当前页面内存；不能从草稿/备份恢复，也不能复用于重试。 */
 export interface LifeLedgerGrant { readonly kind: 'life-ledger-once' }
+const toolReviews = new WeakMap<LifeLedgerReview,Destination>();
+export const hasLedgerToolPermission = (review: LifeLedgerReview) => toolReviews.has(review);
+export function consumeLedgerToolPermission(review: LifeLedgerReview, destination: Destination): void {
+  const allowed = toolReviews.get(review);
+  toolReviews.delete(review);
+  if (!allowed || allowed.baseUrl !== destination.baseUrl || allowed.model !== destination.model) {
+    throw new Error('分步查账需要重新确认本轮授权');
+  }
+}
 const grants = new WeakMap<LifeLedgerGrant, { review: LifeLedgerReview; destination: Destination }>();
 interface PeriodSnapshot {
   summary: LifeLedgerSummary;
@@ -61,8 +73,8 @@ const ROLLING_YEAR = /(?:最近|近|过去|这)\s*(?:12|十二)\s*个?\s*月|(?:
 const MONTH_NAMES = ['一', '二', '三', '四', '五', '六', '七', '八', '九', '十', '十一', '十二'];
 const CALENDAR_YEAR = /今年|本年|全年|这(?:一|1)?整?年|去年|上(?:一|1)?年|前年|年度|\d{4}\s*年/;
 
-export function isAnnualLedgerMode(mode?: Analysis): mode is 'year' | 'rollingYear' {
-  return mode === 'year' || mode === 'rollingYear';
+export function isAggregateLedgerMode(mode?: Analysis): mode is 'year' | 'rollingYear' | 'window' {
+  return mode === 'window' || mode === 'year' || mode === 'rollingYear';
 }
 
 export function recentLifeLedgerScope(now = Date.now(), includeIncome = false): LifeLedgerScope {
@@ -71,6 +83,7 @@ export function recentLifeLedgerScope(now = Date.now(), includeIncome = false): 
 }
 
 export function lifeLedgerScopeLabel(scope: LifeLedgerScope): string {
+  if (scope.analysis === 'window') return '截至 ' + (scope.through || scope.month) + ' 的近 ' + scope.months + ' 个月';
   if (scope.analysis === 'year') {
     const [year, month] = scope.month.split('-').map(Number);
     return year + ' 年' + (month === 12 ? '全年' : month === 1 ? ' 1 月' : ' 1 至 ' + month + ' 月');
@@ -87,8 +100,22 @@ function recentRange(endDate: string) {
   return { from: new Date(year, month - 1, day - 29).getTime(), to: new Date(year, month - 1, day + 1).getTime() };
 }
 
-const LEDGER_VERB = /^(?:分析|总结|整理|分类|分一下|读取|调取|对比|比较|统计|汇总|查询|查看|查查|查一下|查下|看看|看一下|看下|算算|算一下|算下|计算|盘点|回顾)/;
-const LEDGER_SUBJECT = /消费|支出|收入|收支|账单|账本|记账(?:数据|记录)|花(?:了|掉)?多少|花销|开销|开支|花费|花的钱/;
+const WINDOW = /(?:最近|过去|近|这|前面)\s*(?:的|这)?\s*(\d+|[一二三四五六七八九十两]+)\s*个?\s*(完整的?|自然)?\s*月/;
+function monthWindow(text: string) {
+  const match = WINDOW.exec(text);
+  if (!match) return;
+  const count = Number(match[1]) || MONTH_NAMES.indexOf(match[1].replace('两','二')) + 1;
+  return { count, complete: !!match[2]?.startsWith('完整'), expression: match[0] };
+}
+
+export function windowScope(month: string, months: number, includeIncome: boolean, clock = Date.now()): LifeLedgerScope {
+  const today = dayKey(clock);
+  const partial = today.startsWith(month + '-') && recentRange(today).to < monthRange(month).to;
+  return {month, months, analysis:'window', period:'calendar', includeIncome, ...(partial ? {through:today} : {})};
+}
+
+const LEDGER_VERB = /^(?:复盘|梳理|分析|总结|整理|分类|分一下|读取|调取|对比|比较|统计|汇总|查询|查看|查查|查一下|查下|看看|看一下|看下|算算|算一下|算下|计算|盘点|回顾)/;
+const LEDGER_SUBJECT = /财务(?:状况|情况|表现|数据|收支|健康|分析)?|钱(?:都|主要)?花(?:在|到|去|哪)|消费|支出|收入|收支|账单|账本|记账(?:数据|记录)|花(?:了|掉)?多少|花销|开销|开支|花费|花的钱/;
 
 /** 现有年度模式只能表示从一月至指定月。null 表示明确要求了不支持的区间。 */
 function annualRange(text: string) {
@@ -147,9 +174,18 @@ export function isLifeLedgerQuestion(question: string): boolean {
   if (/消费(?:市场|水平指数|价格|指数|者|潜力|能力|习惯是如何形成)|公司|企业|行业|社会|全国|中国|我国|居民|家庭|人均|年轻人|大学生/.test(text)
     || /别人|朋友|同事|同学|父母|老婆|老公|孩子|老板|客户|(?:^|[^其])[他她它]/.test(text)
     || /计划|规划|预测|预计|明年|下(?:一)?年|假设|如果|示例|举例|(?:不要|别)(?:读取|分析|查询)/.test(text)) return false;
+  if (/不要(?:查|看|用)|不用查|不(?:要|允许)访问|禁止读取|别(?:查|看|用)|怎么分析|如何分析/.test(text)) return false;
+  const window = monthWindow(text);
   const subject = LEDGER_SUBJECT.test(text);
+  if (window && window.count !== 1 && !CALENDAR_YEAR.test(text) && subject) {
+    const rest = request.replace(LEDGER_VERB,'').replace(window.expression,'')
+      .replace(/截至\s*\d{4}-(?:0[1-9]|1[0-2])\s*(自然|财务)月/,'').split(LEDGER_SUBJECT,1)[0];
+    if (rest.replace(/一下|下|一遍|个人|本人|自己|我的?|的|请|每月|按月|一共|总共|累计|具体|财务月|支出|画|成|图|把|将|趋势|收入|统计|消费|汇总|分析|并|对比|,|\s/g,'')) return false;
+    if (/^(?:把|将|画|生成|做|展示|显示)/.test(request) && /图/.test(text)) return true;
+    if (LEDGER_VERB.test(request) || /多少|几笔|哪些|如何|怎么样|花[在到去]?哪|(?:财务|消费|收支|开销|支出|收入|花销|账单)(?:情况|状况|分析|明细|趋势)?[？?。!！]*$/.test(text)) return true;
+  }
   const annual = ROLLING_YEAR.test(text) || CALENDAR_YEAR.test(text);
-  const anchor = annual || RECENT_MONTH.test(text) || /我的|本人|自己的|账本|账单|记账(?:数据|记录)|本月|这(?:个)?月|上(?:个)?月|财务月|月度|近[6六]个?月|最近[6六]个?月|\d{1,4}(?:年|月)|\d{4}-\d{2}/.test(text);
+  const anchor = !!window || annual || RECENT_MONTH.test(text) || /我的|本人|自己的|账本|账单|记账(?:数据|记录)|本月|这(?:个)?月|上(?:个)?月|财务月|月度|近[6六]个?月|最近[6六]个?月|\d{1,4}(?:年|月)|\d{4}-\d{2}/.test(text);
   if (!subject || !anchor) return false;
   if (annual) {
     const range = annualRange(request);
@@ -168,7 +204,25 @@ export function isLifeLedgerQuestion(question: string): boolean {
 
 /** 建议只是选择器初值，发送前始终展示并允许改选月份。 */
 export async function suggestLifeLedgerScope(question: string, now = Date.now()): Promise<LifeLedgerScope> {
-  const text = question.normalize('NFKC').replace(/(十一|十二|[一二三四五六七八九十])\s*月/g,
+  const raw = question.normalize('NFKC');
+  const window = monthWindow(raw);
+  if (window && !CALENDAR_YEAR.test(raw)) {
+    const {count,complete} = window;
+    if (!count || count > 12 || (count === 1 && complete)) {
+      if (count === 1 && complete) return { month:shiftMonthKey(dayKey(now).slice(0,7),-1),period:'calendar',includeIncome:incomeRequested(raw) };
+      throw new Error('请在 1 至 12 个月内选择分析范围');
+    }
+    // 保留已有近30天、近6个月趋势和近12个月的含义。
+    if (!complete && count === 1 && !window.expression.startsWith('这')) return recentLifeLedgerScope(now,incomeRequested(raw));
+    if (!complete && count === 12 && !ROLLING_YEAR.test(raw)) {
+      return {month:dayKey(now).slice(0,7),period:'calendar',analysis:'rollingYear',includeIncome:incomeRequested(raw)};
+    }
+    if (complete || ![1,6,12].includes(count) || (count === 6 && !/近[6六]个?月/.test(raw))) {
+      const month = dayKey(now).slice(0,7);
+      return windowScope(complete ? shiftMonthKey(month,-1) : month,count,incomeRequested(raw),now);
+    }
+  }
+  const text = raw.replace(/(十一|十二|[一二三四五六七八九十])\s*月/g,
     (_, name: string) => String(MONTH_NAMES.indexOf(name) + 1) + '月');
   const includeIncome = incomeRequested(text);
   if (RECENT_MONTH.test(text)) return recentLifeLedgerScope(now, includeIncome);
@@ -305,18 +359,19 @@ function validReviewMonth(month: string): boolean {
 
 // 年度只查一次数据，按事件的真实归属月份拆分。年度分类从原始条目计算，不能相加逐月已经合并的“其他分类”。
 async function annualSnapshots(scope: LifeLedgerScope, asIncome: boolean, categories: Category[]) {
-  const first = scope.analysis === 'year' ? scope.month.slice(0, 4) + '-01' : shiftMonthKey(scope.month, -11).padStart(7, '0');
+  const length = scope.analysis === 'year' ? Number(scope.month.slice(5)) : scope.months ?? 12;
+  const first = shiftMonthKey(scope.month, 1-length).padStart(7,'0');
   if (!validReviewMonth(first)) throw new Error('请选择有效的账本范围');
-  const range = { from: monthRange(first).from, to: monthRange(scope.month).to };
+  const range = { from: monthRange(first).from, to: scope.through ? recentRange(scope.through).to : monthRange(scope.month).to };
   const items = (await ledgerEntriesInRange(range.from, range.to, asIncome))
     .filter(item => item.type === 'expense' || (scope.includeIncome && item.type === 'income'));
   const total = summarizePeriod(scope, asIncome, categories, range, items);
   total.summary.scope = scope;
   const periods: PeriodSnapshot[] = [];
-  const length = scope.analysis === 'year' ? Number(scope.month.slice(5)) : 12;
   for (let i = 0; i < length; i++) {
     const month = shiftMonthKey(first, i).padStart(7, '0');
     const dates = monthRange(month);
+    dates.to = Math.min(dates.to, range.to);
     const rows = items.filter(item => item.occurredAt >= dates.from && item.occurredAt < dates.to);
     periods.push(summarizePeriod({ ...scope, month }, asIncome, categories, dates, rows, false));
   }
@@ -326,13 +381,17 @@ async function annualSnapshots(scope: LifeLedgerScope, asIncome: boolean, catego
 /** 只在本机按已选的固定周期聚合，不读取账户余额、标签、凭证或生活记录。 */
 export async function getLifeLedgerReview(question: string, scope: LifeLedgerScope): Promise<LifeLedgerReview> {
   if (!question.trim() || question.length > 8000) throw new Error('请先填写 8000 字以内的问题');
-  const annual = isAnnualLedgerMode(scope.analysis);
+  const annual = isAggregateLedgerMode(scope.analysis);
+  if (scope.analysis === 'window' ? !Number.isSafeInteger(scope.months) || scope.months! < 2 || scope.months! > 12
+      || (scope.through !== undefined && (typeof scope.through !== 'string' || scope.through.slice(0,7) !== scope.month))
+      : scope.months !== undefined || scope.through !== undefined) throw new Error('请选择有效的账本范围');
   if (!validReviewMonth(scope.month) || (annual && scope.period !== 'calendar') || !['calendar', 'accounting', 'recent'].includes(scope.period)
     || (scope.period === 'recent' ? typeof scope.endDate !== 'string' || scope.endDate.slice(0, 7) !== scope.month || scope.analysis !== undefined : scope.endDate !== undefined)
     || typeof scope.includeIncome !== 'boolean' || (scope.analysis !== undefined && scope.analysis !== 'compare' && scope.analysis !== 'trend' && !annual)) {
     throw new Error('请选择有效的账本范围');
   }
   const selectedScope = { month: scope.month, period: scope.period, includeIncome: scope.includeIncome,
+    ...(scope.months ? {months:scope.months} : {}), ...(scope.through ? {through:scope.through} : {}),
     ...(scope.endDate ? { endDate: scope.endDate } : {}), ...(scope.analysis ? { analysis: scope.analysis } : {}) };
   // 同一只读事务固定账目、分类和设置，防止多周期读取期间混合不同版本。
   return db.transaction('r', db.entries, db.categories, db.settings, async () => {
@@ -355,7 +414,8 @@ export async function getLifeLedgerReview(question: string, scope: LifeLedgerSco
     const selected = periods[periods.length - 1].summary;
     const base = total?.summary ?? selected;
     const summary: LifeLedgerSummary = selectedScope.analysis ? { ...base, scope: selectedScope, analysis: {
-      kind: selectedScope.analysis, periods: periods.map(period => period.summary), change: periodChange(periods[0].summary, selected),
+      kind: selectedScope.analysis, periods: periods.map(period => period.summary),
+      ...(!selectedScope.through ? { change: periodChange(periods[0].summary, selected) } : {}),
     } } : selected;
     categoryShareEligibility.set(summary, categoryShareEligibility.get(base) === true);
     const review = { question, summary };
@@ -452,8 +512,8 @@ function periodReviewLines(s: LifeLedgerSummary): string[] {
 export function lifeLedgerReviewText(review: LifeLedgerReview): string {
   const analysis = review.summary.analysis;
   const periods = lifeLedgerPeriods(review);
-  const annual = isAnnualLedgerMode(analysis?.kind);
-  const titles = { compare: '与上月对比', trend: '近6个月趋势', year: '自然年汇总', rollingYear: '近12个月汇总' };
+  const annual = isAggregateLedgerMode(analysis?.kind);
+  const titles = { window:'近 ' + review.summary.scope.months + ' 个月汇总', compare: '与上月对比', trend: '近6个月趋势', year: '自然年汇总', rollingYear: '近12个月汇总' };
   const reasonText = { 'empty-baseline': '基期没有支出账单', 'zero-baseline': '基期净支出为零',
     'negative-baseline': '基期净支出为负', 'negative-current': '所选月净支出为负', 'unsafe-percentage': '变化比例超出安全精度', comparable: '' };
   return [
@@ -461,7 +521,8 @@ export function lifeLedgerReviewText(review: LifeLedgerReview): string {
     ...(analysis ? [`分析：${titles[analysis.kind]}；以下为全部发送周期`] : []),
     ...(annual ? [...periodReviewLines(review.summary), '逐月汇总'] : []),
     ...periods.flatMap(periodReviewLines),
-    ...(analysis && periods.length > 1 ? [`${periods.at(-1)!.scope.month} 较 ${periods[0].scope.month} 净支出变化 ¥${formatFen(analysis.change.expenseChangeFen)}`,
+    ...(review.summary.scope.through ? ['截止月尚未结束，不与完整月份直接比较。'] : []),
+    ...(analysis?.change && periods.length > 1 ? [`${periods.at(-1)!.scope.month} 较 ${periods[0].scope.month} 净支出变化 ¥${formatFen(analysis.change.expenseChangeFen)}`,
       analysis.change.expenseChangePercent === null ? `${reasonText[analysis.change.reason]}，不计算变化百分比`
         : `净支出变化 ${analysis.change.expenseChangePercent}%`] : []),
     '转账和借贷不计收支；回收站账单不参与统计。',
@@ -471,7 +532,7 @@ export function lifeLedgerReviewText(review: LifeLedgerReview): string {
 }
 
 /** 仅在用户点击「同意并发送」之后调用。 */
-export function approveLifeLedgerReview(review: LifeLedgerReview, destination: Destination): LifeLedgerGrant {
+export function approveLifeLedgerReview(review: LifeLedgerReview, destination: Destination, options?: {agent:boolean}): LifeLedgerGrant {
   const grant: LifeLedgerGrant = Object.freeze({ kind: 'life-ledger-once' });
   const approved = structuredClone(review);
   const snapshot = snapshots.get(review);
@@ -481,6 +542,7 @@ export function approveLifeLedgerReview(review: LifeLedgerReview, destination: D
     lifeLedgerPeriods(approved).forEach((period, index) => categoryShareEligibility.set(period, categoryShareEligibility.get(originalPeriods[index]) === true));
     categoryShareEligibility.set(approved.summary, categoryShareEligibility.get(review.summary) === true);
   }
+  if (options?.agent && snapshot) toolReviews.set(approved,{ ...destination });
   grants.set(grant, { review: approved, destination: { ...destination } });
   return grant;
 }

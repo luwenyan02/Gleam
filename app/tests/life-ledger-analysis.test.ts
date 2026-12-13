@@ -88,15 +88,15 @@ describe('bounded local comparison and trend', () => {
   ] as const)('suppresses misleading percent for %s', async (reason, previous, current) => {
     await db.entries.bulkPut([...previous, ...current]);
     const review = await getLifeLedgerReview(question, { ...scope, analysis: 'compare' });
-    expect(review.summary.analysis?.change.reason).toBe(reason); expect(review.summary.analysis?.change.expenseChangePercent).toBeNull();
+    expect(review.summary.analysis?.change?.reason).toBe(reason); expect(review.summary.analysis?.change?.expenseChangePercent).toBeNull();
     expect(lifeLedgerReviewText(review)).toContain('不计算变化百分比');
   });
 
   it('rounds positive and negative percentages to two decimals', async () => {
     await db.entries.bulkPut([entry(1, { amount: 3, occurredAt: at(8) }), entry(2, { amount: 4 })]);
-    expect((await getLifeLedgerReview(question, { ...scope, analysis: 'compare' })).summary.analysis?.change.expenseChangePercent).toBe(33.33);
+    expect((await getLifeLedgerReview(question, { ...scope, analysis: 'compare' })).summary.analysis?.change?.expenseChangePercent).toBe(33.33);
     await db.entries.update(2, { amount: 2 });
-    expect((await getLifeLedgerReview(question, { ...scope, analysis: 'compare' })).summary.analysis?.change.expenseChangePercent).toBe(-33.33);
+    expect((await getLifeLedgerReview(question, { ...scope, analysis: 'compare' })).summary.analysis?.change?.expenseChangePercent).toBe(-33.33);
   });
 
   it.each([

@@ -127,7 +127,7 @@ describe('年度核算与本机证据', () => {
     expect(review.summary.categories).toEqual([{ name: '餐饮', expenseFen: 9000, count: 3 }, { name: '交通', expenseFen: 5000, count: 1 }]);
     expect(lifeLedgerPeriods(review).map(p => p.totals.expenseFen)).toEqual([10000,0,0,0,0,0,0,0,4000]);
     expect(lifeLedgerReviewCount(review)).toBe(4);
-    expect(review.summary.analysis?.change.expenseChangeFen).toBe(-6000);
+    expect(review.summary.analysis?.change?.expenseChangeFen).toBe(-6000);
     expect(lifeLedgerReviewText(review)).toContain('净支出 ¥140.00');
     expect(lifeLedgerReviewText(review)).not.toContain('近6个月');
     expect(JSON.stringify(review)).not.toMatch(/不发送|categoryId|accountId|reimbursedAt|"income":/);

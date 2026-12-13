@@ -11,6 +11,8 @@ import { parseChatChartResponse } from '../../core/chatChart';
 import { isChatChartQuestion, ledgerChatChart } from '../../core/lifeChatChart';
 import { copyLifeDraft, lifeDraftPhotos } from '../../core/lifeDraftPhotos';
 
+// 只标记当前页面中已完成的本机读取，无原始参数或模型思考内容，刷新后随核对卡一起释放。
+export const ledgerSteps = new WeakMap<LifeLedgerReview, string[]>();
 export const unsavedChatDrafts = new Map<string, LifeDraft>();
 interface DraftWrite {
   copy: LifeDraft;
@@ -82,6 +84,7 @@ export interface ChatReply {
   error?: unknown;
   saveFailed: boolean;
   captureFeedback?: string;
+  agentStep?: string;
   ledgerReview?: LifeLedgerReview;
   done: Promise<void>;
   stop(): void;
@@ -148,6 +151,16 @@ export function startChatReply(
           .filter((message, index) => index === messageIndex || !message.unanswered)),
         photos: options.photos, ledgerGrant: options.ledgerGrant, expectedDestination: options.expectedDestination,
         signal, noteId: draft.noteId, sourceUpdatedAt: draft.sourceUpdatedAt,
+        onAgentStep: step => {
+          if (signal.aborted || !reply.running) return;
+          reply.agentStep = '正在' + step + '…';
+          if (options.ledgerReview) {
+            const steps = ledgerSteps.get(options.ledgerReview) ?? [];
+            steps.push(step);
+            ledgerSteps.set(options.ledgerReview,steps);
+          }
+          notify();
+        },
         onSearch: search => {
           if (signal.aborted || !reply.running) return;
           draft.chatReply!.search = structuredClone(search);
