@@ -3,7 +3,7 @@ import { formatFenCny } from '../../core/money';
 import { evidenceLimitMessage, evidencePreview, type Decision, type EvidencePreview, type QueryAudit } from '../../core/ledgerEvidence';
 import type { AnalysisMode, LedgerPlan } from '../../core/ledgerPlan';
 import type { QueryResult } from '../../core/repo/ledgerExecutor';
-import { approveQuery, checkEvidence, localSummary, type QueryReview, type QueryGrant } from '../../core/repo/ledgerPlanner';
+import { approveQuery, checkEvidence, hasQueryData, localSummary, type QueryReview, type QueryGrant } from '../../core/repo/ledgerPlanner';
 import type { LifeChatMessage } from '../../core/types';
 import { openEntryDetail } from '../detail/entrySwipe';
 import { closeSheet, openSheet } from '../shell/sheet';
@@ -23,6 +23,7 @@ function scope(q:LedgerPlan){
   if(q.maxFen!=null) conditions.push('至多 '+formatFenCny(q.maxFen));
   if(q.groupBy!=='none') conditions.push('按'+groups[q.groupBy]+'分组');
   if(q.offset||q.limit||q.order!=='newest') conditions.push(orders[q.order]+(q.offset?'排除前 '+q.offset+' 笔':'')+(q.limit?'取前 '+q.limit+' 笔':''));
+  if(q.records) return [dates,...conditions].join(' · ');
   return [dates,q.types.map(t=>kinds[t]).join('、'),...conditions].join(' · ');
 }
 
@@ -31,14 +32,16 @@ function breakdown(q:LedgerPlan,result:QueryResult){
   if(!rows?.length) return '';
   return `<details class="life-ledger-months"><summary>按${groups[q.groupBy]}查看 · ${rows.length} 组</summary>${rows.map(g=>{
     const label=result.labels[g.key];
-    const parts=[g.count+' 笔'];
-    if(q.types.includes('expense')) parts.push('净支出 '+formatFenCny(g.expenseFen));
-    if(q.types.includes('income')) parts.push('收入 '+formatFenCny(g.incomeFen));
-    if(q.types.includes('transfer')) parts.push('转账 '+formatFenCny(g.transferFen));
+    const days=g.recordDays;
+    const parts=days?['账单 '+g.count+' 笔']: [g.count+' 笔'];
+    if(q.types.includes('expense')&&(!days||g.expenseFen||g.refundCount)) parts.push('净支出 '+formatFenCny(g.expenseFen));
+    if(q.types.includes('income')&&(!days||g.incomeFen)) parts.push('收入 '+formatFenCny(g.incomeFen));
+    if(q.types.includes('transfer')&&(!days||g.transferFen)) parts.push('转账 '+formatFenCny(g.transferFen));
     if(g.loanFen!=null) parts.push('借贷 '+formatFenCny(g.loanFen));
     if(g.refundCount) parts.push('退款 '+formatFenCny(g.refundFen));
     if(g.reimbursementFen!=null) parts.push('报销 '+formatFenCny(g.reimbursementFen));
-    return `<p>${esc(label===g.key?label:g.key+' · '+label)}<small>${esc(parts.join(' · '))}</small></p>`;
+    const sources=days?`<small>记账 ${days.ledger} 天 · 打卡 ${days.habit} 天 · 日记提及 ${days.diary} 天</small>`:'';
+    return `<p>${esc(label===g.key?label:g.key+' · '+label)}<small>${esc(parts.join(' · '))}</small>${sources}</p>`;
   }).join('')}${groupCount!>rows.length?`<small>共 ${groupCount} 组，仅展示 ${rows.length} 组，合计包含所有组。</small>`:''}</details>`;
 }
 
@@ -58,7 +61,10 @@ function readablePreview(review:QueryReview,batches:EvidencePreview['batches']){
 
 export async function confirmQuery(review:QueryReview,signal:AbortSignal):Promise<QueryGrant|false>{
   if(signal.aborted) return false;
-  if(!review.results.some(r=>r.totalRows)) return approveQuery(review,false);
+  if(!review.results.some(hasQueryData)) return approveQuery(review,false);
+  const records=review.plans.some(q=>q.records);
+  const title=review.reused?'核对上次查询':records?'拾光记录':'本机查账结果';
+  const bills=review.results.some(r=>r.totalRows);
   if(!document.getElementById('sheet')) return false;
   let mode=review.suggested;
   const send=await new Promise<boolean|null>(resolve=>{
@@ -72,10 +78,10 @@ export async function confirmQuery(review:QueryReview,signal:AbortSignal):Promis
     };
     const abort=()=>finish(null);
     signal.addEventListener('abort',abort,{once:true});
-    openSheet({ariaLabel:'本机查账结果',onClose:()=>finish(null,false),render(el){
-      el.innerHTML=`<div class="sheet-head"><h3>${review.reused?'核对上次查询':'本机查账结果'}</h3><button class="icon-btn" data-query-close aria-label="关闭查账结果">×</button></div>
+    openSheet({ariaLabel:title,onClose:()=>finish(null,false),render(el){
+      el.innerHTML=`<div class="sheet-head"><h3>${title}</h3><button class="icon-btn" data-query-close aria-label="关闭查账结果">×</button></div>
         <div class="sheet-scroll life-ledger-review">
-          <div class="life-ledger-period" role="group" aria-label="分析方式">
+          <div class="life-ledger-period" role="group" aria-label="分析方式" ${bills?'':'hidden'}>
             <button class="chip" data-query-mode="summary">仅汇总</button>
             <button class="chip" data-query-mode="audit">复核匹配</button>
             <button class="chip" data-query-mode="detail">逐笔分析</button>
@@ -115,9 +121,10 @@ export async function confirmQuery(review:QueryReview,signal:AbortSignal):Promis
         const raw=esc(bodies.map(b=>JSON.stringify(JSON.parse(b),null,2)).join('\n\n'));
         content.innerHTML=mode==='summary'?`<p>${raw}</p>`:readablePreview(review,batches)
           +`<details><summary>查看完整请求数据</summary><p>${raw}</p></details>`;
-        info.textContent=mode==='summary'?'同意后仅发送问题、筛选条件和汇总。选「只看结果」可在本机查看原账单。'
+        info.textContent=mode==='summary'?(records?'同意后发送问题、条件、账单汇总及打卡和日记提及天数。习惯名和日记原文留在本机。':'同意后仅发送问题、筛选条件和汇总。选「只看结果」可在本机查看原账单。')
           :mode==='audit'?'复核 '+size+' 条记录，分 '+bodies.length+' 次发送相关提问、类型、分类、商家、命中词及命中的备注或标签片段。不附逐笔日期和金额，复核只做试算。'
-          :'同意后会发送相关提问、条件、汇总和 '+size+' 条明细，包括日期、金额、类型、分类、商家和命中片段。请核对可能涉及隐私的内容。';
+          :'同意后会发送相关提问、条件、汇总和 '+size+' 条账单明细，包括日期、金额、类型、分类、商家和命中片段。请核对可能涉及隐私的内容。';
+        if(records && mode==='detail') info.textContent+='汇总含打卡和日记提及天数。';
       };
       for(const button of buttons) button.onclick=()=>{mode=button.dataset.queryMode as AnalysisMode;refresh();};
       refresh();
@@ -162,13 +169,14 @@ export function queryResultsHtml(message:LifeChatMessage,index:number,disabled:b
   return review.results.map((r,i)=>{
     const q=review.plans[i],audit=review.audit?.[i];
     const action=latest && i===review.results.length-1 && review.results.some(x=>x.totalRows>0) && !audit;
-    const title=review.results.length>1?'第 '+(i+1)+' 组':audit?'复核结果':'本机查询';
+    const title=review.results.length>1?'第 '+(i+1)+' 组':audit?'账单复核结果':q.records?'拾光记录':'本机查询';
+    const heading=q.records&&!audit?title:title+' · '+r.totalRows+' 条记录';
     return `<section class="life-ledger-result" data-query-results="${index}" data-query-group="${i}" ${audit?'data-query-audit':''}>
-      <div class="life-ledger-result-head"><strong>${title} · ${r.totalRows} 条记录</strong>
+      <div class="life-ledger-result-head"><strong>${heading}</strong>
       ${action?`<button class="chip" data-audit-previous ${disabled?'disabled':''}>复核匹配</button>`:''}</div>
       <small>${audit?'仅作试算，原账单未改动':review.sentMode==='detail'?'本轮已授权逐笔分析':review.sentMode==='audit'?'本轮已授权发送匹配线索':'明细仅本机可见'}</small>
       ${audit?auditGroups(r,audit,disabled):`<div class="life-ledger-result-scope">${esc(scope(q))}</div>
-      ${r.totalRows && !message.content.includes(localSummary(q,r))?`<p>${esc(localSummary(q,r))}</p>`:''}
+      ${hasQueryData(r) && !message.content.includes(localSummary(q,r))?`<p>${esc(localSummary(q,r))}</p>`:''}
       ${breakdown(q,r)}${evidence(r,0,disabled)}`}</section>`;
   }).join('');
 }
