@@ -1,0 +1,207 @@
+import { db } from '../db';
+import { runReadTool } from '../agentHarness';
+import { LOAN_KIND_META, type Entry } from '../types';
+import { typeName } from '../entryAmount';
+import { ledgerItems, type LedgerItem } from '../ledgerEvents';
+import { summarizeLedgerEntries } from '../ledgerQuery';
+import type { LedgerPlan } from '../ledgerPlan';
+import { dayKey } from './entryRepo';
+import { getSetting } from './settingsRepo';
+
+const maxRows=50_000;
+const maxEvidence=100;
+const maxGroups=24;
+type Kind=LedgerPlan['types'][number];
+const kind=(e:LedgerItem):Kind=>e.kind==='reimbursement'?'reimbursement':e.refundFlag?'refund':e.type;
+const normalize=(s:string)=>s.normalize('NFKC').toLocaleLowerCase('zh-CN').replace(/\s+/g,'');
+function safe(value:number){
+  if (!Number.isSafeInteger(value)) throw new Error('金额超出计算范围，请缩小查询范围');
+  return value;
+}
+function range(q:LedgerPlan){
+  const end=new Date(q.to+'T00:00:00');
+  end.setDate(end.getDate()+1);
+  return {from:q.from==='all'?Number.MIN_SAFE_INTEGER:+new Date(q.from+'T00:00:00'),to:+end};
+}
+function inRange(e:Entry,r:ReturnType<typeof range>){
+  return e.occurredAt>=r.from && e.occurredAt<r.to;
+}
+
+async function readEntries(plans:LedgerPlan[],income:boolean,signal?:AbortSignal){
+  const periods=plans.map(range).sort((a,b)=>a.from-b.from);
+  const ranges:typeof periods=[];
+  for (const r of periods){
+    const last=ranges.at(-1);
+    if (last && last.to>=r.from) last.to=Math.max(last.to,r.to);
+    else ranges.push(r);
+  }
+  const rows=new Map<number,Entry>();
+  const tooMany=()=>{throw new Error('查询范围超过 5 万笔，请分时段查询');};
+  for (const {from,to} of ranges){
+    signal?.throwIfAborted();
+    const records=db.entries.where('[deletedAt+occurredAt]').between([0,from],[0,to],true,false);
+    if (rows.size+await records.count()>maxRows) tooMany();
+    for (const e of await records.toArray()) rows.set(e.id,e);
+  }
+  // 到账日期可能在范围内，而原支出不在。按原账单 ID 去重后才展开到账事件。
+  const received=plans.some(q=>q.types.includes('reimbursement') || (income&&q.types.includes('income')));
+  if (received){
+    const paid=db.entries.where('reimburseStatus').equals('done').filter(e=>e.deletedAt===0
+      && e.reimbursedAt!=null && ranges.some(r=>e.reimbursedAt!>=r.from && e.reimbursedAt!<r.to));
+    for(const e of await paid.limit(maxRows+1).toArray()) rows.set(e.id,e);
+    if (rows.size>maxRows) tooMany();
+  }
+  return ledgerItems([...rows.values()],received).map(e=>{
+    // 导入的负数支出是冲回。只在当前只读视图统一为正额退款，保留原始账单。
+    if(e.type==='expense' && e.amount<0 && e.sourceAdjustment) return {...e,amount:-e.amount,refundFlag:true};
+    return e;
+  });
+}
+
+async function indexNames(rows:LedgerItem[]){
+  const [categories,accounts,merchants,tags,links]=await Promise.all([
+    db.categories.toArray(),db.accounts.toArray(),db.merchants.toArray(),db.tags.toArray(),
+    rows.length<500 ? db.entryTags.where('entryId').anyOf(rows.map(e=>e.id)).toArray() : db.entryTags.toArray(),
+  ]);
+  const category=new Map(categories.map(c=>[c.id,c]));
+  const names=(list:{id:number;name:string}[])=>{
+    const byId=new Map(list.map(x=>[x.id,x.name]));
+    return (id?:number)=>id==null?'':byId.get(id)??'';
+  };
+  const account=names(accounts), merchant=names(merchants), tag=names(tags);
+  const byEntry=new Map<number,string[]>();
+  for(const link of links){
+    const values=byEntry.get(link.entryId)??[];
+    values.push(tag(link.tagId));
+    byEntry.set(link.entryId,values);
+  }
+  return (e:LedgerItem)=>{
+    const c=category.get(e.categoryId??-1);
+    const fields={
+      category:[c?.name??'',category.get(c?.parentId??-1)?.name??''],
+      note:[e.note??''],merchant:[merchant(e.merchantId)],tag:byEntry.get(e.id)??[],
+      account:[account(e.accountId),account(e.fromAccountId),account(e.toAccountId)],
+      fromAccount:[account(e.fromAccountId)],toAccount:[account(e.toAccountId)],
+      loanKind:e.loanKind?[e.loanKind,LOAN_KIND_META[e.loanKind].name]:[],
+      reimburseStatus:e.kind==='reimbursement'?['done','已报销']:[e.reimburseStatus,({none:'未报销',pending:'待报销',done:'已报销'})[e.reimburseStatus]],
+    };
+    return {...fields,any:[...fields.category,...fields.note,...fields.merchant,...fields.tag,...fields.account]};
+  };
+}
+type Names=Awaited<ReturnType<typeof indexNames>>;
+const sum=(events:LedgerItem[])=>events.reduce((s,e)=>safe(s+e.amount),0);
+function totals(rows:LedgerItem[],q:LedgerPlan,income:boolean){
+  const expenses=q.types.includes('expense');
+  const main=rows.filter(e=>!(expenses && e.refundFlag));
+  const report=summarizeLedgerEntries(rows.filter(e=>e.kind==='reimbursement'?income && q.types.includes('income')
+    :!e.refundFlag || expenses),{reimburseMode:income?'income':'offset'});
+  const transfers=rows.filter(e=>e.type==='transfer'), loans=rows.filter(e=>e.type==='loan');
+  const refunds=rows.filter(e=>e.refundFlag);
+  const reimbursed=rows.filter(e=>e.kind==='reimbursement');
+  return {count:main.length,expenseFen:safe(report.expense),incomeFen:safe(report.income),
+    refundFen:sum(refunds),refundCount:refunds.length,transferFen:sum(transfers),loanCount:loans.length,
+    ...(loans.length?{loanFen:sum(loans)}:{}),...(reimbursed.length?{reimbursementFen:sum(reimbursed)}:{})};
+}
+
+function query(rows:LedgerItem[],q:LedgerPlan,names:Names,income:boolean,aliases:Map<string,string>){
+  const r=range(q),filters=q.where.map(f=>({...f,values:f.values.map(normalize)}));
+  function matchText(raw:string,f:typeof filters[number]){
+    if(!raw) return false;
+    const value=normalize(raw);
+    return f.values.some(needle=>f.op==='equals'?value===needle:value.includes(needle));
+  }
+  const matches=(e:LedgerItem)=>{
+    const fields=names(e);
+    return filters.every(f=>{
+      const match=fields[f.field].some(raw=>matchText(raw,f));
+      return f.op==='excludes'?!match:match;
+    });
+  };
+  const timeMatches=(e:LedgerItem)=>{
+    if(!inRange(e,r)) return false;
+    if(!q.weekdays && q.startHour==null && q.endHour==null) return true;
+    const at=new Date(e.occurredAt);
+    return (!q.weekdays || q.weekdays.includes(at.getDay()||7)) && at.getHours()>=(q.startHour??0) && at.getHours()<(q.endHour??24);
+  };
+  const order=(a:LedgerItem,b:LedgerItem)=>{
+    const newest=b.occurredAt-a.occurredAt||b.id-a.id;
+    if(q.order==='largest') return b.amount-a.amount||newest;
+    if(q.order==='smallest') return a.amount-b.amount||newest;
+    return q.order==='oldest'?-newest:newest;
+  };
+  const candidates=rows.filter(e=>timeMatches(e) && Number.isSafeInteger(e.amount) && e.amount!==0
+    && !(e.refundFlag && q.types.includes('expense')) && (q.types.includes(kind(e))
+    || (e.kind==='reimbursement' && income && q.types.includes('income')))
+    && (q.minFen==null||e.amount>=q.minFen) && (q.maxFen==null||e.amount<=q.maxFen)
+    && (!filters.length || matches(e))).sort(order);
+  const offset=q.offset??0;
+  const selected=candidates.slice(offset,q.limit?offset+q.limit:undefined);
+  const events=[...selected];
+  if(q.types.includes('expense')){
+    const ids=new Set(selected.filter(e=>kind(e)==='expense').map(e=>e.id));
+    for(const e of rows){
+      if(!e.refundFlag||!inRange(e,r)||!Number.isSafeInteger(e.amount)||e.amount===0) continue;
+      if(ids.has(e.refundOfEntryId??-1) || (!offset && !q.limit && q.minFen==null && q.maxFen==null && timeMatches(e) && matches(e))) events.push(e);
+    }
+    events.sort(order);
+  }
+  const days=selected.map(e=>dayKey(e.occurredAt)).sort();
+  const first=days[0],latest=days.at(-1);
+  // 自然日差与本地夏令时切换无关。
+  const spanDays=days.length<2?0:(Date.parse(latest!)-Date.parse(first))/86_400_000;
+  const averageGapDays=days.length<2?null:Math.round(spanDays*10/(days.length-1))/10;
+  const grouped=new Map<string,LedgerItem[]>(),labels=new Map<string,string>();
+  const group=(e:LedgerItem)=>{
+    const field=q.groupBy,day=dayKey(e.occurredAt);
+    if(field==='year') return day.slice(0,4);
+    if(field==='month') return day.slice(0,7);
+    if(field==='weekday') return '周'+'日一二三四五六'[new Date(e.occurredAt).getDay()];
+    if(field==='type') return e.kind==='reimbursement'?'报销到账':typeName(e);
+    if(field==='category'||field==='merchant'||field==='account'){
+      const label=names(e)[field].filter(Boolean).join(field==='account'?' → ':' / ')||'未指定';
+      const prefix={category:'分类',merchant:'商家',account:'账户'}[field];
+      const id=field+':'+label;
+      if(!aliases.has(id)) aliases.set(id,prefix+' '+(aliases.size+1));
+      const alias=aliases.get(id)!;
+      labels.set(alias,label);
+      return alias;
+    }
+    return day;
+  };
+  if(q.groupBy!=='none') for(const e of events){
+    const key=group(e),items=grouped.get(key)??[];
+    items.push(e);grouped.set(key,items);
+  }
+  const groups=Array.from(grouped,([key,items])=>({key,...totals(items,q,income)}));
+  const period=['day','month','year'].includes(q.groupBy);
+  if(period) groups.sort((a,b)=>a.key.localeCompare(b.key));
+  else groups.sort((a,b)=>b.expenseFen-a.expenseFen||b.incomeFen-a.incomeFen||b.count-a.count);
+  const shown=period?groups.slice(-maxGroups):groups.slice(0,maxGroups);
+  const summary={...totals(events,q,income),matched:candidates.length,first,latest,averageGapDays,
+    ...(selected.length?{largestFen:selected.reduce((n,e)=>Math.max(n,e.amount),-Infinity),
+      smallestFen:selected.reduce((n,e)=>Math.min(n,e.amount),Infinity),averageFen:Math.round(sum(selected)/selected.length)}:{}),
+    ...(groups.length?{groups:shown,groupCount:groups.length}:{}),reimburseMode:income?'income':'offset'};
+  return {summary,labels:Object.fromEntries(shown.map(g=>[g.key,labels.get(g.key)??g.key])),totalRows:events.length,
+    rows:events.slice(0,maxEvidence).map(e=>{
+      const info=names(e);
+      const field=filters.find(f=>f.op!=='excludes' && info[f.field].some(raw=>matchText(raw,f)));
+      const hit=field && info[field.field].find(raw=>matchText(raw,field));
+      const label=hit || (e.refundFlag && e.refundOfEntryId?'关联原支出':'')
+        || [...info.category,...info.merchant,...info.tag,...info.account].find(Boolean) || typeName(e);
+      return {id:e.id,createdAt:e.createdAt,updatedAt:e.updatedAt,date:dayKey(e.occurredAt),amount:e.amount,
+        kind:e.kind==='reimbursement'?'报销到账':typeName(e),
+        label:label.slice(0,60)};
+    })};
+}
+export type QueryResult=ReturnType<typeof query>;
+
+export function executeQueries(plans:LedgerPlan[],signal?:AbortSignal,onStep?:(s:string)=>void):Promise<QueryResult[]>{
+  return runReadTool({name:'query_ledger',description:'执行校验后的只读计划',label:'正在核对本机账单…',fields:{},
+    read:()=>db.transaction('r',[db.entries,db.accounts,db.categories,db.merchants,db.entryTags,db.tags,db.settings],async()=>{
+      const income=await getSetting('reimburse.countAsIncome');
+      const rows=await readEntries(plans,income,signal);
+      const names=await indexNames(rows);
+      const aliases=new Map<string,string>();
+      return plans.map(q=>{ signal?.throwIfAborted();return query(rows,q,names,income,aliases); });
+    })}, {},signal,onStep);
+}
