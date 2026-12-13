@@ -14,11 +14,20 @@ https://github.com/user-attachments/assets/e23ed9e9-f84b-4ba6-a50a-91313b2ed70b
 
 **[下载 Android 安装包](https://github.com/luwenyan02/Gleam/releases/latest)** · [看看界面](#看看界面) · [数据与备份](docs/data-backup.md) · [本地运行](#本地运行)
 
-当前 Android 正式版为 [v1.13.1](https://github.com/luwenyan02/Gleam/releases/tag/v1.13.1)。视频使用虚构账目，语音及部分 AI 内容为模拟演示。
+Android 正式版以 [GitHub Releases](https://github.com/luwenyan02/Gleam/releases/latest) 为准。视频使用虚构账目，语音及部分 AI 内容为模拟演示。
 
-## 正在预览的 v1.16.0
+## 正在预览的 v1.17.0
 
-在[预览分支](https://github.com/luwenyan02/Gleam/tree/preview/orbstack)合并试用 v1.15 智能财务助手与 v1.16 生活和记忆检索。进入「拾光 → 和拾光聊聊」即可提问。以下能力尚未随 Android 正式版发布。
+在[预览分支](https://github.com/luwenyan02/Gleam/tree/preview/orbstack)打开「拾光 → 生活回顾」。写过的日记、留下的照片和完成的心愿，都能在本机重温，无需配置模型。
+
+- **回忆盲盒**　先读一句线索，再决定要不要翻开。可以换一张，也可以隐藏一段回忆。右上角「已隐藏」可恢复。
+- **人生博物馆**　按推荐人、心愿类别或日记标签逛主题展。展开同一件心愿，能逐次回看感受与花费。移出展览只影响博物馆，可在「已移出」重新展出。
+- **年度人生报告**　切到「年度回顾」并选年份，看看初次体验、重温的心愿和过去一年的生活记录。免费体验也计入，跨年补记按实际日期归年，日期未知的单列。关联账单去重后汇总，金额可以隐藏。
+- **问问拾光**　从回忆详情出发，核对这一次的账单。点「其他推荐」或勾选联查，再问「这位朋友还推荐过什么？」。可只看本机来源，也可核对本轮内容后让模型分析。移除引用即可回到普通聊天。
+
+### 智能财务助手与生活检索
+
+进入「拾光 → 和拾光聊聊」试用 v1.15 和 v1.16 加入的功能。
 
 | 想做什么 | 先这样问 | 接着试试 |
 | --- | --- | --- |

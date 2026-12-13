@@ -4,13 +4,20 @@ import { formatFenCny } from '../../core/money';
 import type { LifeNote } from '../../core/types';
 import { getAttachment, getLifeNote } from '../../core/repo/lifeRepo';
 import { openSheet, closeSheet } from '../shell/sheet';
-import { openLifeChat } from './lifeChat';
+import { getKeepsake, keepsakeKey, setKeepsakeFlag } from '../../core/repo/keepsakeRepo';
+import { confirmDialog } from '../shell/dialog';
+import { showToast } from '../shell/toast';
+import { openLifeChat, openKeepsakeChat } from './lifeChat';
 import './lifeNotePreview.css';
+
+export const confirmHideKeepsake = () => confirmDialog({
+  title:'隐藏这段回忆？', message:'生活回顾和聊天里的生活检索都将跳过这段回忆。原记录会保留，可在生活回顾的「已隐藏」中恢复。', okText:'隐藏',
+});
 
 const KIND_LABEL: Record<LifeNote['kind'], string> = { diary: '日记', photo: '照片记录', habit: '习惯打卡' };
 
 /** 只读查看正式记录；不打开编辑器、不生成草稿，也不调用 AI。 */
-export function openLifeNotePreview(noteId: number, opener: HTMLElement): void {
+export function openLifeNotePreview(noteId: number, opener: HTMLElement, fromReview = false): void {
   let disposed = false;
   let content: HTMLElement;
   const urls: string[] = [];
@@ -40,7 +47,27 @@ export function openLifeNotePreview(noteId: number, opener: HTMLElement): void {
         ${note.conversation?.length || note.originalBody ? `<div class="life-preview-original"><span>原始对话</span>${note.conversation?.length
           ? `<button class="life-preview-chat" data-life-preview-chat aria-label="查看原始对话">查看对话 ${iconHtml('ic-right')}</button>`
           : '<span class="sub">未保留原始对话</span>'}</div>` : ''}
+        ${fromReview && !note.aiExcluded && note.kind !== 'habit' ? '<div class="life-preview-actions"><button class="btn ghost" data-lr-ask>问问拾光</button><button class="btn ghost" data-lr-hide>隐藏这段回忆</button></div>' : ''}
         ${note.photoRefs?.length ? '<div class="life-preview-photos" data-life-preview-photos><p class="sub" role="status">正在读取照片…</p></div>' : ''}`;
+      content.querySelector('.life-preview-actions')?.addEventListener('click', async event => {
+        const button = (event.target as HTMLElement).closest('button');
+        if (!button || disposed) return;
+        const hide = button.hasAttribute('data-lr-hide');
+        if (hide && !await confirmHideKeepsake()) return;
+        const item = await getKeepsake(keepsakeKey('diary', note.id, note.createdAt)).catch(() => undefined);
+        if (disposed) return;
+        if (!item || item.updatedAt !== note.updatedAt) { showToast('记录已变化，请重新打开'); return; }
+        if (hide) {
+          try { await setKeepsakeFlag([item.key], 'hidden', true); }
+          catch { showToast('隐藏失败，请重试'); return; }
+          if (!disposed) closeSheet();
+          showToast('已隐藏，原记录仍保留');
+          return;
+        }
+        closeSheet();
+        opener.focus({ preventScroll: true });
+        void openKeepsakeChat(item);
+      });
       content.querySelector('[data-life-preview-chat]')?.addEventListener('click', () => {
         closeSheet();
         // 子页返回仍回到原日志入口，不把已关闭抽屉中的按钮当作返回焦点。

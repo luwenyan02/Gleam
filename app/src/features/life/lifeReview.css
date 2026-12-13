@@ -25,3 +25,12 @@
 .lr-item strong+.lr-text{font-size:calc(14px * var(--seed-type));color:var(--muted)}
 .lr-empty{display:grid;justify-items:center;text-align:center;gap:14px;padding:34px 14px;color:var(--muted)}
 .lr-empty .ic{color:var(--lr-ink)}
+.lr-manage{min-height:44px;min-width:44px;margin-left:auto;color:var(--lr-ink);font-size:var(--text-meta)}
+.lr-discover{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin:0 0 14px}
+.lr-discover button,[data-lr-yearbook]{display:flex;align-items:center;gap:8px;min-height:58px;font-size:var(--text-body);font-weight:600;background:var(--surface);border:1px solid var(--border);border-radius:var(--r)}
+.lr-discover button{justify-content:center;padding:6px 2px}
+.lr-discover .ic,[data-lr-yearbook] .ic{color:var(--lr-ink);flex:none}
+[data-lr-yearbook]{width:100%;background:var(--surface);color:var(--lr-ink);padding:10px var(--pad);margin-bottom:12px}
+[data-lr-yearbook][hidden]{display:none}
+[data-lr-yearbook] strong{font-weight:600;color:var(--fg);margin-right:auto}
+.lr-discover button:active,[data-lr-yearbook]:active{background:var(--accent-soft)}

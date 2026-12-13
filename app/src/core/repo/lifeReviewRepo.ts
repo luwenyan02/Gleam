@@ -1,6 +1,7 @@
 import { liveQuery } from 'dexie';
 import { db } from '../db';
 import type { LifeNote } from '../types';
+import { getHiddenKeepsakeKeys, keepsakeKey } from './keepsakeRepo';
 import { dayKey } from './entryRepo';
 
 export type ReviewPeriod =
@@ -78,9 +79,11 @@ export async function getLifeReview(period: ReviewPeriod, now = Date.now()): Pro
   const days = new Set<string>(), topics = new Map<string, Set<string>>();
   let photoCount = 0;
   if (ranges.length) {
+    const hidden = await getHiddenKeepsakeKeys();
     await db.lifeNotes.where('[deletedAt+occurredAt]')
       .inAnyRange(ranges, { includeLowers: true, includeUppers: false })
       .each(note => {
+        if (hidden.has(keepsakeKey('diary', note.id, note.createdAt))) return;
         const item = project(note);
         if (!item) return;
         notes.push(item);

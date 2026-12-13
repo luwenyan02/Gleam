@@ -8,6 +8,9 @@ import { openMonthWheel } from '../../shared/dateTimeWheel';
 import { openPickList } from '../../shared/pickList';
 import { openSubpage, registerSubpage, SUBPAGE_CLOSE_EVENT } from '../shell/router';
 import { openLifeNotePreview } from './lifeNotePreview';
+import { openKeepsakeBox, openHiddenKeepsakes } from './keepsakeDetail';
+import { openLifeMuseum } from './lifeMuseum';
+import { openLifeYearbook } from './lifeYearbook';
 import './lifeReview.css';
 
 const labels = { month: '月度回顾', year: '年度回顾', today: '往年今日' } as const;
@@ -41,7 +44,18 @@ function renderReview(body: HTMLElement, initialMonth: number): void {
   let showAll = false, limit = batchSize;
   let subscription: { unsubscribe(): void } | undefined;
   page.addEventListener(SUBPAGE_CLOSE_EVENT, () => subscription?.unsubscribe(), { once: true });
-  body.innerHTML = `<div class="lr-controls">
+  page.querySelector('.sub-head')!.insertAdjacentHTML('beforeend',
+    '<button data-lr-hidden class="lr-manage">已隐藏</button>');
+  page.querySelector<HTMLButtonElement>('[data-lr-hidden]')!.onclick = openHiddenKeepsakes;
+  body.innerHTML = `<div class="lr-discover">
+    <button data-lr-box>${iconHtml('ic-gift', 21)}<span>回忆盲盒</span></button>
+    <button data-lr-museum>
+      <svg class="ic" width="21" height="21" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M2 8 12 3l10 5H2Zm3 3v6m5-6v6m4-6v6m5-6v6M3 20h18"/>
+      </svg><span>人生博物馆</span>
+    </button>
+    </div>
+    <div class="lr-controls">
     <div class="seg lr-modes" role="group" aria-label="回顾范围">${Object.entries(labels).map(([value, name]) =>
       `<button data-lr-mode="${value}">${name}</button>`).join('')}</div>
     <div class="lr-nav">
@@ -50,7 +64,12 @@ function renderReview(body: HTMLElement, initialMonth: number): void {
       <strong data-lr-date hidden>${maxMonth}月${now.getDate()}日</strong>
       <button class="icon-btn" data-lr-next>${iconHtml('ic-right', 18)}</button>
     </div></div>
+    <button data-lr-yearbook hidden>${iconHtml('ic-book', 22)}<strong></strong>${iconHtml('ic-right',17)}</button>
     <div data-lr-content></div>`;
+  body.querySelector<HTMLButtonElement>('[data-lr-box]')!.onclick = openKeepsakeBox;
+  body.querySelector<HTMLButtonElement>('[data-lr-museum]')!.onclick = openLifeMuseum;
+  const yearbook = body.querySelector<HTMLButtonElement>('[data-lr-yearbook]')!;
+  yearbook.onclick = () => openLifeYearbook(year);
   const content = body.querySelector<HTMLElement>('[data-lr-content]')!;
   const prev = body.querySelector<HTMLButtonElement>('[data-lr-prev]')!;
   const next = body.querySelector<HTMLButtonElement>('[data-lr-next]')!;
@@ -95,6 +114,8 @@ function renderReview(body: HTMLElement, initialMonth: number): void {
       tab.classList.toggle('active', active);
       tab.setAttribute('aria-pressed', String(active));
     }
+    yearbook.hidden = mode !== 'year';
+    yearbook.querySelector('strong')!.textContent = year + ' 年度人生报告';
     const monthly = mode === 'month', unit = monthly ? '月' : '年';
     prev.hidden = next.hidden = period.hidden = mode === 'today';
     date.hidden = mode !== 'today';
@@ -150,7 +171,7 @@ function renderReview(body: HTMLElement, initialMonth: number): void {
     const selected = button.dataset.lrMode as ReviewPeriod['mode'] | undefined;
     if (selected && selected !== mode) { mode = selected; load(); }
     else if (button.hasAttribute('data-lr-retry')) load();
-    else if (button.dataset.lrNote) openLifeNotePreview(Number(button.dataset.lrNote), button);
+    else if (button.dataset.lrNote) openLifeNotePreview(Number(button.dataset.lrNote), button, true);
     else if (button.hasAttribute('data-lr-toggle')) {
       showAll = !showAll; limit = batchSize;
       render();

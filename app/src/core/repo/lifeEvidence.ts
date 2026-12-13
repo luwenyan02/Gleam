@@ -1,3 +1,5 @@
+import { connectionFor, type Connection, type KeepsakeQuery } from './keepsakeQuery';
+import { getHiddenKeepsakeKeys, isKeepsakeCurrent, keepsakeKey } from './keepsakeRepo';
 import { db } from '../db';
 import { typeName } from '../entryAmount';
 import { withoutPersonalContext } from '../lifeFragments';
@@ -7,7 +9,7 @@ import type { Entry, LifeNote } from '../types';
 import { dayKey } from './entryRepo';
 import { listPersonalMemories } from './personalMemoryRepo';
 import { getSetting } from './settingsRepo';
-import { listWishes, type BillRef, type Visit } from './wishRepo';
+import { getWishBills, listWishes, wishTotals, type BillRef, type Visit } from './wishRepo';
 
 export type LifeSource = 'diary'|'memory'|'wish'|'ledger';
 export type LifeRelation = 'match'|'linked'|'sameDay';
@@ -26,6 +28,7 @@ interface Evidence {
   kind:string;
   relation:LifeRelation;
   related:number[];
+  connection?:Connection;
   amountFen?:number;
 }
 export interface LifeRow extends Evidence {
@@ -43,6 +46,7 @@ export interface LifeResult {
   plan:LifePlan;
   anchors?:number[];
   focus?:LifeFocus;
+  keepsake?:KeepsakeQuery;
   rows:LifeRow[];
   model:{summary:string;items:ModelItem[];omitted:number};
   memoryOff:boolean;
@@ -78,6 +82,7 @@ function range(plan:LifePlan, anchors?:readonly number[], focus?:LifeFocus){
   end.setDate(end.getDate()+1);
   return {start:from==='all'?Number.MIN_SAFE_INTEGER:+new Date(from+'T00:00:00'),end:+end};
 }
+class StaleKeepsake extends Error { constructor(){super('回忆已变化或不可用，请返回重新选择');} }
 function checkCount(n:number){
   if(n>scanLimit) throw new Error('记录超过 5 万条，请缩小日期范围');
 }
@@ -126,16 +131,16 @@ function projection(candidates:Candidate[],summary:string){
   const names=[...new Set(candidates.map(c=>compact(c.row.recommender??'')).filter(Boolean))];
   const items:ModelItem[]=candidates.slice(0,modelLimit).map(c=>{
     // 独立列出允许的字段，不展开本机行。行号仅对本轮有效。
-    const {ref,source,date,kind,relation,related,amountFen}=c.row;
+    const {ref,source,date,kind,relation,related,amountFen,connection}=c.row;
     const category=c.category && masked(c.category,names).slice(0,16);
     const clues=[c.row.recommender?'有推荐人（仅本机可见）':'',c.row.free?'没有花钱':'',excerpt(c,names)];
-    return {ref,source,date,kind,relation,related:related.filter(n=>n<=modelLimit),excerpt:clues.filter(Boolean).join(' · '),
+    return {ref,source,date,kind,relation,...(connection?{connection}:{}),related:related.filter(n=>n<=modelLimit),excerpt:clues.filter(Boolean).join(' · '),
       ...(amountFen!=null?{amountFen}:{}),...(category?{category}:{})};
   });
   return {items,summary,omitted:candidates.length-items.length};
 }
 
-function summarize(rows:LifeRow[],focus?:LifeFocus){
+function summarize(rows:LifeRow[],focus?:LifeFocus, net?:number|null){
   if(!rows.length) return '在所选来源和时间范围内没有找到匹配记录。';
   const diary=rows.filter(r=>r.source==='diary'), memories=rows.filter(r=>r.source==='memory');
   const wishes=rows.filter(r=>r.source==='wish'&&!r.visitId), visits=rows.filter(r=>r.visitId);
@@ -151,18 +156,20 @@ function summarize(rows:LifeRow[],focus?:LifeFocus){
     const linked=bills.filter(r=>r.relation==='linked'), same=bills.filter(r=>r.relation==='sameDay');
     parts.push('账单 '+bills.length+' 笔，其中明确关联 '+linked.length+' 笔'+(same.length?'，仅同日线索 '+same.length+' 笔':''));
     const expenses=linked.filter(r=>r.kind==='支出');
-    if(expenses.length){
+    if(net!=null) parts.push('本次关联账单净支出 '+formatFenCny(net)+'（按账本退款和报销口径）');
+    else if(expenses.length){
       const amount=expenses.reduce((a,r)=>a+r.amountFen!,0);
       if(!Number.isSafeInteger(amount)) throw new Error('金额超出计算范围，请缩小日期范围');
       parts.push('明确关联的支出原额合计 '+formatFenCny(amount)+'（未扣退款或报销）');
     }
   }
-  if(focus && !bills.length) parts.push('所选时段内没有明确关联的账单');
+  if(focus && !bills.length) parts.push(rows.some(r=>r.connection==='引用的回忆' && r.free)
+    ?'这次体验已标记为没有花钱':'所选时段内没有明确关联的账单');
   return parts.join('，')+'。'+(bills.length?'账单不能用来推算活动次数。':'');
 }
 
 export function localLifeAnswer(result:LifeResult):string {
-  const hint=result.rows.some(r=>r.recommender)?'可在本机心愿来源查看推荐人。':'';
+  const hint=!result.keepsake && result.rows.some(r=>r.recommender)?'可在本机心愿来源查看推荐人。':'';
   return result.model.summary+hint+(result.memoryOff?'自动使用记忆已关闭，本次没有检索个人记忆。':'');
 }
 
@@ -216,7 +223,7 @@ async function readBills(period:ReturnType<typeof range>,match:ReturnType<typeof
 /** 同日仅标注已匹配账单，不用于查找其他记录。追问指定账单或原件时只认真实关联。 */
 function references(candidates:Candidate[],sameDay:boolean){
   // 明确关联优先，让有限的发送行尽量同时出现两端的依据。
-  candidates.sort((a,b)=>Number(!!b.links.length)-Number(!!a.links.length) || b.row.date.localeCompare(a.row.date));
+  candidates.sort((a,b)=>Number(b.row.connection==='引用的回忆')-Number(a.row.connection==='引用的回忆') || Number(!!b.links.length)-Number(!!a.links.length) || b.row.date.localeCompare(a.row.date));
   const selected=[...new Set(candidates.flatMap(c=>[c,...c.links]))];
   const byDay=new Map<string,number[]>();
   selected.forEach(({row,links},i)=>{
@@ -238,28 +245,47 @@ function references(candidates:Candidate[],sameDay:boolean){
   return selected;
 }
 
-export async function searchLife(input:LifePlan, previous?:readonly number[], target?:LifeFocus):Promise<LifeResult>{
+export async function searchLife(input:LifePlan, previous?:readonly number[], target?:LifeFocus, selected?:KeepsakeQuery):Promise<LifeResult>{
+  const keepsake=selected && structuredClone(selected);
+  const item=keepsake?.item;
+  const connection=keepsake && connectionFor(keepsake);
+  const expand=keepsake?.related;
   const plan=structuredClone(input), anchors=previous && [...new Set(previous)];
   const focus=target && {source:target.source,id:target.id,...(target.visitId!=null?{visitId:target.visitId}:{})};
   const period=range(plan,anchors,focus), match=matcher(plan);
-  const use=(s:LifeSource)=>plan.sources.includes(s) && (!focus || focus.source===s || s==='ledger');
-  const tables=[db.settings,...(use('diary')?[db.lifeNotes]:[]),
+  if(item && (!focus || anchors || item.source!==focus.source || item.id!==focus.id || item.visitId!==focus.visitId))
+    throw new Error('回忆与查询范围不一致');
+  const use=(s:LifeSource)=>plan.sources.includes(s) && (!focus || expand || focus.source===s || s==='ledger');
+  const tables=[db.settings,...(item?[db.accounts]:[]),...(item||use('diary')?[db.lifeNotes]:[]),
     ...(use('ledger')?[db.entries,db.categories,db.merchants,db.entryTags,db.tags]:[])];
   return db.transaction('r',tables,async()=>{
-    const wishes=use('wish')?(await listWishes()).filter(w=>!w.archived && (!focus || w.id===focus.id)):[];
+    if(item && !await isKeepsakeCurrent(item)) throw new StaleKeepsake();
+    // 从聊天直接找往事和从回忆联查共用隐藏范围，旧结果也须重新校验。
+    const hidden=await getHiddenKeepsakeKeys();
+    const wishes=use('wish')?(await listWishes()).filter(w=>!w.archived && (!focus || expand || w.id===focus.id)):[];
     const focusRefs=focus?.source==='wish'
-      ?wishes.flatMap(w=>focus.visitId ? w.visits.find(v=>v.id===focus.visitId)?.bills??[] : w.bills)
+      ?wishes.filter(w=>w.id===focus.id).flatMap(w=>focus.visitId ? w.visits.find(v=>v.id===focus.visitId)?.bills??[] : w.bills)
       :undefined;
     const noteId=focus?.source==='diary'?Number(focus.id):undefined;
     const {bills,byDiary}=use('ledger')?await readBills(period,match,focusRefs?.map(b=>b.id)??anchors,noteId)
       :{bills:new Map<number,Candidate>(),byDiary:new Map<number,Candidate[]>()};
+    if(item){
+      // 导入或恢复备份后，旧账单编号可能复用。不能从失效的引用跳到另一条日记。
+      const refs=new Map(item.bills.map(b=>[b.id,b.createdAt]));
+      for(const [id,b] of bills) if(refs.get(id)!==b.row.createdAt) bills.delete(id);
+      for(const [id,links] of byDiary) byDiary.set(id,links.filter(b=>bills.has(Number(b.row.id))));
+    }
     const candidates:Candidate[]=[];
     const include=(date:string)=>plan.to>=date && (plan.from==='all'||date>=plan.from);
     function add(info:Omit<LifeRow,'ref'|'relation'|'related'>,fields:Field[],links:Candidate[]=[]){
       if(anchors && !links.length) return;
+      if(hidden.size && (info.source==='wish'||info.source==='diary')
+        && hidden.has(keepsakeKey(info.source,info.id,info.createdAt,info.visitId))) return;
+      const reason=connection?.(info,fields);
+      if(connection && !reason && !links.length) return;
       const hit=match(fields);
       if(!hit || (!hit.matches && !links.length)) return;
-      const row:LifeRow={...info,ref:0,relation:'match',related:[]};
+      const row:LifeRow={...info,...(reason?{connection:reason}:{}),ref:0,relation:'match',related:[]};
       const candidate:Candidate={...hit,row,links};
       for(const bill of links) bill.links.push(candidate);
       candidates.push(candidate);
@@ -268,14 +294,14 @@ export async function searchLife(input:LifePlan, previous?:readonly number[], ta
       let scanned=0;
       const diary=(n?:LifeNote)=>{
         checkCount(++scanned);
-        if(!n || n.kind!=='diary'||n.aiExcluded||n.deletedAt!==0) return;
+        if(!n || (n.kind!=='diary' && !(n.kind==='photo' && item?.source==='diary' && item.id===n.id))||n.aiExcluded||n.deletedAt!==0) return;
         const {id,createdAt,updatedAt}=n;
         const fields:Field[]=[['正文',n.body],['标题',n.title]];
         for(const t of n.tags??[]) fields.push(['标签',t]);
-        add({source:'diary',id,createdAt,updatedAt,date:dayKey(n.occurredAt),kind:'日记',
+        add({source:'diary',id,createdAt,updatedAt,date:dayKey(n.occurredAt),kind:n.kind==='photo'?'照片记录':'日记',
           title:n.title?.slice(0,80)||'日记',detail:(n.body||n.tags?.join('、')||'').slice(0,100)},fields,byDiary.get(id));
       };
-      if(noteId) diary(await db.lifeNotes.get(noteId));
+      if(noteId && !expand) diary(await db.lifeNotes.get(noteId));
       else if(anchors) (await db.lifeNotes.bulkGet([...byDiary.keys()])).forEach(diary);
       else await db.lifeNotes.where('[deletedAt+occurredAt]').between([0,period.start],[0,period.end],true,false).each(diary);
     }
@@ -289,8 +315,8 @@ export async function searchLife(input:LifePlan, previous?:readonly number[], ta
         const collect=(visit?:Visit)=>{
           // 不把勾选日期当作实际体验日期。追问上轮账单时，日期筛选针对原账。
           const date=visit?visit.date:dayKey(createdAt);
-          if(focus && visit?.id!==focus.visitId) return;
-          if(!focus && !anchors && (!include(date)||(!date && dayKey(visit!.markedAt)>plan.to))) return;
+          if(focus && !expand && visit?.id!==focus.visitId) return;
+          if((!focus || expand) && !anchors && (!include(date)||(!date && dayKey(visit!.markedAt)>plan.to))) return;
           const free=visit?.free?'没有花钱':'';
           const detail=[w.who?'推荐人：'+w.who:'',free,visit?visit.text:w.note].filter(Boolean).join(' · ');
           const fields:Field[]=[['感受',visit?.text],['心愿',title],['说明',w.note],['分类',w.category],['推荐人',w.who]];
@@ -319,13 +345,19 @@ export async function searchLife(input:LifePlan, previous?:readonly number[], ta
     });
     const selected=references([...matched,...selectedBills],!anchors && !focus);
     const rows=selected.map(c=>c.row);
-    return {plan,...(anchors?{anchors}:{}),...(focus?{focus}:{}),rows,memoryOff,model:projection(selected,summarize(rows,focus))};
+    if(item && !rows.some(r=>r.connection==='引用的回忆')) throw new StaleKeepsake();
+    // 原账证据保留单笔原额，回答的消费合计与年度报告使用同一账本口径。
+    const net=item && wishTotals(item.bills,await getWishBills(item.bills)).expense;
+    return {plan,...(anchors?{anchors}:{}),...(focus?{focus}:{}),...(keepsake?{keepsake}:{}),rows,memoryOff,model:projection(selected,summarize(rows,focus,net))};
   });
 }
 
 /** 重新读取原件和关联，不把旧行或旧授权当作事实。 */
 export async function isLifeResultCurrent(result:LifeResult):Promise<boolean>{
-  const fresh=await searchLife(result.plan,result.anchors,result.focus);
+  const fresh=await searchLife(result.plan,result.anchors,result.focus,result.keepsake).catch(error=>{
+    if(error instanceof StaleKeepsake) return undefined;
+    throw error;
+  });
   return JSON.stringify(fresh)===JSON.stringify(result);
 }
 

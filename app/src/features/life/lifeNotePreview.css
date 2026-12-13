@@ -11,3 +11,5 @@
 .life-preview-chat svg{width:18px;height:18px;flex:none}
 .life-preview-photos{display:grid;gap:12px;margin-top:12px}
 .life-preview-photos img{display:block;width:100%;height:auto;object-fit:contain;border-radius:var(--r-s);background:var(--bg)}
+.life-preview-actions{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px}
+.life-preview-actions .btn{flex:1 0 auto;min-height:44px}

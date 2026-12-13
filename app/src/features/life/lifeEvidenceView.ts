@@ -9,7 +9,7 @@ import { openLifeNotePreview } from './lifeNotePreview';
 import { openWish } from './wishes';
 import './lifeEvidenceView.css';
 
-interface Destination { baseUrl:string; model:string; question:string }
+interface Destination { baseUrl:string; model:string; question:string; localOnly?:boolean }
 type Choice = 'local'|'analyze'|false;
 const names = { diary:'日记', memory:'记忆', wish:'心愿', ledger:'账单' };
 const pageSize = 5;
@@ -17,6 +17,7 @@ const pageSize = 5;
 function range(result:LifeResult) {
   const {from,to,sources,terms,exclude} = result.plan;
   const period = from === 'all' ? '全部记录至 '+to : from+' 至 '+to;
+  if (result.keepsake) return `<div class="life-ledger-result-scope">本次引用和直接关联账单${result.keepsake.related ? ' · 已联查相关心愿、日记'+(result.memoryOff?'':'与记忆') : ''}</div>`;
   if (result.focus) return `<div class="life-ledger-result-scope">所选${names[result.focus.source]}的直接关联账单<br>${esc(period)}</div>`;
   const dates = result.anchors ? '上轮账单 · '+period : period;
   const words = [terms.join('、'), exclude?.length ? '排除「'+exclude.join('、')+'」' : ''].filter(Boolean);
@@ -32,7 +33,7 @@ function reference(item:LifeResult['model']['items'][number] | LifeRow, focus=fa
     : item.source==='wish' && item.kind==='待完成心愿' ? item.date+' 记下' : item.date;
   const description = item.source==='ledger' ? '账单 · '+item.kind
     : item.source==='wish' && item.kind==='已完成体验' ? '心愿 · 已完成体验' : item.kind;
-  return `<small><strong>[${item.ref}] ${esc(description)}</strong> · ${esc(date)}${link?' · '+esc(link):''}</small>`;
+  return `<small><strong>[${item.ref}] ${esc(description)}</strong> · ${esc(date)}${item.connection?' · '+esc(item.connection):''}${link?' · '+esc(link):''}</small>`;
 }
 
 function reviewContent(result:LifeResult,target:Destination) {
@@ -41,14 +42,14 @@ function reviewContent(result:LifeResult,target:Destination) {
   return `<div class="life-ledger-preview"><div class="life-ledger-year-preview">
     ${range(result)}<p>${esc(summary)}</p>
     ${result.memoryOff?'<small>「自动使用」已关闭，本次未查个人记忆。</small>':''}
-    ${items.length?`<details data-life-payload>
+    ${items.length && !target.localOnly?`<details data-life-payload>
       <summary tabindex="0">核对待发内容 · ${items.length} 条线索</summary>
       <p>${esc(target.question)}</p>
       ${items.map(item=>`<div class="life-evidence-clue">${reference(item)}
         ${esc([item.category,item.excerpt,item.amountFen!=null?formatFenCny(item.amountFen):''].filter(Boolean).join(' · '))}</div>`).join('')}
       <details><summary tabindex="0">完整发送内容</summary><pre>${esc(contents)}</pre></details>
     </details>`:''}</div></div>
-    ${items.length?`<p class="sub">同意后仅本次发送问题、汇总和线索，可能包含日期、金额和摘录。完整记录留在本机。${omitted?'另有 '+omitted+' 条线索仅在本机查看。':''}</p>
+    ${target.localOnly ? '<p class="sub">此次仅在本机查看，不向模型发送内容。</p>' : items.length?`<p class="sub">同意后仅本次发送问题、汇总和线索，可能包含日期、金额和摘录。完整记录留在本机。${omitted?'另有 '+omitted+' 条线索仅在本机查看。':''}</p>
       <p class="life-ledger-destination">模型 · ${esc(target.model)}<br>${esc(target.baseUrl)}</p>`
     :'<p class="sub">没有可发送的线索。可调整日期或关键词后再查。</p>'}`;
 }
@@ -77,7 +78,7 @@ async function ask<T>(title:string,signal:AbortSignal,body:string,
 }
 
 export function confirmLifeSearch(result:LifeResult,signal:AbortSignal,target:Destination):Promise<Choice> {
-  const canSend = result.model.items.length > 0;
+  const canSend = !target.localOnly && result.model.items.length > 0;
   return ask<Choice>('本机生活记录',signal,`
     <div class="sheet-scroll life-ledger-review" data-life-review>${reviewContent(result,target)}</div>
     <div class="life-ledger-actions"><button class="btn ghost" data-life-local>只看本机</button>
@@ -104,12 +105,23 @@ export async function chooseLifeFocus(result:LifeResult,signal:AbortSignal):Prom
   });
 }
 
+// 本机卡片直接回答推荐人问题。只读本轮已校验的记录，不把姓名写进可发送的对话历史。
+function localRecommendations(result:LifeResult) {
+  if (!result.keepsake) return '';
+  const who = result.rows.find(row => row.connection === '引用的回忆')?.recommender;
+  if (!who) return '';
+  const others = new Map(result.rows.filter(row => row.connection === '同一推荐人').map(row => [row.id, row.title]));
+  const titles = [...others.values()].slice(0, 3).map(title => '「'+title+'」').join('、');
+  const more = others.size > 3 ? '等 '+others.size+' 个心愿' : '';
+  return `<div class="life-ledger-result-scope" data-life-recommender>${esc(who)} 推荐${titles ? ' · 还推荐了'+esc(titles)+more : ''}</div>`;
+}
+
 export function lifeResultsHtml(result:LifeResult,index:number,disabled:boolean) {
   if (!result.rows.length) return '';
   return `<section class="life-ledger-result" data-life-results="${index}">
     <button data-life-expand aria-expanded="false" ${disabled?'disabled':''}>
       <strong>查看本机来源 · ${result.rows.length} 条</strong>${iconHtml('ic-right',17)}</button>
-    ${range(result)}
+    ${localRecommendations(result)}${range(result)}
     <div data-life-items hidden></div>
     <small data-life-state role="status"></small>
   </section>`;

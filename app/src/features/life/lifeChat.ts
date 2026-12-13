@@ -1,3 +1,6 @@
+import type { Keepsake } from '../../core/keepsake';
+import { isKeepsakeCurrent } from '../../core/repo/keepsakeRepo';
+import { keepsakeComposer, keepsakeWelcome } from './keepsakeChat';
 import { openMomentDiary } from './momentDiary';
 import { grantMemoryTurn, recallTopic } from '../../core/repo/memoryTurn';
 import { lifeFragments } from '../../core/lifeFragments';
@@ -32,7 +35,7 @@ import { isLifeLedgerQuestion, type LifeLedgerReview, type LifeLedgerScope } fro
 import { confirmLifeLedgerAi } from './lifeLedgerConsent';
 import { planLedgerLookup } from '../../core/ledgerLookupPlan';
 import { dayKey } from '../../core/repo/entryRepo';
-import { ledgerRequest as planRequest, localOnlyLedger, plainLedgerReport } from '../../core/ledgerPlan';
+import { noSend, ledgerRequest as planRequest, localOnlyLedger, plainLedgerReport } from '../../core/ledgerPlan';
 import { lifeRequest, localOnlyLife } from '../../core/lifeSearchPlan';
 import { prepareLife, approveLife, type LifeGrant } from '../../core/repo/lifePlanner';
 import { bindLifeResults, chooseLifeFocus, confirmLifeSearch, lifeResultsHtml } from './lifeEvidenceView';
@@ -50,7 +53,7 @@ import './chatChart.css';
 const needsAiConfig = (error: unknown): boolean => error instanceof AiConfigError
   || (error instanceof Error && error.message === '请先在设置中配置 AI 接口和模型');
 
-interface Launch { draft: LifeDraft; existing?: LifeNote; sessionVersion: number; sourceState: LifeChatSourceState; }
+interface Launch { keepsake?: Keepsake; draft: LifeDraft; existing?: LifeNote; sessionVersion: number; sourceState: LifeChatSourceState; }
 let pendingLaunch: Launch | undefined;
 const chatSessionVersions = new Map<string, number>();
 
@@ -106,6 +109,17 @@ export function initLifeChat(): void {
   } });
 }
 
+// 原件只在本次页面中引用。进入时不写草稿，不复用或覆盖上一次会话。
+export async function openKeepsakeChat(item: Keepsake): Promise<void> {
+  try {
+    if (!await isKeepsakeCurrent(item)) throw new Error('回忆已变化或不可用，请返回重新选择');
+    const key = `chat:session:${crypto.randomUUID()}`;
+    const draft = await newLifeChatDraft(key);
+    pendingLaunch = { draft, keepsake: item, sourceState:'ready', sessionVersion:nextSessionVersion(key) };
+    openSubpage('sp-life-chat');
+  } catch (error) { showToast(error instanceof Error ? error.message : '暂时无法打开这段回忆'); }
+}
+
 /** 新会话使用 chat:new；已有记录的会话始终以完整 conversation 为基线。 */
 export async function openLifeChat(options: { noteId?: number } = {}): Promise<void> {
   try {
@@ -126,6 +140,8 @@ export async function openLifeChat(options: { noteId?: number } = {}): Promise<v
 function renderChat(host: HTMLElement, launch: Launch): void {
   const { draft, sessionVersion } = launch;
   let existing = launch.existing;
+  let keepsake = launch.keepsake;
+  const referenced = new WeakMap<LifeChatMessage, boolean>();
   let sourceState = launch.sourceState;
   // 存储失败后重开的内存快照仍待落盘，不能视作只读的已保存会话。
   let dirtyVersion = unsavedChatDrafts.has(draft.key) ? 1 : 0, savedVersion = 0;
@@ -221,6 +237,7 @@ function renderChat(host: HTMLElement, launch: Launch): void {
       <div class="life-chat-photos" id="life-chat-photos"></div>
       <input id="lchat-file" type="file" accept="image/jpeg,image/png,image/webp" multiple hidden>
       <button type="button" class="chat-memory-pick" data-chat-unpick hidden aria-label="取消本次指定的记忆"><span></span><b aria-hidden="true">×</b></button>
+      ${keepsake ? keepsakeComposer(keepsake) : ''}
       <label class="sr-only" for="life-chat-input">和拾光说说</label><textarea id="life-chat-input" rows="1" maxlength="8000" placeholder="想说什么，都可以…"></textarea>
       <div class="chat-compose-tools"><button data-life-chat-photo aria-label="添加照片" title="添加照片">${chatIcon('photo')}<span>照片</span></button><button data-chat-voice aria-label="实时语音" title="实时语音">${chatIcon('voice')}<span>语音聊</span></button><button data-chat-memory aria-label="个人记忆" title="个人记忆">${chatIcon('idea')}<span>记忆</span></button><button data-chat-organize aria-label="整理成记录" title="整理成记录">${chatIcon('bookmark')}<span>整理</span></button><button class="btn primary life-chat-send" data-life-chat-send aria-label="发送" title="发送">${chatIcon('send')}</button><button class="btn ghost life-chat-stop" data-life-chat-stop aria-label="停止" title="停止" hidden>${chatIcon('stop')}</button></div>
       </div>
@@ -234,6 +251,14 @@ function renderChat(host: HTMLElement, launch: Launch): void {
   composerResize.observe(messagesEl);
   const input = host.querySelector<HTMLTextAreaElement>('#life-chat-input')!;
   input.value = draft.pendingReply ?? '';
+  const related = host.querySelector<HTMLInputElement>('[data-chat-linked]');
+  host.querySelector('[data-chat-keepsake]')?.addEventListener('click', () => {
+    if (sending || disposed) return;
+    keepsake = undefined;
+    host.querySelector('.chat-reference')?.remove();
+    status('');
+    syncComposer(true); render(false); input.focus();
+  });
   let selectedMemory: PersonalMemory | undefined;
   let skipRecallOnce = false;
   const selected = host.querySelector<HTMLButtonElement>('[data-chat-unpick]')!;
@@ -327,7 +352,7 @@ function renderChat(host: HTMLElement, launch: Launch): void {
     cancelReplyPaint();
     const scrollTop = messagesEl.scrollTop;
     const nearBottom = messagesEl.scrollHeight - messagesEl.scrollTop - messagesEl.clientHeight < 100;
-    const welcome = !draft.messages.length ? `<section class="chat-welcome"><div class="chat-welcome-heading"><div class="chat-emblem" aria-hidden="true">${chatIcon('spark')}</div><div><div class="chat-eyebrow">一处随时能坐坐的地方</div><h3>你好，我是拾光</h3></div></div><p>今天有什么小事，或突然冒出的想法？<br>可以一起琢磨，也可以只是聊聊。</p><div class="chat-starters"><button data-chat-prompt="今天有件小事，想和你聊聊。"><i>${chatIcon('chat')}</i>聊聊今天</button><button data-chat-prompt="我有一个想法，想请你帮我一起想想。"><i>${chatIcon('idea')}</i>帮我想想</button><button data-chat-prompt="我有个问题，想请你解释一下："><i>${chatIcon('question')}</i>解答问题</button><button data-chat-prompt="帮我分析一下我这个月的消费情况。"><i>${chatIcon('ledger')}</i>分析消费</button></div><p class="chat-auto-note">默认在本机记住偏好、写下经历。发送文字时可附一条相关记忆，在下方「记忆」中调整。</p></section>` : '';
+    const welcome = !draft.messages.length && keepsake ? keepsakeWelcome(keepsake) : !draft.messages.length ? `<section class="chat-welcome"><div class="chat-welcome-heading"><div class="chat-emblem" aria-hidden="true">${chatIcon('spark')}</div><div><div class="chat-eyebrow">一处随时能坐坐的地方</div><h3>你好，我是拾光</h3></div></div><p>今天有什么小事，或突然冒出的想法？<br>可以一起琢磨，也可以只是聊聊。</p><div class="chat-starters"><button data-chat-prompt="今天有件小事，想和你聊聊。"><i>${chatIcon('chat')}</i>聊聊今天</button><button data-chat-prompt="我有一个想法，想请你帮我一起想想。"><i>${chatIcon('idea')}</i>帮我想想</button><button data-chat-prompt="我有个问题，想请你解释一下："><i>${chatIcon('question')}</i>解答问题</button><button data-chat-prompt="帮我分析一下我这个月的消费情况。"><i>${chatIcon('ledger')}</i>分析消费</button></div><p class="chat-auto-note">默认在本机记住偏好、写下经历。发送文字时可附一条相关记忆，在下方「记忆」中调整。</p></section>` : '';
     const messages = draft.messages.map((message, index) => {
       const sources = [...(message.photos ?? []).map(photo => ({ src: photo.dataUrl || messagePhotoUrls.get(photo.attachmentId!), ref: photo.attachmentId })), ...(message.photoRefs ?? []).map(ref => ({ src: messagePhotoUrls.get(ref), ref }))];
       const chart = messageChart(message);
@@ -389,7 +414,7 @@ function renderChat(host: HTMLElement, launch: Launch): void {
       else (tail ?? text).append(slot);
       content.append(actions);
     });
-    messagesEl.querySelectorAll<HTMLButtonElement>('[data-chat-prompt]').forEach(button => button.onclick = () => { input.value = button.dataset.chatPrompt!; input.dispatchEvent(new Event('input')); input.focus(); });
+    messagesEl.querySelectorAll<HTMLButtonElement>('[data-chat-prompt]').forEach(button => button.onclick = () => { if (related && keepsake) related.checked=button.hasAttribute('data-include-related'); input.value = button.dataset.chatPrompt!; input.dispatchEvent(new Event('input')); input.focus(); });
     messagesEl.querySelectorAll<HTMLButtonElement>('[data-chat-copy]').forEach(button => button.onclick = () => {
       const message = draft.messages[Number(button.dataset.chatCopy)];
       const text = button.dataset.chatCopy === 'incomplete' ? streamedReply : message ? replyText(message) || `图表：${message.chart?.title ?? ''}` : undefined;
@@ -605,7 +630,12 @@ function renderChat(host: HTMLElement, launch: Launch): void {
     if (draft.aiExcluded || existing?.aiExcluded) { status('这条记录已排除 AI，不能发送对话。'); return; }
     const text = input.value.trim() || '（一张照片）';
     const photos = draft.photos.map(photo => ({ ...photo }));
-    draft.messages.push({ role: 'user', content: text, unanswered: true, photos: photos.length ? photos : undefined });
+    const message:LifeChatMessage = { role: 'user', content: text, unanswered: true, photos: photos.length ? photos : undefined };
+    if (keepsake) {
+      message.plannedLife = message.ledgerAnalysis = true;
+      referenced.set(message, !!related?.checked);
+    }
+    draft.messages.push(message);
     draft.photos = [];
     input.value = '';
     resizeInput();
@@ -650,19 +680,24 @@ function renderChat(host: HTMLElement, launch: Launch): void {
         }
       }
       const message = draft.messages[messageIndex];
+      if (!keepsake && referenced.has(message)) throw new Error('引用已移除，请返回回忆重新提问');
+      const reference = keepsake && referenced.has(message) ? {item:keepsake,related:!!referenced.get(message)} : undefined;
       const history = draft.messages.slice(0,messageIndex+1);
+      // 移除后不延续带引用的查询条件或提问。
+      if (!reference && lifeEvidence.get(history.at(-2)!)?.result?.keepsake) history.splice(0,messageIndex);
       const report = isLifeLedgerQuestion(message.content);
       const direct = !ledgerScopes.has(messageIndex) && !photos.length;
       const offline = localOnlyLedger(message.content) || navigator.onLine === false;
       const today = dayKey(Date.now());
-      const life = direct ? lifeRequest(history,today) : undefined;
-      if (localOnlyLife(message.content) || (life && offline)) throw new Error('当前不会发送问题或记录。生活检索需要模型规划，请在拾光里直接查看记录。');
+      const life = reference ? {question:message.content.trim(),today,context:[],sources:[]}
+        : direct ? lifeRequest(history,today) : undefined;
+      if (!reference && (localOnlyLife(message.content) || (life && offline))) throw new Error('当前不会发送问题或记录。生活检索需要模型规划，请在拾光里直接查看记录。');
       if (message.plannedLife && !life) throw new Error('请用文字重新指定生活检索条件');
       const request = direct && !life && !message.localLedger && (message.plannedLedger || (!message.ledgerAnalysis && (!report || !plainLedgerReport(message.content))))
         ? planRequest(history,today) : undefined;
       const quick = direct && !life && !message.ledgerAnalysis && !!planLedgerLookup(history);
       const localLookup = !!message.localLedger || (quick && (!request || offline || !await queryModelConfigured()));
-      if (!localLookup && (localOnlyLedger(message.content) || (request && offline))) {
+      if (!reference && !localLookup && (localOnlyLedger(message.content) || (request && offline))) {
         throw new Error('这组条件需要模型规划。当前未联网，可用月份和关键词在本机查找。');
       }
       if (message.plannedLedger && !request) throw new Error('请用文字重新指定查账条件');
@@ -670,7 +705,10 @@ function renderChat(host: HTMLElement, launch: Launch): void {
       const ledger = ledgerRequest ? await confirmLifeLedgerAi(draft.messages[messageIndex].content, signal, {
         scope: ledgerScopes.get(messageIndex), onScopeChange: scope => ledgerScopes.set(messageIndex, scope),
       }) : undefined;
-      let expectedDestination = localLookup ? undefined : ledgerRequest
+      const localOnly = !!reference && (offline || noSend.test(message.content.replace(/\s+/g,'')) || !await queryModelConfigured());
+      let expectedDestination = localOnly
+        ? {baseUrl:(await getSetting('ai.baseUrl')).trim(),model:(await getSetting('ai.model')).trim()}
+        : localLookup ? undefined : ledgerRequest
         ? (ledger ? ledger.expectedDestination : false) : await getLifeChatDestination(signal);
       let lifeGrant:LifeGrant|undefined;
       let queryGrant:QueryGrant|undefined;
@@ -683,10 +721,10 @@ function renderChat(host: HTMLElement, launch: Launch): void {
       const previous = queryEvidence.get(history[messageIndex-1]);
       if (life && expectedDestination && !disposed && isCurrentSession()) {
         const review = await prepareLife(life,expectedDestination,signal,{
-          previous: lifeEvidence.get(history[messageIndex-1]), choose:chooseLifeFocus, ledger: previous, onStep: step=>status(step), check,
+          keepsake:reference, previous: lifeEvidence.get(history[messageIndex-1]), choose:chooseLifeFocus, ledger: previous, onStep: step=>status(step), check,
         });
         queryStarted = true;
-        const choice = review.cancelled ? false : review.result ? await confirmLifeSearch(review.result,signal,{...expectedDestination,question:life.question}) : 'local';
+        const choice = review.cancelled ? false : review.result ? await confirmLifeSearch(review.result,signal,{...expectedDestination,question:life.question,localOnly}) : 'local';
         if (!choice) expectedDestination = false;
         else lifeGrant = approveLife(review,choice==='analyze');
       } else if (request && !localLookup && expectedDestination && !disposed && isCurrentSession()) {
@@ -842,7 +880,8 @@ function renderChat(host: HTMLElement, launch: Launch): void {
     host.querySelector<HTMLButtonElement>('[data-life-chat-send]')!.hidden = sending;
     host.querySelector<HTMLButtonElement>('[data-life-chat-send]')!.disabled = blocked || sourceState !== 'ready' || !hasInput;
     input.disabled = blocked;
-    host.querySelectorAll<HTMLButtonElement>('[data-life-chat-photo],[data-chat-voice],[data-chat-memory]').forEach(button => { button.disabled = blocked || sourceState !== 'ready'; });
+    host.querySelectorAll<HTMLButtonElement>('[data-life-chat-photo],[data-chat-voice],[data-chat-memory]').forEach(button => { button.disabled = blocked || sourceState !== 'ready' || !!keepsake; });
+    host.querySelectorAll<HTMLInputElement|HTMLButtonElement>('[data-chat-keepsake],[data-chat-linked]').forEach(control => { control.disabled=blocked; });
     host.querySelector('[data-chat-voice]')!.setAttribute('aria-expanded', String(voiceOpen));
     header.querySelectorAll<HTMLButtonElement>('button:not([data-act="back"])').forEach(button => { button.disabled = blocked; });
     messagesEl.querySelectorAll<HTMLButtonElement>('[data-chat-prompt],[data-chat-regenerate],[data-life-chat-retry],[data-life-chat-summary],[data-life-chat-continue],[data-ledger-evidence],[data-ledger-followup],[data-life-expand],[data-life-hit],[data-more-life]').forEach(button => { button.disabled = blocked; });

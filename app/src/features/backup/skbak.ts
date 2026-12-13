@@ -15,6 +15,7 @@ import { validateLifeDraft } from '../../core/repo/lifeDraftRepo';
 import { lifeDraftAttachmentRefs } from '../../core/lifeDraftPhotos';
 import { validateChatChart } from '../../core/chatChart';
 import { validateLifeEdition } from '../../core/repo/lifeEditionRepo';
+import { KEEPSAKE_KEY, validateKeepsakeSettings } from '../../core/repo/keepsakeRepo';
 import { WISH_KEY, validateWishes } from '../../core/repo/wishRepo';
 import { PERSONAL_MEMORY_KEY, validatePersonalMemories } from '../../core/repo/personalMemoryRepo';
 
@@ -242,6 +243,13 @@ export async function parseSkbak(
   const wishes = dump.settings.filter((r): r is Record<string, unknown> => isRecord(r) && r.key === WISH_KEY);
   if (wishes.length > 1) throw new Error('备份包心愿清单重复');
   if (wishes.length) validateWishes(wishes[0].value);
+  const keepsakes = dump.settings.filter((r): r is Record<string, unknown> => isRecord(r) && r.key === KEEPSAKE_KEY);
+  if (keepsakes.length > 1) throw new Error('备份包生活回顾设置重复');
+  if (keepsakes.length) {
+    const row = keepsakes[0];
+    if (Object.keys(row).length !== 3 || !Number.isSafeInteger(row.updatedAt)) throw new Error('备份包生活回顾设置损坏');
+    validateKeepsakeSettings(row.value);
+  }
   for (const key of ['life.autoRemember', 'life.autoDiary', 'life.autoRecall']) {
     const settings = dump.settings.filter((row): row is Record<string, unknown> => isRecord(row) && row.key === key);
     if (settings.length > 1 || (settings.length && typeof settings[0].value !== 'boolean')) {
