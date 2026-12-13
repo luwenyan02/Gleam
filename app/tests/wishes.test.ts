@@ -7,7 +7,7 @@ import { exportAll, restoreAll } from '../src/core/repo/backupRepo';
 import { buildSkbak, parseSkbak } from '../src/features/backup/skbak';
 import {
   createWish, updateWish, deleteWish, listWishes, finishWish, undoFinish, getWishBills, wishTotal,
-  WISH_KEY, type Wish,
+  WISH_KEY, pickableBills, type Wish,
 } from '../src/core/repo/wishRepo';
 
 beforeEach(async () => { await db.delete(); await db.open(); });
@@ -76,6 +76,7 @@ it('两笔合计 42 元，解绑后 38 元，原账、日记不变，排除已�
   await setSetting('reimburse.countAsIncome',false);
   const one=unlinked.visits[0].bills;
   expect(wishTotal(one,await getWishBills(one))).toBe(3800);
+  expect((await pickableBills(one)).find(b=>b.id===1)?.fen).toBe(3800);
   await db.entries.update(1,{deletedAt:1});
   expect(wishTotal(one,await getWishBills(one))).toBeNull();
   await db.entries.put(bill(1,5000,{createdAt:888}));
@@ -85,16 +86,26 @@ it('两笔合计 42 元，解绑后 38 元，原账、日记不变，排除已�
 
 it('验证日期、免费和消费互斥，备份迁移不会接受损坏数据', async () => {
   await db.entries.add(bill(1,600));
-  const w = await finishWish(await createWish(meal));
+  const w = await finishWish(await updateWish(await createWish(meal),{bills:[refs[0]]}));
   for (const patch of [{date:'2025-02-29'}, {date:'2999-01-01'}, {bills:[refs[0]], free:true}]) {
     await expect(updateWish(w,{visits:[{...w.visits[0],...patch}]})).rejects.toThrow();
   }
   const dump = await exportAll();
+  const plain = await parseSkbak(await (await buildSkbak(dump)).arrayBuffer());
+  await db.close();
+  await db.open();
+  expect(await listWishes()).toEqual([w]);
+  await deleteWish(w);
+  await restoreAll(plain.dump);
+  expect(await listWishes()).toEqual([w]);
+  expect(wishTotal(w.visits[0].bills,await getWishBills(w.visits[0].bills))).toBe(600);
   const encrypted = await buildSkbak(dump, '虚构口令');
   const copy = await parseSkbak(await encrypted.arrayBuffer(),'虚构口令');
   await deleteWish(w);
   await restoreAll(copy.dump);
   expect(await listWishes()).toEqual([w]);
+  expect(await getSetting('life.aiEnabled')).toBe(false);
+  expect((await pickableBills(w.visits[0].bills)).map(b => b.fen)).toEqual([600]);
   const row = dump.settings.find((s:any)=>s.key===WISH_KEY) as {value: Wish[]};
   row.value[0].title = '';
   await expect(parseSkbak(await (await buildSkbak(dump)).arrayBuffer())).rejects.toThrow(/心愿/);

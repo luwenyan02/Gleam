@@ -86,12 +86,12 @@ function eligible(row?: Entry): row is Entry {
 }
 
 /** 账单仅存引用。改价、原单退款、报销、删除与还原均以当前账本为准。 */
-async function describe(rows: Entry[]): Promise<Map<number, WishBill>> {
+async function describe(rows: Entry[], allExpenses?: Entry[]): Promise<Map<number, WishBill>> {
   const result = new Map<number, WishBill>();
   if (!rows.length) return result;
   const [categories, merchants, refunds, income] = await Promise.all([
     db.categories.toArray(), db.merchants.toArray(),
-    db.entries.where('refundOfEntryId').anyOf(rows.map(e => e.id)).toArray(),
+    allExpenses ?? db.entries.where('refundOfEntryId').anyOf(rows.map(e => e.id)).toArray(),
     getSetting('reimburse.countAsIncome'),
   ]);
   const cats = new Map(categories.map(c => [c.id, c.name]));
@@ -142,9 +142,10 @@ export async function pickableBills(current: BillRef[]): Promise<WishBill[]> {
   return db.transaction('r', db.settings, db.categories, db.merchants, db.entries, async () => {
     const taken = new Set((await listWishes()).flatMap(allRefs).map(refKey));
     for (const ref of current) taken.delete(refKey(ref));
-    const rows = (await db.entries.where('[deletedAt+type]').equals([0,'expense']).sortBy('occurredAt'))
-      .filter(e => eligible(e) && !taken.has(refKey(e))).reverse();
-    return [...(await describe(rows)).values()];
+    // 选择器已读取全部未删支出，直接复用其中的退款，避免再对每笔原账做索引查询。
+    const expenses = await db.entries.where('[deletedAt+type]').equals([0,'expense']).sortBy('occurredAt');
+    const rows = expenses.filter(e => eligible(e) && !taken.has(refKey(e))).reverse();
+    return [...(await describe(rows,expenses)).values()];
   });
 }
 

@@ -12,7 +12,7 @@ import { openEntryDetail } from '../detail/entrySwipe';
 import { confirmDialog } from '../shell/dialog';
 import { closeSubpage, openSubpage, registerSubpage, SUBPAGE_CLOSE_EVENT } from '../shell/router';
 import { showToast } from '../shell/toast';
-import { billLine, chooseBills, editVisit, editWish, wishError, wishIcons } from './wishSheets';
+import { billLine, chooseBills, editVisit, editWish, wishError, wishIcons, type WishEditorState } from './wishSheets';
 import './wishes.css';
 
 const tabs = ['想做的','已完成','已收起'] as const;
@@ -87,11 +87,12 @@ function renderList(body: HTMLElement) {
       ${!q && filter === '全部' && tab === '想做的' ? '<p>一本想读的书，一家朋友推荐的小店。</p><button class="btn compact primary" data-wish-first>记下第一个心愿</button>' : ''}</div>`;
     body.scrollTop = reset ? 0 : y;
   }
+  const editor: WishEditorState = {};
   function add() {
     editWish(undefined,() => {
       tab = '想做的'; filter = '全部'; query.value = ''; query.hidden = true; search.setAttribute('aria-expanded','false');
       body.querySelector('.ws-filters')!.scrollLeft = 0; draw(true);
-    });
+    },editor);
   }
   head.querySelector<HTMLButtonElement>('[data-wish-add]')!.onclick = add;
   search.onclick = () => {

@@ -18,38 +18,47 @@ export function wishError(reason: unknown): void {
   showToast(reason instanceof Error ? reason.message : '没有保存，请重试');
 }
 
-function sheet(title: string, body: string, init: (el: HTMLElement, save: HTMLButtonElement) => () => Promise<void>) {
-  openSheet({ ariaLabel: title, render(el) {
+function sheet(title: string, body: string, init: (el: HTMLElement, save: HTMLButtonElement) => () => Promise<void>,
+  onDismiss?: (discard: boolean) => void) {
+  let discard = false;
+  openSheet({ ariaLabel: title, onClose: () => onDismiss?.(discard), render(el) {
     el.innerHTML = `<div class="sheet-head"><h3>${title}</h3><button data-wish-close class="icon-btn" aria-label="关闭">${iconHtml('ic-close',18)}</button></div>
       <div class="sheet-scroll ws-form">${body}</div>
       <button class="btn primary" data-wish-save>保存</button>`;
     const save = el.querySelector<HTMLButtonElement>('[data-wish-save]')!;
     const submit = init(el,save);
-    el.querySelector<HTMLButtonElement>('[data-wish-close]')!.onclick = closeSheet;
+    el.querySelector<HTMLButtonElement>('[data-wish-close]')!.onclick = () => { discard = true; closeSheet(); };
     save.onclick = async () => {
       save.disabled = true;
-      try { await submit(); if (save.isConnected) closeSheet(); }
+      try { await submit(); discard = true; if (save.isConnected && !el.inert) closeSheet(); }
       catch (reason) { save.disabled = false; wishError(reason); }
     };
   } });
 }
 
-export function editWish(item?: Wish, afterCreate?: () => void) {
-  let category = item?.category ?? '其他';
-  const cleanTitle = (text: string) => text.trim();
+export interface WishEditorState { draft?: WishDraft; manual?: boolean; expanded?: boolean }
+export function editWish(item?: Wish, afterCreate?: () => void, state?: WishEditorState) {
+  const initial = item ?? state?.draft;
+  let category = initial?.category ?? '其他';
+  let manual = !!item || !!state?.manual;
+  let read: () => WishDraft;
+  let details: HTMLDetailsElement;
   sheet(item ? '编辑心愿' : '记心愿', `<label>想做什么
-      <input class="ws-input" maxlength="160" data-wish-title placeholder="一本书、一家店，或者想去的地方" value="${esc(item?.title ?? '')}"></label>
+      <input class="ws-input" maxlength="160" data-wish-title placeholder="一本书、一家店，或者想去的地方" value="${esc(initial?.title ?? '')}"></label>
     <div class="ws-choices" role="group" aria-label="心愿分类">${wishCategories.map(k =>
       `<button class="chip" data-wish-kind="${k}">${iconHtml(wishIcons[k],16)}${k}</button>`).join('')}</div>
-    <details ${item?.who || item?.note ? 'open':''}><summary data-wish-more>推荐人、来源与备注</summary>
-      <label>谁推荐的<input class="ws-input" maxlength="64" data-wish-who placeholder="选填" value="${esc(item?.who ?? '')}"></label>
-      <label>来源与备注<textarea class="ws-input" data-wish-note maxlength="1000" rows="3" placeholder="在哪里看到的，哪一点打动了你？">${esc(item?.note ?? '')}</textarea></label>
+    <details ${state?.expanded || item?.who || item?.note ? 'open':''}><summary data-wish-more>推荐人、来源与备注</summary>
+      <label>谁推荐的<input class="ws-input" maxlength="64" data-wish-who placeholder="选填" value="${esc(initial?.who ?? '')}"></label>
+      <label>来源与备注<textarea class="ws-input" data-wish-note maxlength="1000" rows="3" placeholder="在哪里看到的，哪一点打动了你？">${esc(initial?.note ?? '')}</textarea></label>
     </details>`, (el,save) => {
     const title = el.querySelector<HTMLInputElement>('[data-wish-title]')!;
     const kinds = el.querySelectorAll<HTMLButtonElement>('[data-wish-kind]');
-    let explicit = !!item;
+    details = el.querySelector('details')!;
+    read = () => ({ title:title.value, category,
+      who:el.querySelector<HTMLInputElement>('[data-wish-who]')!.value,
+      note:el.querySelector<HTMLTextAreaElement>('[data-wish-note]')!.value });
     function refresh() {
-      save.disabled = !cleanTitle(title.value);
+      save.disabled = !title.value.trim();
       for (const b of kinds) {
         const active = category === b.dataset.wishKind;
         b.classList.toggle('active',active); b.setAttribute('aria-pressed',String(active));
@@ -57,25 +66,30 @@ export function editWish(item?: Wish, afterCreate?: () => void) {
     }
     title.oninput = () => {
       const s = title.value;
-      if (!explicit) category = /想吃|餐厅|饭店|面馆|火锅|咖啡/.test(s) ? '想吃' :
+      if (!manual) category = /想吃|餐厅|饭店|面馆|火锅|咖啡/.test(s) ? '想吃' :
         /电影|影片/.test(s) ? '电影' : /追剧|电视剧|剧集/.test(s) ? '追剧' :
         /想读|读完|本书|看书/.test(s) ? '想读' : /想去|旅行|公园/.test(s) ? '想去' : /想买|入手/.test(s) ? '想买' : '其他';
       refresh();
     };
     for (const b of kinds) b.onclick = () => {
-      explicit = true; category = b.dataset.wishKind as WishCategory; refresh();
+      manual = true; category = b.dataset.wishKind as WishCategory; refresh();
     };
     title.onkeydown = e => { if (!e.isComposing && e.key === 'Enter') { e.preventDefault(); save.click(); } };
     refresh();
     if (!item) requestAnimationFrame(() => { if (title.isConnected && !el.inert) title.focus({preventScroll:true}); });
     return async () => {
-      const draft: WishDraft = { title:cleanTitle(title.value), category,
-        who:el.querySelector<HTMLInputElement>('[data-wish-who]')!.value.trim(),
-        note:el.querySelector<HTMLTextAreaElement>('[data-wish-note]')!.value.trim() };
+      const values = read();
+      const draft = { title:values.title.trim(), category, who:values.who.trim(), note:values.note.trim() };
       if (item) await updateWish(item,draft);
       else { await createWish(draft); afterCreate?.(); }
       showToast(item ? '心愿已更新' : '已记入心愿清单');
     };
+  }, discard => {
+    if (!state) return;
+    // 仅在当前清单页保留，明确关闭或保存后清空，不落库。
+    state.draft = discard ? undefined : read();
+    state.manual = !discard && manual;
+    state.expanded = !discard && details.open;
   });
 }
 

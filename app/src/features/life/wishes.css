@@ -39,8 +39,9 @@
 .ws-form label:not(.ws-free){display:block;color:var(--muted);margin-top:6px}
 .ws-form label .ws-input{margin-top:6px;color:var(--fg)}
 .ws-form summary{cursor:pointer;display:list-item;line-height:44px;color:var(--muted)}
-.ws-choices{display:flex;gap:7px;flex-wrap:wrap;margin:14px 0 6px}
-.ws-choices button{min-height:44px;padding:6px 10px;flex:1;min-width:68px}
+.ws-choices{display:grid;grid-template-columns:repeat(12,minmax(0,1fr));gap:7px;margin:14px 0 6px}
+.ws-choices button{grid-column:span 3;min-height:44px;padding:6px 2px;min-width:44px;white-space:nowrap}
+.ws-choices button:nth-child(n+5){grid-column:span 4}
 .ws-free{color:var(--fg);font-weight:400;gap:9px;cursor:pointer}
 .ws-free input{width:20px;height:20px;accent-color:var(--primary)}
 .ws-form .sub{font-size:var(--text-meta);margin:6px 0}
