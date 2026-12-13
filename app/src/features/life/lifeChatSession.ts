@@ -1,7 +1,8 @@
 import { chatLookup } from '../../core/chatLookup';
 import { automaticMemoryTurn } from '../../core/repo/memoryTurn';
 import { captureLifeTurn } from '../../core/repo/lifeCaptureRepo';
-import type { LifeDraft } from '../../core/types';
+import type { LifeDraft, LifeChatMessage } from '../../core/types';
+import type { LedgerLookupResult } from '../../core/repo/ledgerLookup';
 import { continueLifeChat, type LifeAiInput } from '../../core/repo/lifeAiRepo';
 import { putLifeDraft } from '../../core/repo/lifeDraftRepo';
 import { getSetting } from '../../core/repo/settingsRepo';
@@ -12,6 +13,7 @@ import { isChatChartQuestion, ledgerChatChart } from '../../core/lifeChatChart';
 import { copyLifeDraft, lifeDraftPhotos } from '../../core/lifeDraftPhotos';
 
 // 只标记当前页面中已完成的本机读取，无原始参数或模型思考内容，刷新后随核对卡一起释放。
+export const localEvidence = new WeakMap<LifeChatMessage,LedgerLookupResult>();
 export const ledgerSteps = new WeakMap<LifeLedgerReview, string[]>();
 export const unsavedChatDrafts = new Map<string, LifeDraft>();
 interface DraftWrite {
@@ -96,7 +98,7 @@ export function getActiveChatReply(key: string): ChatReply | undefined { return 
 /** 仅在本次素材/目的地已获确认后启动。持有请求的是会话，而非聊天页面。 */
 export function startChatReply(
   draft: LifeDraft, messageIndex: number, regenerate: boolean,
-  options: Pick<LifeAiInput, 'photos' | 'ledgerGrant' | 'memoryGrant' | 'expectedDestination'> & { captureAt?: number; skipRecall?: boolean; ledgerAnalysis?: boolean; ledgerReview?: LifeLedgerReview },
+  options: Pick<LifeAiInput, 'photos' | 'localLookup' | 'ledgerGrant' | 'memoryGrant' | 'expectedDestination'> & { captureAt?: number; skipRecall?: boolean; ledgerAnalysis?: boolean; ledgerReview?: LifeLedgerReview },
 ): ChatReply {
   const running = active.get(draft.key);
   if (running) return running;
@@ -149,7 +151,7 @@ export function startChatReply(
         memoryGrant,
         body: '', messages: structuredClone(draft.messages.slice(0, messageIndex + 1)
           .filter((message, index) => index === messageIndex || !message.unanswered)),
-        photos: options.photos, ledgerGrant: options.ledgerGrant, expectedDestination: options.expectedDestination,
+        photos: options.photos, localLookup: options.localLookup, ledgerGrant: options.ledgerGrant, expectedDestination: options.expectedDestination,
         signal, noteId: draft.noteId, sourceUpdatedAt: draft.sourceUpdatedAt,
         onAgentStep: step => {
           if (signal.aborted || !reply.running) return;
@@ -181,6 +183,7 @@ export function startChatReply(
       const answered = draft.messages[messageIndex];
       delete answered.unanswered;
       if (options.ledgerAnalysis) answered.ledgerAnalysis = true;
+      if (turn.lookupResult) answered.localLedger = true;
       // 多条取消后若仅重试较早的问题，让它和本次回答成对，不把后续未发送内容当作已获回复。
       if (messageIndex < draft.messages.length - 1) {
         draft.messages.splice(messageIndex, 1);
@@ -194,7 +197,9 @@ export function startChatReply(
         ...(chart ? { chart } : {}),
         ...(memoryGrant ? { memoryContext: true } : {}),
         ...(turn.search ? { search: structuredClone(turn.search) } : {}),
+        ...(turn.lookupResult ? {localLedger:true} : {}),
         ...(options.ledgerAnalysis ? { ledgerAnalysis: true } : {}) });
+      if (turn.lookupResult) localEvidence.set(draft.messages.at(-1)!,turn.lookupResult);
       draft.chatReply = undefined;
       if (capture && !directQuery) {
         // 附加保存失败也必须保留已收到的正常回复。

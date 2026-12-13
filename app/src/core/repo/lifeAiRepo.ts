@@ -11,6 +11,7 @@ import { prepareLifeSummary, groupSummaryNotes, summaryNotesSource, LIFE_SUMMARY
 import { LIFE_CHAT_PROMPT, LIFE_CHAT_TEXT_STYLE } from '../lifeChatPrompt';
 import { chatChartInstruction } from '../lifeChatChart';
 import { analyzeWithTools } from './ledgerAgent';
+import { lookupLedgerEntries, planLedgerLookup, type LedgerLookupResult } from './ledgerLookup';
 import { hasLedgerToolPermission, assertLifeLedgerReviewFresh, consumeLifeLedgerGrant, revokeLifeLedgerGrant, type LifeLedgerGrant } from './lifeLedgerContextRepo';
 
 const MAX_INPUT = 24_000;
@@ -31,6 +32,8 @@ async function checkEnabled(signal?: AbortSignal, after = false): Promise<void> 
 export interface LifeAiInput {
   /** 当次账本摘要的一次性授权；不写入草稿、记录或备份。 */
   ledgerGrant?: LifeLedgerGrant;
+  /** 只在本机执行。未能解析时也不能降级为外部请求。 */
+  localLookup?: boolean;
   memoryGrant?: MemoryTurn;
   onAgentStep?: (step: string) => void;
   onDelta?: (text: string) => void;
@@ -46,6 +49,7 @@ export interface LifeAiInput {
 }
 
 export interface LifeChatTurnResult {
+  lookupResult?: LedgerLookupResult;
   reply: string;
   readyToSummarize: boolean;
   search?: ChatWebSearch;
@@ -159,6 +163,16 @@ export async function continueLifeChat(input: LifeAiInput): Promise<LifeChatTurn
       if (!message || (message.role !== 'user' && message.role !== 'assistant') || typeof message.content !== 'string') {
         throw new Error('对话内容无效');
       }
+    }
+    if (input.localLookup) {
+      const plan = planLedgerLookup(input.messages);
+      if (!plan || input.ledgerGrant || input.memoryGrant || input.photos?.length || input.body) {
+        throw new Error('请用文字重新指定查找的账单和时间');
+      }
+      const result = await lookupLedgerEntries(plan,input.signal,input.onAgentStep);
+      await checkEnabled(input.signal,true);
+      await checkSource(input);
+      return {reply:result.reply,lookupResult:result,readyToSummarize:false};
     }
     const memory = input.memoryGrant ? await consumeMemoryTurn(input.memoryGrant,
       input.messages.at(-1)?.role === 'user' ? input.messages.at(-1)!.content : '', input.expectedDestination) : undefined;

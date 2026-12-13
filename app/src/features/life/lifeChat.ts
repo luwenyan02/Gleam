@@ -30,6 +30,8 @@ import { openAiSettings } from '../settings/settings';
 import { AiConfigError } from '../../core/repo/aiRepo';
 import { isLifeLedgerQuestion, type LifeLedgerReview, type LifeLedgerScope } from '../../core/repo/lifeLedgerContextRepo';
 import { confirmLifeLedgerAi } from './lifeLedgerConsent';
+import { planLedgerLookup } from '../../core/ledgerLookupPlan';
+import { bindLookupResults, lookupResultsHtml } from './ledgerLookupResults';
 import { getActiveChatReply, persistChatDraft, stageChatDraft, startChatReply, unsavedChatDrafts, type ChatReply } from './lifeChatSession';
 import { bindLifeLedgerResults, lifeLedgerResultHtml } from './lifeLedgerResult';
 import { parseChatChartResponse, validateChatChart, type ChatChart } from '../../core/chatChart';
@@ -329,7 +331,7 @@ function renderChat(host: HTMLElement, launch: Launch): void {
       const failure = (cancelled || failedMessageIndex === index) && retryIndex != null && retryIndex >= 0
         ? `<div class="life-chat-failed" data-chat-message-index="${index}" ${cancelled ? 'data-chat-cancelled' : ''}><span>${esc(cancelled?.text ?? '未完成')}</span><button class="chip" data-life-chat-retry="${retryIndex}" data-retry-regenerate="${retryRegenerate}">重试</button></div>` : '';
       const actions = message.role === 'assistant' ? `<div class="chat-message-actions"><button data-chat-copy="${index}" aria-label="复制第 ${index + 1} 条消息" title="复制">${chatIcon('copy')}</button>${index === draft.messages.length - 1 ? `<button data-chat-regenerate aria-label="重新回答" title="重新回答">${chatIcon('retry')}</button>` : ''}${replyTime ? `<time class="chat-reply-time" datetime="${new Date(message.repliedAt!).toISOString()}" title="${esc(new Date(message.repliedAt!).toLocaleString())}" aria-label="回复时间 ${replyTime}">${replyTime}</time>` : ''}</div>` : '';
-      return `<article class="life-chat-bubble ${message.role}">${message.role === 'assistant' ? `<div class="chat-speaker"><i aria-hidden="true">${chatIcon('spark')}</i>拾光 AI${message.memoryContext ? ' · 已参考记忆' : ''}</div>` : ''}<div class="chat-message-content"><div class="chat-message-text">${message.role === 'user' ? esc(message.content) : renderChatText(replyText(message))}</div>${chart ? `<div data-chat-chart>${chatChartHtml(chart)}${message.ledgerAnalysis ? '<p class="sub chat-chart-source">本机账本快照 · 本次确认范围</p>' : ''}<div class="chat-chart-actions"><button class="chip" data-chat-chart-save="${index}">保存 PNG</button><button class="chip" data-chat-chart-share="${index}">分享图表</button></div></div>` : ''}${sources.length ? `<div class="life-chat-message-photos">${sources.map(({ src, ref }, photoIndex) => `<button class="chat-image-link" data-chat-image="${index}:${photoIndex}" aria-label="查看第 ${photoIndex + 1} 张图片">${src ? `<img src="${esc(src)}" alt="本轮照片 ${photoIndex + 1}">` : `<span>图片加载中</span><img hidden data-chat-photo-ref="${ref}" alt="本轮照片 ${photoIndex + 1}">`}</button>`).join('')}</div>` : ''}</div>${ledgerResults.has(index) ? lifeLedgerResultHtml(ledgerResults.get(index)!, index, sending) : ''}${actions}</article>${failure}`;
+      return `<article class="life-chat-bubble ${message.role}">${message.role === 'assistant' ? `<div class="chat-speaker"><i aria-hidden="true">${chatIcon('spark')}</i>拾光 AI${message.memoryContext ? ' · 已参考记忆' : ''}</div>` : ''}<div class="chat-message-content"><div class="chat-message-text">${message.role === 'user' ? esc(message.content) : renderChatText(replyText(message))}</div>${chart ? `<div data-chat-chart>${chatChartHtml(chart)}${message.ledgerAnalysis ? '<p class="sub chat-chart-source">本机账本快照 · 本次确认范围</p>' : ''}<div class="chat-chart-actions"><button class="chip" data-chat-chart-save="${index}">保存 PNG</button><button class="chip" data-chat-chart-share="${index}">分享图表</button></div></div>` : ''}${sources.length ? `<div class="life-chat-message-photos">${sources.map(({ src, ref }, photoIndex) => `<button class="chat-image-link" data-chat-image="${index}:${photoIndex}" aria-label="查看第 ${photoIndex + 1} 张图片">${src ? `<img src="${esc(src)}" alt="本轮照片 ${photoIndex + 1}">` : `<span>图片加载中</span><img hidden data-chat-photo-ref="${ref}" alt="本轮照片 ${photoIndex + 1}">`}</button>`).join('')}</div>` : ''}</div>${lookupResultsHtml(message,index,sending)}${ledgerResults.has(index) ? lifeLedgerResultHtml(ledgerResults.get(index)!, index, sending) : ''}${actions}</article>${failure}`;
     }).join('');
     const proposalStale = !!draft.summaryProposal && (draft.summaryProposal.sourceMessageCount < draft.messages.length || draft.photos.length > 0);
     const card = !summaryCardHidden && (readyToSummarize || draft.summaryProposal) ? `<section class="life-summary-card"><strong>${proposalStale ? '已有建议稿，对话已有新内容' : draft.summaryProposal ? '已有一版建议稿' : '已经有一个值得留下的片段了'}</strong><p>${proposalStale ? '建议稿不会自动覆盖你的修改；需要时可手动重新整理。' : '想把这段话整理成一条记录吗？'}</p><div><button class="btn primary" data-life-chat-summary>${draft.summaryProposal ? '查看建议稿' : '生成记录'}</button><button class="btn ghost" data-life-chat-continue>再聊聊</button></div></section>` : '';
@@ -391,6 +393,7 @@ function renderChat(host: HTMLElement, launch: Launch): void {
     });
     bindChatCharts(messagesEl);
     bindArtifacts();
+    bindLookupResults(messagesEl,draft.messages,() => !disposed && !sending && !voiceOpen && sourceState==='ready',status);
     bindLifeLedgerResults(messagesEl, ledgerResults, {
       isActive: () => !disposed && !sending,
       onError: message => status(message),
@@ -633,13 +636,17 @@ function renderChat(host: HTMLElement, launch: Launch): void {
           photos.push(await dataUrl(attachment.blob));
         }
       }
-      const ledgerRequest = draft.messages[messageIndex]?.ledgerAnalysis || ledgerScopes.has(messageIndex) || isLifeLedgerQuestion(draft.messages[messageIndex]?.content ?? '');
+      const message = draft.messages[messageIndex];
+      const localLookup = !!message.localLedger || (!ledgerScopes.has(messageIndex) && !photos.length
+        && !!planLedgerLookup(draft.messages.slice(0,messageIndex+1)));
+      const ledgerRequest = !localLookup && (message.ledgerAnalysis || ledgerScopes.has(messageIndex) || isLifeLedgerQuestion(message.content));
       const ledger = ledgerRequest ? await confirmLifeLedgerAi(draft.messages[messageIndex].content, signal, {
         scope: ledgerScopes.get(messageIndex), onScopeChange: scope => ledgerScopes.set(messageIndex, scope),
       }) : undefined;
-      const expectedDestination = ledgerRequest ? (ledger ? ledger.expectedDestination : false) : await getLifeChatDestination(signal);
+      const expectedDestination = localLookup ? undefined : ledgerRequest
+        ? (ledger ? ledger.expectedDestination : false) : await getLifeChatDestination(signal);
       if (disposed || !isCurrentSession()) return;
-      if (!expectedDestination || signal.aborted) {
+      if (expectedDestination === false || signal.aborted) {
         const question = draft.messages[messageIndex];
         if (question?.role !== 'user') return;
         const answer = draft.messages[messageIndex + 1];
@@ -650,18 +657,18 @@ function renderChat(host: HTMLElement, launch: Launch): void {
         failedMessageIndex = undefined;
         status(''); render(); return;
       }
-      status('拾光正在想…');
+      status(localLookup ? '正在核对本机账单…' : '拾光正在想…');
       // 前台文字发送已确认后，让出低优先级的语音排版请求。
       voiceLayouts.cancel();
       const question = draft.messages[messageIndex].content;
-      const memoryGrant = captureAt && selectedMemory && !ledger && !photos.length && recallTopic(question)
+      const memoryGrant = captureAt && expectedDestination && selectedMemory && !ledger && !photos.length && recallTopic(question)
         ? grantMemoryTurn(selectedMemory, question, expectedDestination) : undefined;
       const skipRecall = skipRecallOnce || !!selectedMemory;
       if (captureAt) { chooseMemory(); skipRecallOnce = false; }
       const task = startChatReply(draft, messageIndex, regenerate, {
         captureAt, memoryGrant, skipRecall,
         photos: ledger ? [] : photos, ledgerGrant: ledger ? ledger.ledgerGrant : undefined,
-        expectedDestination, ledgerAnalysis: !!ledger, ledgerReview: ledger ? ledger.review : undefined,
+        expectedDestination, localLookup, ledgerAnalysis: !!ledger || localLookup, ledgerReview: ledger ? ledger.review : undefined,
       });
       cancelledTurns.clear();
       // 从这里起请求归会话持有；页面销毁只解除订阅，不中止已确认的发送。

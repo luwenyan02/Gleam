@@ -328,6 +328,8 @@ export interface LifeChatMessage {
   voiceDisplay?: string;
   /** 含已确认账本分析；后续携带此会话文字时必须再次展示并确认。不是授权凭据。 */
   ledgerAnalysis?: boolean;
+  /** 本地查找账单的问答。仅用于承接当前会话，不进入普通续聊的出站上下文。 */
+  localLedger?: boolean;
   /** 此回复曾引用本机个人记忆，后续普通上下文不自动重发。 */
   memoryContext?: boolean;
   /** 仍未得到回复的本机问题。不能默认为新一轮已同意发送的历史。 */

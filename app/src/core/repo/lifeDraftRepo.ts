@@ -174,6 +174,7 @@ export function validateLifeDraft(input: unknown): asserts input is LifeDraft {
     }
     if (message.ledgerAnalysis != null && typeof message.ledgerAnalysis !== 'boolean') throw new Error('账本分析标记无效');
     if (message.unanswered != null && (message.role !== 'user' || typeof message.unanswered !== 'boolean')) throw new Error('待回答消息标记无效');
+    if (message.localLedger != null && (typeof message.localLedger !== 'boolean' || !message.ledgerAnalysis)) throw new Error('本机查账标记无效');
     if (message.memoryContext != null && (message.role !== 'assistant' || typeof message.memoryContext !== 'boolean')) throw new Error('个人记忆标记无效');
     if (message.chart != null) {
       if (message.role !== 'assistant') throw new Error('仅助手消息支持图表');
@@ -209,11 +210,13 @@ function sameMessage(left: LifeChatMessage, right: LifeChatMessage): boolean {
 function preservePrivacyMarkers(preferred: LifeChatMessage[], known: LifeChatMessage[]): LifeChatMessage[] {
   const identity = (message: LifeChatMessage) => JSON.stringify([message.role, message.content, message.photoRefs ?? [], message.photos ?? []]);
   const marked = new Set(known.filter(message => message.ledgerAnalysis).map(identity));
+  const local = new Set(known.filter(message => message.localLedger).map(identity));
   const privateReplies = new Set(known.filter(message => message.memoryContext).map(identity));
   if (!marked.size && !privateReplies.size) return preferred;
   return preferred.map(message => {
     const key = identity(message);
     return { ...message, ...(marked.has(key) ? { ledgerAnalysis: true } : {}),
+      ...(local.has(key) ? { localLedger: true, ledgerAnalysis: true } : {}),
       ...(privateReplies.has(key) ? { memoryContext: true } : {}) };
   });
 }
@@ -265,7 +268,7 @@ export async function getLifeDraft(key: string): Promise<LifeDraft | undefined> 
 
 function conversationIdentity(messages: LifeChatMessage[], privacy = true): string {
   return JSON.stringify(messages.map(message => [message.role, message.content, message.photoRefs ?? [], message.photos ?? [],
-    message.voiceDisplay, message.chart, message.search, message.repliedAt, privacy ? !!message.ledgerAnalysis : false, ...(privacy && message.memoryContext ? [true] : [])]));
+    message.voiceDisplay, message.chart, message.search, message.repliedAt, privacy ? !!message.ledgerAnalysis : false, ...(privacy && message.memoryContext ? [true] : []), ...(privacy && message.localLedger ? ['local'] : [])]));
 }
 
 async function conversationHash(messages: LifeChatMessage[]): Promise<string> {
@@ -487,6 +490,7 @@ export async function saveLifeDraft(key: string): Promise<number> {
         ...(message.repliedAt != null ? { repliedAt: message.repliedAt } : {}),
         ...(message.search ? { search: structuredClone(message.search) } : {}),
         ...(message.ledgerAnalysis ? { ledgerAnalysis: true } : {}),
+        ...(message.localLedger ? { localLedger: true } : {}),
         ...(message.memoryContext ? { memoryContext: true } : {}),
         ...(message.unanswered ? { unanswered: true } : {}),
         ...(messageRefs.length ? { photoRefs: messageRefs } : {}),

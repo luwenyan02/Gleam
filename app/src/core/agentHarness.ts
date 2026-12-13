@@ -1,11 +1,11 @@
 /** 单轮任务的有限工具循环。工具只有注册表提供的闭包，不能自行访问网络、数据库或其他会话。 */
-export interface ReadTool {
+export interface ReadTool<T = unknown> {
   name: string;
   description: string;
   label: string;
   /** 只接受必填、枚举范围内的字符串参数。 */
   fields: Record<string, readonly string[]>;
-  read: (args: Record<string,string>) => unknown;
+  read: (args: Record<string,string>) => T | Promise<T>;
 }
 
 export interface ToolRequest {
@@ -27,6 +27,26 @@ const MAX_CALLS = 6;
 const MAX_ROUNDS = 5;
 const MAX_CONTEXT = 40_000;
 
+function validateArgs(tool: ReadTool, args: Record<string,string>) {
+  const names = Object.keys(tool.fields);
+  if (!args || typeof args !== 'object' || Array.isArray(args) || Object.keys(args).length !== names.length
+    || names.some(k => !Object.hasOwn(args,k) || !tool.fields[k].includes(args[k]))) {
+    throw new Error('工具参数超出本次确认范围，已停止');
+  }
+  return names;
+}
+
+/** 本机可以直接执行指定的只读工具。只有明确列入模型注册表的工具才可被远程调用。 */
+export async function runReadTool<T>(tool: ReadTool<T>, args: Record<string,string>,
+  signal?: AbortSignal, onStep?: (label:string) => void): Promise<T> {
+  signal?.throwIfAborted();
+  validateArgs(tool,args);
+  onStep?.(tool.label);
+  const value = await tool.read(args);
+  signal?.throwIfAborted();
+  return value;
+}
+
 function decode(raw: unknown, registry: Map<string,ReadTool>) {
   const call = raw as ToolCall;
   const f = call?.function;
@@ -35,11 +55,7 @@ function decode(raw: unknown, registry: Map<string,ReadTool>) {
     || !tool || typeof f.arguments !== 'string' || f.arguments.length > 512) throw new Error('工具请求无效或未授权');
   let args: Record<string,string>;
   try { args = JSON.parse(f.arguments); } catch { throw new Error('工具参数无效'); }
-  const names = Object.keys(tool.fields);
-  if (!args || typeof args !== 'object' || Array.isArray(args) || Object.keys(args).length !== names.length
-    || names.some(k => !Object.hasOwn(args,k) || !tool.fields[k].includes(args[k]))) {
-    throw new Error('工具参数超出本次确认范围，已停止');
-  }
+  const names = validateArgs(tool,args);
   const key = JSON.stringify([tool.name,...names.map(k=>args[k])]);
   return { tool, args, key, call:{id:call.id,type:'function',function:{name:tool.name,arguments:JSON.stringify(args)}} };
 }
@@ -98,8 +114,7 @@ export async function runToolAgent(opts: AgentOptions): Promise<string | undefin
       await guard();
       for (const {tool,args,call} of actions) {
         signal.throwIfAborted();
-        const result = tool.read(args);
-        opts.onStep?.(tool.label);
+        const result = await Promise.race([runReadTool(tool,args,signal,opts.onStep),stopped]);
         messages.push({role:'tool',tool_call_id:call.id,content:JSON.stringify(result)});
       }
     }
