@@ -29,7 +29,7 @@ import {
   AiConfigError, countAiBatchEntries, listAiBatchEntries, addAiPendingItems, getAiAttachment, listAiBatches, listAiPendingItems,
   mapAccountNameToId, mapCategoryNameToId, recognizeImage, recognizeText,
   removeAiPendingItems, replaceAiPendingItem, resetStuckRecognizing, saveAiAttachment,
-  updateAiPendingItem, type AiParsedBill,
+  claimAiPendingItem, updateAiPendingItem, type AiParsedBill,
 } from '../../core/repo/aiRepo';
 import { registerSubpage, openSubpage } from '../shell/router';
 import { openAiSettings } from '../settings/aiSettings';
@@ -113,7 +113,12 @@ async function recognizePending(): Promise<void> {
     for (;;) {
       const item = (await listAiPendingItems()).find((it) => it.status === 'pending');
       if (!item) break;
-      await updateAiPendingItem(item.tempId, { status: 'recognizing' });
+      try {
+        if (!await claimAiPendingItem(item.tempId)) continue;
+      } catch (err) {
+        showToast(err instanceof AiConfigError ? err.message : '读取识别配置或队列失败，请稍后重试');
+        break;
+      }
       try {
         let bills: AiParsedBill[];
         if (item.rawText) {
@@ -508,6 +513,8 @@ async function refresh(): Promise<void> {
 
   const textDraft = el.querySelector<HTMLTextAreaElement>('#ai-text')?.value ?? '';
   // 保留入口身份，后台刷新不打断语音，也能在草稿关闭后恢复原入口焦点。
+  const settingsEntry = el.querySelector<HTMLButtonElement>('[data-act="go-settings"]');
+  const settingsFocused = settingsEntry != null && document.activeElement === settingsEntry;
   const voiceEntry = el.querySelector<HTMLButtonElement>('[data-act="short-voice"]');
   const voiceFocused = voiceEntry != null && document.activeElement === voiceEntry;
   el.innerHTML = `
@@ -550,6 +557,10 @@ async function refresh(): Promise<void> {
     </section>` : ''}`;
   const textInput = el.querySelector<HTMLTextAreaElement>('#ai-text');
   if (textInput) textInput.value = textDraft;
+  if (settingsEntry) {
+    el.querySelector('[data-act="go-settings"]')?.replaceWith(settingsEntry);
+    if (settingsFocused && settingsEntry.isConnected && !settingsEntry.closest('[inert]')) settingsEntry.focus({ preventScroll: true });
+  }
   if (voiceEntry) {
     el.querySelector('[data-act="short-voice"]')!.replaceWith(voiceEntry);
     if (voiceFocused && !voiceEntry.closest('[inert]')) voiceEntry.focus({ preventScroll: true });

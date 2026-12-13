@@ -85,7 +85,7 @@ export function ledgerRequest(messages:readonly LifeChatMessage[],today:string):
 export function plainLedgerReport(question:string){
   const remaining=compact(question).replace(/[\s,.!?。啊吧呢嘛呀]/g,'')
     .replace(/最近|近|过去|[本上这去前今]一?|自然月|财务月|[0-9一二三四五六七八九十两-]+|个|整|月|年/g,'')
-    .replace(/帮忙|帮|给|麻烦|请问|请|那|你|我|本人|个人|的|再|一下|下|和|并|分析|分|按|画|图表|趋势|生成|看|查|总结|总|统计|盘点|汇总|对比|比较|比|算|收支|消费|财务|收入|支出|记录|花销|开支|开销|花费|情况|状况|多少|钱|花了|表|图/g,'');
+    .replace(/帮忙|帮|给|麻烦|请问|请|那|你|我|本人|个人|的|再|一下|下|和|并|分析|分|按|把|画成|画|柱状图|折线图|图表|趋势|生成|看|查|总结|总|统计|盘点|汇总|对比|比较|比|算|收支|消费|财务|收入|支出|记录|花销|开支|开销|花费|情况|状况|多少|钱|花了|表|图/g,'');
   return !remaining;
 }
 

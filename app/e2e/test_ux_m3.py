@@ -140,7 +140,11 @@ def main() -> int:
             page.locator('#page-mine section[aria-label="关于和帮助"]').get_by_role('button', name='使用手册', exact=False).click()
             page.wait_for_selector('#sheet.open[aria-label="拾光使用手册"]')
             page.locator('#sheet .manual-notes summary').click()
-            assert '当前标签页会话' in page.inner_text('#sheet')
+            privacy = page.inner_text('#sheet .manual-notes')
+            assert '网页版文字 Key 默认只保留在当前标签页' in privacy
+            assert '在此浏览器记住 AI 配置' in privacy
+            assert '取消勾选会清除所有已保存的模型密钥和平台档案' in privacy
+            assert '网页版不保存语音 Key' in privacy
             page.click('[data-manual-close]')
             page.wait_for_selector('#sheet.open', state='hidden')
 
