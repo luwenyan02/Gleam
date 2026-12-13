@@ -1,4 +1,5 @@
-import { clarification, parseQueries, planningPrompt, queryTool, QueryPlanError, type LedgerPlan, type LedgerRequest } from '../ledgerPlan';
+import { inspection, refersToResult, type AnalysisMode, clarification, parseQueries, planningPrompt, queryTool, QueryPlanError, type LedgerPlan, type LedgerRequest } from '../ledgerPlan';
+import { auditPrompt, detailPrompt, evidencePreview, parseDecisions, type EvidencePreview, type QueryAudit } from '../ledgerEvidence';
 import { formatFenCny } from '../money';
 import { requestAiChat, requestToolTurn, ToolSupportError } from './aiRepo';
 import { allowsLedgerTools } from './ledgerAgent';
@@ -14,12 +15,16 @@ export interface QueryReview {
   plans:LedgerPlan[];
   results:QueryResult[];
   projection:string;
+  suggested:AnalysisMode;
+  reused:boolean;
+  audit?:QueryAudit[];
+  sentMode?:AnalysisMode;
 }
 export interface QueryGrant {readonly kind:'query_ledger'}
 const pending=new WeakMap<QueryReview,string>();
-const grants=new WeakMap<QueryGrant,{review:QueryReview;send:boolean}>();
+const grants=new WeakMap<QueryGrant,{review:QueryReview;mode:AnalysisMode;payload?:EvidencePreview}>();
 // 追问只继承相邻、同一服务已完成的条件。原始明细和上轮统计均不作为规划输入。
-const completed=new WeakMap<QueryReview,{question:string;destination:Destination;plans:LedgerPlan[]}>();
+const completed=new WeakMap<QueryReview,{question:string;topic:string;destination:Destination;plans:LedgerPlan[];snapshot:string}>();
 export async function queryModelConfigured(){
   const config=await getActiveAiConfig();
   return !!(config.baseUrl.trim() && config.model.trim() && config.apiKey?.trim());
@@ -90,13 +95,23 @@ export async function prepareQuery(source:LedgerRequest,target:Destination,signa
     const prior=previous && completed.get(previous);
     const previousPlan=prior && prior.question===request.context.at(-1) && prior.destination.baseUrl===destination.baseUrl
       && prior.destination.model===destination.model ? prior.plans : undefined;
-    const plans=await generate(request,destination,controller.signal,check,previousPlan);
+    const intent=inspection(request.question);
+    // 指向刚才结果的复核不让模型重写筛选条件。重新指定范围时仍可另起查询。
+    const reuse=!!previousPlan && !!intent && refersToResult(request.question)
+      && !/(?:换成|改成|改为|只查|只看|仅查|限定|新增条件)/.test(request.question);
+    // 连续复核即使超过上下文窗口也保留原始目的，仅沿用同一次查询的用户提问。
+    if(reuse && prior && !request.context.includes(prior.topic)){
+      request.context=[prior.topic,...request.context.slice(-2)];
+    }
+    const plans=reuse?structuredClone(previousPlan):await generate(request,destination,controller.signal,check,previousPlan);
+    const suggested=intent ?? (reuse?'summary':plans.find(p=>p.analysis && p.analysis!=='summary')?.analysis) ?? 'summary';
     await guard(destination,controller.signal,check);
     const results=plans.length?await executeQueries(plans,controller.signal,onStep):[];
     await guard(destination,controller.signal,check);
     // 仅序列化已经校验的条件和数值汇总。证据、显示名称和本机 ID 不在这个投影中。
     const projection=JSON.stringify({...request,queries:plans.map((plan,i)=>({plan,summary:results[i].summary}))});
-    const review={request,destination,plans,results,projection};
+    if(reuse && prior?.snapshot!==JSON.stringify(results)) throw new Error('上一批账单已变化，请先重新查询再复核');
+    const review:QueryReview={request,destination,plans,results,projection,suggested,reused:reuse};
     pending.set(review,JSON.stringify(review));
     return review;
   } catch(error){
@@ -108,12 +123,14 @@ export async function prepareQuery(source:LedgerRequest,target:Destination,signa
   }
 }
 
-export function approveQuery(review:QueryReview,send:boolean):QueryGrant{
+export function approveQuery(review:QueryReview,send:boolean,mode:AnalysisMode='summary'):QueryGrant{
   const original=pending.get(review);
   pending.delete(review);
   if(!original||original!==JSON.stringify(review)) throw new Error(stale);
   const grant:QueryGrant={kind:'query_ledger'};
-  grants.set(grant,{review:structuredClone(review),send:send===true && review.results.some(r=>r.totalRows>0)});
+  if(!['summary','audit','detail'].includes(mode)) throw new Error(stale);
+  const payload=send===true && review.results.some(r=>r.totalRows>0) ? evidencePreview(review,mode) : undefined;
+  grants.set(grant,{review:structuredClone(review),mode,payload});
   return grant;
 }
 
@@ -150,12 +167,64 @@ const instructions=[
   '所有 Fen 字段是人民币分，显示为元。expenseFen 是已扣退款、按设置冲抵报销的净支出，incomeFen 按设置含报销，转账借贷单列。不要再扣退款或报销。largestFen、smallestFen、averageFen 为单笔原金额。averageGapDays 按选中流水日期计算，不等于真实活动频率。不要输出代码、图表或 JSON。',
 ].join('\n');
 
-export async function finishQuery(grant:QueryGrant,question:string,target:Destination,signal?:AbortSignal,check?:Guard){
+function auditSummary(review:QueryReview,audits:QueryAudit[]){
+  return audits.map((a,i)=>{
+    const q=review.plans[i],result=review.results[i],s=result.summary;
+    const count=(status:string)=>a.rows.filter((d,j)=>result.rows[j].linkedTo==null && d.verdict===status).length;
+    const excluded=count('exclude'),unknown=count('unsure');
+    const header=(audits.length>1?'第 '+(i+1)+' 组 · ':'')+(excluded?'有 '+excluded+' 笔疑似无关':'暂未发现明显无关的记录')
+      +(unknown?'，'+unknown+' 笔待核实':'')+'。';
+    if(!excluded) return header;
+    const after=a.adjusted,items=['暂计 '+after.count+' 笔'];
+    if(q.types.includes('expense')){
+      const diff=s.expenseFen-after.expenseFen;
+      items.push('净支出 '+formatFenCny(after.expenseFen)+'（'+(diff>=0?'减少':'增加')+formatFenCny(Math.abs(diff))+'）');
+    }
+    if(q.types.includes('income')) items.push('收入 '+formatFenCny(after.incomeFen));
+    if(q.types.includes('transfer')) items.push('转账 '+formatFenCny(after.transferFen));
+    if(q.types.includes('loan')) items.push('借贷 '+formatFenCny(after.loanFen??0));
+    if(q.types.includes('refund') && !q.types.includes('expense')) items.push('退款 '+formatFenCny(after.refundFen));
+    if(q.types.includes('reimbursement')) items.push('报销 '+formatFenCny(after.reimbursementFen??0));
+    if(after.averageGapDays!=null) items.push('平均间隔 '+after.averageGapDays+' 天');
+    return header+'若只排除疑似无关项，'+items.join('，')+'。';
+  }).join('\n\n');
+}
+
+async function auditCandidates(review:QueryReview,payload:EvidencePreview,verify:Guard,signal?:AbortSignal,onStep?:(step:string)=>void){
+  const decisions=review.results.map(r=>new Array<QueryAudit['rows'][number]>(r.rows.length));
+  for(const [i,batch] of payload.batches.entries()){
+    if(i) await verify();
+    onStep?.('复核匹配线索（'+(i+1)+'/'+payload.batches.length+'）');
+    const raw=await requestAiChat({signal,expectedDestination:review.destination,privateContent:true,
+      messages:[{role:'system',content:auditPrompt},{role:'user',content:payload.bodies[i]}]});
+    const byKey=parseDecisions(raw,batch.map(g=>g.key));
+    for(const group of batch){
+      const decision=byKey.get(group.key)!;
+      for(const {query,row} of group.members){
+        const clue=review.results[query].rows[row].clue;
+        decisions[query][row]=clue.category||clue.merchant||clue.snippet||clue.tag
+          ?decision:{verdict:'unsure',reason:'可用线索不足'};
+      }
+    }
+  }
+  const omit=review.results.map((result,q)=>{
+    const skipped=new Set<number>();
+    result.rows.forEach((row,i)=>{
+      if(row.linkedTo!=null) decisions[q][i]={...decisions[q][row.linkedTo],reason:'退款随原支出一起计算'};
+      if(decisions[q][i].verdict==='exclude') skipped.add(i);
+    });
+    return skipped;
+  });
+  const adjusted=await executeQueries(review.plans,signal,undefined,omit);
+  return decisions.map((rows,i)=>({rows,adjusted:adjusted[i].summary}));
+}
+
+export async function finishQuery(grant:QueryGrant,question:string,target:Destination,signal?:AbortSignal,check?:Guard,onStep?:(step:string)=>void){
   const entry=grants.get(grant);
   grants.delete(grant);
   if(!entry || entry.review.request.question!==question.trim() || entry.review.destination.baseUrl!==target.baseUrl
     || entry.review.destination.model!==target.model) throw new Error('本轮查询需要重新确认');
-  const {review,send}=entry;
+  const {review,mode,payload}=entry;
   const {destination}=review;
   const verify=async()=>{
     await guard(destination,signal,check);
@@ -165,18 +234,28 @@ export async function finishQuery(grant:QueryGrant,question:string,target:Destin
   await verify();
   const local=review.results.map((r,i)=>(review.results.length>1?'第 '+(i+1)+' 组 · ':'')+localSummary(review.plans[i],r)).join('\n\n');
   let reply=local || clarification;
-  if(send){
+  if(payload){
+    review.sentMode=mode;
     try{
-      const result=await requestAiChat({signal,expectedDestination:destination,privateContent:true,
-        messages:[{role:'system',content:instructions},{role:'user',content:review.projection}]});
-      if(!result.trim() || result.length>12000) throw new Error('分析结果无效');
-      reply=result.trim();
+      if(mode==='audit'){
+        const audit=await auditCandidates(review,payload,verify,signal,onStep);
+        reply=auditSummary(review,audit);
+        review.audit=audit;
+      }else{
+        const result=await requestAiChat({signal,expectedDestination:destination,privateContent:true,
+          messages:[{role:'system',content:mode==='detail'?detailPrompt:instructions},{role:'user',content:payload.bodies[0]}]});
+        if(!result.trim() || result.length>12000) throw new Error('分析结果无效');
+        reply=result.trim();
+      }
     } catch {
       signal?.throwIfAborted();
       reply='这次模型分析未完成，以下是本机查询结果。\n\n'+local;
     }
     await verify();
   }
-  if(review.plans.length) completed.set(review,structuredClone({question:review.request.question,destination,plans:review.plans}));
+  if(review.plans.length) completed.set(review,{
+    question:review.request.question,topic:review.reused?review.request.context[0]:review.request.question,
+    destination:{...destination},plans:structuredClone(review.plans),snapshot:JSON.stringify(review.results),
+  });
   return {reply,queryResult:review};
 }

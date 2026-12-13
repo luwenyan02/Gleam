@@ -175,7 +175,7 @@ export async function continueLifeChat(input: LifeAiInput): Promise<LifeChatTurn
       const result = await finishQuery(input.queryGrant,message.content,input.expectedDestination,input.signal,async()=>{
         await checkEnabled(input.signal,true);
         await checkSource(input);
-      });
+      },input.onAgentStep);
       return {...result,readyToSummarize:false};
     }
     if (input.localLookup) {

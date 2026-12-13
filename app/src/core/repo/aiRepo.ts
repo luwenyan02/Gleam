@@ -178,6 +178,8 @@ async function requestConfiguredChat({ baseUrl, model, apiKey }: { baseUrl: stri
   try {
     const res = await (onDelta ? fetchAiStream : fetch)(qwen4Chat ?? chatEndpoint(baseUrl), {
       method: 'POST',
+      // 绑定到用户核对过的服务，避免私密请求经重定向送到其他地址。
+      ...(privateContent && expectedDestination ? {redirect:'error' as const} : {}),
       headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${apiKey}` },
       body: JSON.stringify({ model, ...(qwen4Chat ? { reasoning_effort: 'low' } : chatOptions(baseUrl, model)), ...(forceSearch ? {
         enable_search: true, search_options: { forced_search: true }, include_tool_usage: true,

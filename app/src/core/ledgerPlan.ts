@@ -17,7 +17,19 @@ const avoid = [
   /日记|聊天记录|通话记录|浏览记录|历史消息|运动记录|天气|新闻|股价|汇率|联网|上网|验证码|密码/,
 ];
 const compact=(s:string)=>s.normalize('NFKC').replace(/\s+/g,'');
-const records = (text:string) => /记录|明细/.test(text) && ask.test(text);
+const shortRecord = (text:string) => /(?:记录|明细)呢[。?？]?$/.test(text);
+const records = (text:string) => /记录|明细/.test(text) && (ask.test(text) || shortRecord(text));
+
+export type AnalysisMode='summary'|'audit'|'detail';
+const reference=/(?:这|那)(?:些|笔|份|几|批|组|里面|里边)|其中|里面|里边|上(?:轮|次|面|一轮|一批)|刚才|前面|刚刚/;
+// 只用来建议核对的方式，不能作为发送许可。新主题及时间、金额等条件仍由规划器处理。
+export function inspection(question:string):AnalysisMode|undefined{
+  if(/复核|核对|误(?:匹配|命中|判|算)|混[进去入]|不(?:是|属于|相关|符合|相干)|无关|错算|算错|不该|误计|可疑|漏算|异类/.test(question)) return 'audit';
+  if(/逐笔|逐条|逐个|每[笔次一]|明细分析|具体(?:日期|时间|商家|店名)|(?:列|展示|看看|提供).{0,24}(?:日期|时间|商家|店名|明细)/.test(question)) return 'detail';
+}
+export function refersToResult(question:string){
+  return reference.test(question) || /^(?:请|帮我|给我|再|能不能)*(?:复核|核对|逐条|逐笔|哪些|有没有误)/.test(question);
+}
 const financial = (text:string) => ledgerSource.test(text) || (money.test(text) && ask.test(text));
 const continuation = /^(?:那|再|在帮|还有|接着|继续|换成|换为|改成|把|将|只|光看|去掉|排除|除了|按|算|加上|列|分别|最大|最高|最低|最贵|具体|上次|这几|这些|这笔|其中|哪|相隔|平均|间隔)|呢[?？。]?$|(?:间隔|几次|多久|多少钱|哪天|几笔|前几|对比|分组)/;
 function plain(m?:LifeChatMessage):m is LifeChatMessage {
@@ -32,10 +44,11 @@ export function ledgerRequest(messages:readonly LifeChatMessage[],today:string):
   const previous=messages.at(-2), original=messages.at(-3);
   const adjacent = previous?.role==='assistant' && !previous.memoryContext && plain(original) && !original.unanswered;
   const prior = adjacent && (previous.ledgerAnalysis || original.ledgerAnalysis);
-  const followup = prior && (continuation.test(text) || previous.content===clarification);
+  const followup = prior && (continuation.test(text) || previous.content===clarification
+    || (refersToResult(text) && (!!inspection(text) || ask.test(text))));
   const correction = ledgerSource.test(text) && /找|查|搜|看|翻|用|从|数据/.test(text);
   if (!last.plannedLedger && !(financial(text) || records(text) || followup)) return;
-  if (!ask.test(text) && !/查账|[中里]|记账数据|(?:账单|账本|流水)[:：]/.test(text) && !last.plannedLedger && !followup) return;
+  if (!ask.test(text) && !shortRecord(text) && !/查账|[中里]|记账数据|(?:账单|账本|流水)[:：]/.test(text) && !last.plannedLedger && !followup) return;
   const context:string[]=[];
   if (adjacent && (correction || followup || records(text))) {
     for(let i=messages.length-3; i>=0 && context.length<3; i-=2){
@@ -46,7 +59,7 @@ export function ledgerRequest(messages:readonly LifeChatMessage[],today:string):
       const lookup=records(q) || financial(q) || (/上次|哪天|什么时候|几次|多久|哪年|几号/.test(q) && /我|以前|最近|之前/.test(q));
       if (!prompt.ledgerAnalysis && !(i===messages.length-3 && correction && lookup)) break;
       context.unshift(q);
-      if (!prompt.ledgerAnalysis || (!continuation.test(q) && !ledgerSource.test(q))) break;
+      if (!prompt.ledgerAnalysis || (!continuation.test(q) && !ledgerSource.test(q) && !(refersToResult(q) && inspection(q)))) break;
     }
   }
   return {question,context,today};
@@ -74,12 +87,15 @@ const orders=['newest','oldest','largest','smallest'] as const;
 type Filter={field:typeof queryFields[number];op:typeof ops[number];values:string[]};
 export interface LedgerPlan {
   from:string; to:string; types:(typeof queryTypes[number])[]; where:Filter[];
+  analysis?:AnalysisMode;
   offset?:number; weekdays?:number[]; startHour?:number; endHour?:number;
   minFen?:number; maxFen?:number; groupBy:typeof groups[number]; order:typeof orders[number]; limit?:number;
 }
 
 const strings=(values:readonly string[])=>({type:'string',enum:values});
+const modes=['summary','audit','detail'] as const;
 const properties={
+  analysis:{...strings(modes),description:'建议的证据范围。一般统计 summary，语义复核误匹配 audit，逐笔时间、金额和商家分析 detail。仅建议，用户另行授权。'},
   from:{type:'string',description:'本地起始日期 YYYY-MM-DD，未指定时间时填 all'},
   to:{type:'string',description:'含截止日 YYYY-MM-DD，不晚于今天'},
   types:{type:'array',items:strings(queryTypes),minItems:1,maxItems:queryTypes.length},
@@ -102,6 +118,7 @@ export const queryTool={type:'function',function:{name:'query_ledger',descriptio
 export const planningPrompt=[
   '你是拾光账本的查询规划器。根据当前问题和相邻的用户查账问题编制只读查询，一次提交完整计划。只查询个人账单。不要回答金额、模拟结果、联网或写代码。',
   '你有权生成本机记账查询。用户问有没有某项目的记录，默认指拾光已记的该项交易。更正数据源时从 context 恢复刚才要查的项目，不能要求用户上传账单。不会查询银行或外部平台。',
+  '询问是否混入无关记录、是否误判，用 analysis=audit，保留原查询的全部候选，不能把否定问句变成排除条件。需要了解每笔交易或结合时间金额推理时用 analysis=detail。复核之前只按原条件查，不擅自缩小候选范围。',
   '逻辑表 ledger 是已排除回收站的有效流水。entries.occurredAt 是设备当地日期，amount 是人民币整数分。已连接 categories 分类及父类、merchants 商家、accounts 账户、entryTags 和 tags 标签。只能使用下列逻辑字段，无需手写 JOIN。',
   'type 取 expense 支出、income 收入、loan 借贷、transfer 转账、refund 退款、reimbursement 报销到账。转账与借贷不算收支。expense 自动扣除范围内关联退款和按账本设置冲抵的报销，income 按设置含报销收入。只有单查退款或报销才单列其类型。',
   'note 备注，category 分类，merchant 商家，account 账户，fromAccount 转出，toAccount 转入，tag 标签，loanKind 借入/借出/还款/收款，reimburseStatus 未报销/待报销/已报销。any 同时检索分类、商家、备注、标签和账户。',
@@ -166,7 +183,8 @@ export function parseQueries(raw:string,today:string):LedgerPlan[] {
     const offset=q.offset===undefined?undefined:integer(q.offset,50);
     const limit=q.limit===undefined?undefined:integer(q.limit,50,1);
     if (from==='all'&&!where.length&&!limit&&!weekdays&&startHour==null&&endHour==null&&minFen==null&&maxFen==null) invalid();
-    return {from,to,types,where,minFen,maxFen,limit,offset,weekdays,startHour,endHour,groupBy:choose(q.groupBy===undefined?'none':q.groupBy,groups),
+    const analysis=q.analysis===undefined?undefined:choose(q.analysis,modes);
+    return {from,to,types,where,analysis,minFen,maxFen,limit,offset,weekdays,startHour,endHour,groupBy:choose(q.groupBy===undefined?'none':q.groupBy,groups),
       order:choose(q.order===undefined?'newest':q.order,orders)};
   });
 }

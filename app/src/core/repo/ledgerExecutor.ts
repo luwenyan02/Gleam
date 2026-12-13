@@ -1,3 +1,4 @@
+import { clueText, evidenceLimit } from '../ledgerEvidence';
 import { db } from '../db';
 import { runReadTool } from '../agentHarness';
 import { LOAN_KIND_META, type Entry } from '../types';
@@ -9,7 +10,6 @@ import { dayKey } from './entryRepo';
 import { getSetting } from './settingsRepo';
 
 const maxRows=50_000;
-const maxEvidence=100;
 const maxGroups=24;
 type Kind=LedgerPlan['types'][number];
 const kind=(e:LedgerItem):Kind=>e.kind==='reimbursement'?'reimbursement':e.refundFlag?'refund':e.type;
@@ -103,7 +103,7 @@ function totals(rows:LedgerItem[],q:LedgerPlan,income:boolean){
     ...(loans.length?{loanFen:sum(loans)}:{}),...(reimbursed.length?{reimbursementFen:sum(reimbursed)}:{})};
 }
 
-function query(rows:LedgerItem[],q:LedgerPlan,names:Names,income:boolean,aliases:Map<string,string>){
+function query(rows:LedgerItem[],q:LedgerPlan,names:Names,income:boolean,aliases:Map<string,string>,omit?:ReadonlySet<number>){
   const r=range(q),filters=q.where.map(f=>({...f,values:f.values.map(normalize)}));
   function matchText(raw:string,f:typeof filters[number]){
     if(!raw) return false;
@@ -135,8 +135,8 @@ function query(rows:LedgerItem[],q:LedgerPlan,names:Names,income:boolean,aliases
     && (q.minFen==null||e.amount>=q.minFen) && (q.maxFen==null||e.amount<=q.maxFen)
     && (!filters.length || matches(e))).sort(order);
   const offset=q.offset??0;
-  const selected=candidates.slice(offset,q.limit?offset+q.limit:undefined);
-  const events=[...selected];
+  let selected=candidates.slice(offset,q.limit?offset+q.limit:undefined);
+  let events=[...selected];
   if(q.types.includes('expense')){
     const ids=new Set(selected.filter(e=>kind(e)==='expense').map(e=>e.id));
     for(const e of rows){
@@ -144,6 +144,12 @@ function query(rows:LedgerItem[],q:LedgerPlan,names:Names,income:boolean,aliases
       if(ids.has(e.refundOfEntryId??-1) || (!offset && !q.limit && q.minFen==null && q.maxFen==null && timeMatches(e) && matches(e))) events.push(e);
     }
     events.sort(order);
+  }
+  // 只在原样本上做假设计算。先排序取样再排除，不能用下一笔补位。
+  if(omit?.size){
+    const dropped=new Set(events.filter((_,i)=>omit.has(i)));
+    selected=selected.filter(e=>!dropped.has(e));
+    events=events.filter(e=>!dropped.has(e));
   }
   const days=selected.map(e=>dayKey(e.occurredAt)).sort();
   const first=days[0],latest=days.at(-1);
@@ -181,27 +187,49 @@ function query(rows:LedgerItem[],q:LedgerPlan,names:Names,income:boolean,aliases
     ...(selected.length?{largestFen:selected.reduce((n,e)=>Math.max(n,e.amount),-Infinity),
       smallestFen:selected.reduce((n,e)=>Math.min(n,e.amount),Infinity),averageFen:Math.round(sum(selected)/selected.length)}:{}),
     ...(groups.length?{groups:shown,groupCount:groups.length}:{}),reimburseMode:income?'income':'offset'};
+  const visible=events.slice(0,evidenceLimit);
+  const paid=new Map<number,number>();
+  visible.forEach((e,i)=>{if(kind(e)==='expense') paid.set(e.id,i);});
   return {summary,labels:Object.fromEntries(shown.map(g=>[g.key,labels.get(g.key)??g.key])),totalRows:events.length,
-    rows:events.slice(0,maxEvidence).map(e=>{
+    rows:visible.map(e=>{
       const info=names(e);
       const field=filters.find(f=>f.op!=='excludes' && info[f.field].some(raw=>matchText(raw,f)));
       const hit=field && info[field.field].find(raw=>matchText(raw,field));
       const label=hit || (e.refundFlag && e.refundOfEntryId?'关联原支出':'')
         || [...info.category,...info.merchant,...info.tag,...info.account].find(Boolean) || typeName(e);
-      return {id:e.id,createdAt:e.createdAt,updatedAt:e.updatedAt,date:dayKey(e.occurredAt),amount:e.amount,
+      // 记录导致命中的短语。只有命中的备注、标签提供局部片段，账户名不进入线索。
+      const text=filters.filter(f=>f.op!=='excludes');
+      const matched=(name:'note'|'tag'|'merchant'|'category')=>{
+        for(const f of text){
+          if(f.field!=='any' && f.field!==name) continue;
+          const raw=info[name].find(value=>matchText(value,f));
+          if(raw) return {raw,term:f.values.find(v=>normalize(raw).includes(v))!};
+        }
+      };
+      const note=matched('note'),tag=matched('tag');
+      const term=(note??matched('merchant')??tag??matched('category'))?.term;
+      const clue={
+        category:clueText(info.category.filter(Boolean).join(' / '),info.account),
+        merchant:clueText(info.merchant[0],info.account),
+        term:term?clueText(term,info.account):undefined,
+        snippet:note?clueText(note.raw,info.account,note.term):undefined,
+        tag:tag?clueText(tag.raw,info.account,tag.term):undefined,
+      };
+      const linkedTo=e.refundFlag && e.refundOfEntryId!=null ? paid.get(e.refundOfEntryId) : undefined;
+      return {id:e.id,createdAt:e.createdAt,updatedAt:e.updatedAt,date:dayKey(e.occurredAt),amount:e.amount,clue,linkedTo,
         kind:e.kind==='reimbursement'?'报销到账':typeName(e),
         label:label.slice(0,60)};
     })};
 }
 export type QueryResult=ReturnType<typeof query>;
 
-export function executeQueries(plans:LedgerPlan[],signal?:AbortSignal,onStep?:(s:string)=>void):Promise<QueryResult[]>{
+export function executeQueries(plans:LedgerPlan[],signal?:AbortSignal,onStep?:(s:string)=>void,omit?:ReadonlySet<number>[]):Promise<QueryResult[]>{
   return runReadTool({name:'query_ledger',description:'执行校验后的只读计划',label:'正在核对本机账单…',fields:{},
     read:()=>db.transaction('r',[db.entries,db.accounts,db.categories,db.merchants,db.entryTags,db.tags,db.settings],async()=>{
       const income=await getSetting('reimburse.countAsIncome');
       const rows=await readEntries(plans,income,signal);
       const names=await indexNames(rows);
       const aliases=new Map<string,string>();
-      return plans.map(q=>{ signal?.throwIfAborted();return query(rows,q,names,income,aliases); });
+      return plans.map((q,i)=>{ signal?.throwIfAborted();return query(rows,q,names,income,aliases,omit?.[i]); });
     })}, {},signal,onStep);
 }
