@@ -1,6 +1,7 @@
 import { AI_PROVIDERS, matchProviderId } from '../aiModels';
 import { db } from '../db';
-import { secretStore, type SecretKey } from '../secretStore';
+import { secretStore } from '../secretStore';
+import { changeBrowserRetention, withAiStore, type AiStore } from './browserAiVault';
 import { getSetting, setSetting } from './settingsRepo';
 
 export interface AiProviderConfig {
@@ -16,20 +17,28 @@ function assertDestination(config: AiProviderConfig, expected?: AiProviderDestin
 }
 
 const knownProvider = (id: string) => id === 'custom' || AI_PROVIDERS.some(p => p.id === id);
-const profileKey = (id: string): SecretKey => `ai.provider.${id}`;
+const profileKey = (id: string): `ai.provider.${string}` => `ai.provider.${id}`;
 let queue: Promise<unknown> = Promise.resolve();
-function serial<T>(operation: () => Promise<T>): Promise<T> {
+function enqueue<T>(operation: () => Promise<T>): Promise<T> {
   const result = queue.then(operation);
   queue = result.catch(() => {});
   return result;
 }
 
-async function readActive(): Promise<AiProviderConfig> {
+function serial<T>(operation: (store: AiStore) => Promise<T>): Promise<T> {
+  return enqueue(() => withAiStore(operation));
+}
+
+export function setRememberAi(enabled: boolean): Promise<void> {
+  return enqueue(() => changeBrowserRetention(enabled));
+}
+
+async function readActive(store: AiStore): Promise<AiProviderConfig> {
   const [selected, baseUrl, model, threshold] = await db.transaction('r', db.settings, () => Promise.all([
     getSetting('ai.providerId'), getSetting('ai.baseUrl'), getSetting('ai.model'), getSetting('ai.autoConfirmThreshold'),
   ]));
   const providerId = knownProvider(selected) ? selected : matchProviderId(baseUrl);
-  const [rawKey, binding] = await Promise.all([secretStore.get('ai.apiKey'), secretStore.get('ai.activeCredential')]);
+  const [rawKey, binding] = await Promise.all([store.get('ai.apiKey'), store.get('ai.activeCredential')]);
   let apiKey = '';
   // Settings are shared between PWA tabs; session credentials are not. Never
   // attach another tab's old key to its newly selected provider or endpoint.
@@ -43,48 +52,52 @@ async function readActive(): Promise<AiProviderConfig> {
   return { providerId, baseUrl, model, apiKey, threshold };
 }
 
-async function bindCredential(config: Pick<AiProviderConfig, 'providerId' | 'baseUrl' | 'apiKey'>): Promise<void> {
-  await secretStore.set('ai.activeCredential', JSON.stringify({ providerId: config.providerId, baseUrl: config.baseUrl, apiKey: config.apiKey }));
+async function bindCredential(store: AiStore, config: Pick<AiProviderConfig, 'providerId' | 'baseUrl' | 'apiKey'>): Promise<void> {
+  await store.set('ai.activeCredential', JSON.stringify({ providerId: config.providerId, baseUrl: config.baseUrl, apiKey: config.apiKey }));
 }
 
 /** Key and endpoint edits explicitly rebind only this tab/device's credential. */
-export function setActiveAiKey(apiKey: string, expected?: AiProviderDestination): Promise<void> {
-  return serial(async () => {
-    const current = await readActive();
+export function setActiveAiKey(apiKey: string, expected?: AiProviderDestination): Promise<'browser' | typeof secretStore.kind> {
+  return serial(async store => {
+    const current = await readActive(store);
     assertDestination(current, expected);
-    await preserveLegacy(current);
+    await preserveLegacy(store, current);
     try {
-      await bindCredential({ ...current, apiKey });
-      if (apiKey) await secretStore.set('ai.apiKey', apiKey);
-      else await secretStore.remove('ai.apiKey');
+      await bindCredential(store, { ...current, apiKey });
+      if (apiKey) await store.set('ai.apiKey', apiKey);
+      else {
+        await store.remove('ai.apiKey');
+        if (store !== secretStore) await store.remove(profileKey(current.providerId));
+      }
       await setSetting('ai.providerId', current.providerId);
+      return store === secretStore ? secretStore.kind : 'browser';
     } catch (error) {
-      await bindCredential(current);
-      if (current.apiKey) await secretStore.set('ai.apiKey', current.apiKey);
-      else await secretStore.remove('ai.apiKey');
+      await bindCredential(store, current);
+      if (current.apiKey) await store.set('ai.apiKey', current.apiKey);
+      else await store.remove('ai.apiKey');
       throw error;
     }
   });
 }
 
 export function setAiBaseUrl(baseUrl: string, expected?: AiProviderDestination): Promise<void> {
-  return serial(async () => {
-    const current = await readActive();
+  return serial(async store => {
+    const current = await readActive(store);
     assertDestination(current, expected);
-    await preserveLegacy(current);
+    await preserveLegacy(store, current);
     try {
-      await bindCredential({ ...current, baseUrl });
+      await bindCredential(store, { ...current, baseUrl });
       await db.transaction('rw', db.settings, async () => {
         await setSetting('ai.baseUrl', baseUrl);
         await setSetting('ai.providerId', current.providerId);
       });
-    } catch (error) { await bindCredential(current); throw error; }
+    } catch (error) { await bindCredential(store, current); throw error; }
   });
 }
 
 export function setAiConfigField(key: 'ai.model' | 'ai.autoConfirmThreshold', value: string | number, expected: AiProviderDestination): Promise<void> {
-  return serial(async () => {
-    const current = await readActive();
+  return serial(async store => {
+    const current = await readActive(store);
     assertDestination(current, expected);
     if (key === 'ai.model') await setSetting(key, String(value));
     else await setSetting(key, Number(value));
@@ -96,19 +109,19 @@ export function getActiveAiConfig(): Promise<AiProviderConfig> { return serial(r
 
 /** Capture the original pre-upgrade configuration before rendering editable fields. */
 export function initializeAiProviderProfiles(): Promise<AiProviderConfig> {
-  return serial(async () => {
-    const current = await readActive();
+  return serial(async store => {
+    const current = await readActive(store);
     if (!(await getSetting('ai.providerId'))) {
-      await preserveLegacy(current);
-      await bindCredential(current);
+      await preserveLegacy(store, current);
+      await bindCredential(store, current);
       await setSetting('ai.providerId', current.providerId);
     }
     return current;
   });
 }
 
-async function readProfile(id: string): Promise<AiProviderConfig | undefined> {
-  const raw = await secretStore.get(profileKey(id));
+async function readProfile(store: AiStore, id: string): Promise<AiProviderConfig | undefined> {
+  const raw = await store.get(profileKey(id));
   if (!raw) return;
   try {
     const data = JSON.parse(raw) as Partial<AiProviderConfig>;
@@ -118,22 +131,22 @@ async function readProfile(id: string): Promise<AiProviderConfig | undefined> {
   } catch { /* An invalid stored profile must never be used as credentials. */ }
 }
 
-async function preserveLegacy(current: AiProviderConfig): Promise<void> {
-  if (!(await getSetting('ai.providerId')) && !(await readProfile(current.providerId)) && current.baseUrl && current.model && current.apiKey) {
-    await secretStore.set(profileKey(current.providerId), JSON.stringify(current));
+async function preserveLegacy(store: AiStore, current: AiProviderConfig): Promise<void> {
+  if (!(await getSetting('ai.providerId')) && !(await readProfile(store, current.providerId)) && current.baseUrl && current.model && current.apiKey) {
+    await store.set(profileKey(current.providerId), JSON.stringify(current));
   }
 }
 
-/** The profile is one encrypted native value (session-only in PWA), never backup settings. */
+/** The tested profile stays with credentials, never in backup settings. */
 export async function testAndSaveAiProvider(test: (config: AiProviderConfig) => Promise<unknown>, expected?: AiProviderDestination): Promise<void> {
   const candidate = await getActiveAiConfig();
   assertDestination(candidate, expected);
   await test(candidate);
-  await serial(async () => {
-    if (JSON.stringify(await readActive()) !== JSON.stringify(candidate)) throw new Error('AI 配置已变化，请重新测试');
+  await serial(async store => {
+    if (JSON.stringify(await readActive(store)) !== JSON.stringify(candidate)) throw new Error('AI 配置已变化，请重新测试');
     try {
-      await bindCredential(candidate);
-      await secretStore.set(profileKey(candidate.providerId), JSON.stringify(candidate));
+      await bindCredential(store, candidate);
+      await store.set(profileKey(candidate.providerId), JSON.stringify(candidate));
       await setSetting('ai.providerId', candidate.providerId);
     }
     catch { throw new Error('连接成功，但平台配置保存失败，请重试'); }
@@ -141,24 +154,24 @@ export async function testAndSaveAiProvider(test: (config: AiProviderConfig) => 
 }
 
 export function switchAiProvider(id: string): Promise<void> {
-  return serial(async () => {
+  return serial(async store => {
     if (!knownProvider(id)) throw new Error('无效的 AI 平台');
-    const current = await readActive();
+    const current = await readActive(store);
     if (id === current.providerId && await getSetting('ai.providerId') === id) return;
     try {
       // Preserve the pre-upgrade working configuration once. Untested edits must
       // never replace an existing successfully tested profile.
-      await preserveLegacy(current);
+      await preserveLegacy(store, current);
       const preset = AI_PROVIDERS.find(p => p.id === id);
-      const target = id === current.providerId ? current : await readProfile(id) ?? {
+      const target = id === current.providerId ? current : await readProfile(store, id) ?? {
         providerId: id, baseUrl: preset?.baseUrl ?? '',
         model: preset?.models.find(m => m.tier === 'recommended')?.id ?? '',
         apiKey: '', threshold: current.threshold,
       };
       try {
-        await bindCredential(target);
-        if (target.apiKey) await secretStore.set('ai.apiKey', target.apiKey);
-        else await secretStore.remove('ai.apiKey');
+        await bindCredential(store, target);
+        if (target.apiKey) await store.set('ai.apiKey', target.apiKey);
+        else await store.remove('ai.apiKey');
         await db.transaction('rw', db.settings, async () => {
           await setSetting('ai.providerId', target.providerId);
           await setSetting('ai.baseUrl', target.baseUrl);
@@ -166,9 +179,9 @@ export function switchAiProvider(id: string): Promise<void> {
           await setSetting('ai.autoConfirmThreshold', target.threshold);
         });
       } catch (error) {
-        await bindCredential(current);
-        if (current.apiKey) await secretStore.set('ai.apiKey', current.apiKey);
-        else await secretStore.remove('ai.apiKey');
+        await bindCredential(store, current);
+        if (current.apiKey) await store.set('ai.apiKey', current.apiKey);
+        else await store.remove('ai.apiKey');
         throw error;
       }
     } catch { throw new Error('平台切换失败，请重试'); }

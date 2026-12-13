@@ -1,6 +1,5 @@
 import { esc } from '../../core/esc';
 import { maskSecret, SECRET_MASK } from '../../core/maskSecret';
-import { secretStore } from '../../core/secretStore';
 import { setActiveAiKey, type AiProviderDestination } from '../../core/repo/aiProviderRepo';
 import { emit } from '../../core/store';
 import { showToast } from '../shell/toast';
@@ -82,12 +81,13 @@ export function handleAiKeyChange(input: HTMLInputElement): boolean {
   // Native writes may resolve out of order. Serialize them so the newest requested key wins.
   writeQueue = writeQueue.then(async () => {
     try {
-      await setActiveAiKey(value, expected);
+      const storage = await setActiveAiKey(value, expected);
       if (request === writeRevision) writeFailed = false;
       input.placeholder = maskSecret(value) || 'sk-...';
       if (request === writeRevision && edit === editRevision) {
         showToast(value
-          ? secretStore.kind === 'session' ? 'API Key 仅在当前会话有效' : 'API Key 已安全保存'
+          ? storage === 'browser' ? 'API Key 已保存在此浏览器'
+            : storage === 'session' ? 'API Key 仅在当前会话有效' : 'API Key 已安全保存'
           : 'API Key 已清除');
       }
     } catch {

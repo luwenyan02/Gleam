@@ -1,13 +1,14 @@
 import './settings.css';
 import { esc } from '../../core/esc';
-import { on } from '../../core/store';
+import { emit, on } from '../../core/store';
 import { getSetting } from '../../core/repo/settingsRepo';
 import { testAiConnection, listAiModels } from '../../core/repo/aiRepo';
 import { AI_PROVIDERS, buildModelChoices, matchProviderId, modelPreset } from './providers';
 import { registerSubpage, openSubpage, SUBPAGE_CLOSE_EVENT } from '../shell/router';
 import { showToast } from '../shell/toast';
 import { openPickList } from '../../shared/pickList';
-import { initializeAiProviderProfiles, setAiBaseUrl, setAiConfigField, switchAiProvider, testAndSaveAiProvider } from '../../core/repo/aiProviderRepo';
+import { canRememberAi, isAiRemembered } from '../../core/repo/browserAiVault';
+import { initializeAiProviderProfiles, setRememberAi, setAiBaseUrl, setAiConfigField, switchAiProvider, testAndSaveAiProvider } from '../../core/repo/aiProviderRepo';
 import { bailianVoiceSettingsHtml, handleVoiceSettingsChange, handleVoiceSettingsInput, handleVoiceSettingsClick, isVoiceKeyWritePending } from './bailianVoiceSettings';
 import { getVoiceSettingsEpoch, invalidateVoiceConnectionTest, mountVoiceConnectionTest, syncVoiceConnectionTest } from './bailianVoiceTestSettings';
 import { aiKeyInputHtml, getAiKeySettingsEpoch, handleAiKeyChange, handleAiKeyInput, preserveAiKeyDraft, waitForAiKeyWrites } from './aiKeySettings';
@@ -23,16 +24,29 @@ function syncAiAction(el: HTMLElement): void {
   card?.setAttribute('aria-busy', String(aiActionPending));
   card?.querySelectorAll<HTMLInputElement | HTMLButtonElement>('input, button').forEach(control => { control.disabled = aiActionPending; });
 }
-async function aiAction(el: HTMLElement, operation: () => Promise<void>): Promise<void> {
+async function aiAction(el: HTMLElement, operation: () => Promise<void>, forgetting = false): Promise<void> {
   if (aiActionPending) return;
   aiActionPending = true; syncAiAction(el);
   try {
     await pendingSettingWrites;
+    if (forgetting) {
+      await waitForAiKeyWrites().catch(() => {});
+      await operation();
+      return;
+    }
     if (failedSettingWrites.size) throw new Error('AI 配置保存失败，请重新填写后重试');
     await waitForAiKeyWrites(); await operation();
   }
   catch (error) { showToast(error instanceof Error ? error.message : 'AI 配置操作失败，请重试'); }
   finally { aiActionPending = false; void refresh(); }
+}
+
+function rememberAi(el: HTMLElement, enabled: boolean): void {
+  void aiAction(el, async () => {
+    await setRememberAi(enabled);
+    emit('settings-changed', { key: 'ai.apiKey' });
+    showToast(enabled ? '已开启，下次打开可继续使用' : '已清除本浏览器保存的 AI 密钥和平台配置');
+  }, !enabled);
 }
 
 /** 直接叠放在来源页面上，关闭后保留来源草稿与焦点。 */
@@ -45,18 +59,20 @@ async function refresh(): Promise<void> {
   const voiceEpoch = getVoiceSettingsEpoch();
   const aiKeyEpoch = getAiKeySettingsEpoch();
   const voiceSettings = await bailianVoiceSettingsHtml();
-  if (!el.isConnected) return;
+  if (token !== settingsRefreshToken || !el.isConnected) return;
   // [AI] AI 记账配置（OpenAI 兼容接口 + 自动入账阈值）
   const loaded = await Promise.all([
-    initializeAiProviderProfiles(), getSetting('ai.modelCatalogCache'),
+    initializeAiProviderProfiles(), getSetting('ai.modelCatalogCache'), isAiRemembered(),
   ]).catch(() => undefined);
   if (!loaded) {
+    const saved = await isAiRemembered().catch(() => false);
     if (token !== settingsRefreshToken || !el.isConnected) return;
-    el.innerHTML = `<section class="card"><h3 class="card-title">AI 记账</h3><p role="alert">平台配置暂时无法读取或保存，原设置未清除，请重试。</p><button class="chip" data-act="ai-reload">重新加载</button></section>${voiceSettings}`;
+    el.innerHTML = `<section class="card"><h3 class="card-title">AI 记账</h3><p role="alert">平台配置暂时无法读取或保存，原设置未清除，请重试。</p><button class="chip" data-act="ai-reload">重新加载</button>
+      ${saved ? '<button class="chip" data-act="ai-forget">清除本浏览器保存的全部 AI 密钥并重新配置</button>' : ''}</section>${voiceSettings}`;
     syncVoiceConnectionTest(el);
     return;
   }
-  const [config, modelCache] = loaded;
+  const [config, modelCache, remembered] = loaded;
   const { baseUrl: aiBase, model: aiModel, apiKey: aiKey, threshold: aiThreshold, providerId } = config;
   if (!el.isConnected) return;
 
@@ -97,6 +113,11 @@ async function refresh(): Promise<void> {
         <label id="ai-custom-model"${showCustomModel ? '' : ' hidden'}>自定义模型名<input id="ai-model" type="text" value="${esc(aiModel)}" placeholder="如 qwen3.8-flash / kimi-k3" autocomplete="off"></label>
         <div class="field"><span>识别类型</span><span class="sub" id="ai-model-capability">${selectedModel ? selectedModel.vision ? '图片、文字' : '文字' : '以接口为准'}</span></div>
         <label>API Key${aiKeyInputHtml(aiKey, { providerId, baseUrl: aiBase })}</label>
+        ${canRememberAi() ? `
+          <label class="voice-key-source"><input type="checkbox" id="ai-remember" aria-describedby="ai-remember-note"${remembered ? ' checked' : ''}>在此浏览器记住 AI 配置</label>
+          <p class="settings-status" id="ai-remember-note">${remembered
+            ? '更新预览或重启浏览器后仍可使用。关闭会清除本浏览器保存的所有 AI 密钥和各平台配置。'
+            : '当前密钥仅在此标签页有效。开启后会在本机加密保存密钥和各平台配置，仅建议在个人设备上使用。'}</p>` : ''}
         <label>自动入账阈值
           <div class="ai-thres"><input id="ai-thres" type="range" min="50" max="100" step="5" value="${aiThreshold}"><span class="num" id="ai-thres-val">${aiThreshold}%</span></div>
         </label>
@@ -148,6 +169,7 @@ export function initAiSettings(): void {
         if (handleVoiceSettingsClick(t, el)) return;
         const act = t.closest<HTMLElement>('[data-act]')?.dataset.act;
         if (act === 'ai-reload') { void refresh(); }
+        else if (act === 'ai-forget') { rememberAi(el, false); }
         else if (act === 'ai-test') {
           // [AI] 发一次最小请求验证 baseUrl/model/apiKey 可用
           const btn = t.closest<HTMLButtonElement>('[data-act]')!;
@@ -192,12 +214,15 @@ export function initAiSettings(): void {
         } else if (t.closest('#ai-model-pick')) {
           // [AI] 模型 pickList：选模型 → 填 model → dispatchEvent change；选"自定义"→ 聚焦手输
           void (async () => {
+            await pendingSettingWrites;
             const [curBase, curModel, cache] = await Promise.all([
               getSetting('ai.baseUrl'), getSetting('ai.model'), getSetting('ai.modelCatalogCache'),
             ]);
+            if (body !== el || !el.isConnected) return;
             const opts = buildModelChoices(curBase, curModel, cache);
             openPickList({
-              container: el,
+              // Saving the endpoint may still re-render the form while the model picker is open.
+              container: el.closest<HTMLElement>('.subpage') ?? el,
               title: '选择模型',
               items: [
                 { value: '__custom__', label: '自定义输入…' },
@@ -228,6 +253,7 @@ export function initAiSettings(): void {
       // [AI] AI 记账配置：change 即持久化（settings-changed 重渲染后值不丢）；滑块拖动时实时回显百分比
       el.addEventListener('change', (e) => {
         const t = e.target as HTMLInputElement;
+        if (t.id === 'ai-remember') { rememberAi(el, t.checked); return; }
         if (handleVoiceSettingsChange(t)) return;
         if (handleAiKeyChange(t)) return;
         const value = t.value.trim();
@@ -262,5 +288,6 @@ export function initAiSettings(): void {
     onShow() { void refresh(); },
   });
 
-  on('settings-changed', () => void refresh());
+  // aiAction refreshes once after committing the profile, including all of its settings.
+  on('settings-changed', () => { if (!aiActionPending) void refresh(); });
 }

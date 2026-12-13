@@ -26,7 +26,8 @@ IndexedDB / Android WebView 存储
 - `features/entry` 是记账协调层；保存行为必须进入 `entryRepo`。
 - `features/search`、`features/report` 和账户详情共享同一查询条件，避免汇总与明细口径分叉。
 - `features/backup` 负责本地、WebDAV 和 S3 备份；云端实现不得直接读取未授权业务状态。
-- `core/secretStore.ts` 统一管理外部服务凭据：Android 委托系统 Keystore，PWA 使用会话存储。
+- `core/secretStore.ts` 管理外部服务凭据。Android 委托系统 Keystore，PWA 默认使用会话存储。
+- 本机预览开启「在此浏览器记住 AI 配置」后，`core/repo/aiProviderRepo.ts` 通过 `browserAiVault.ts` 读写独立的 `GleamAiVault`。仅允许模型凭据、地址绑定及已知平台档案。Web Locks 串行化跨标签页操作，每次保存用新 IV 和 AES-GCM 加密，密文和不可导出的 CryptoKey 以单条记录提交。关闭时替换为不含密钥的代号，使旧标签页下次读取时清除会话副本。账本备份和云凭据均不接入此库。
 - `core/money.ts` 是金额解析与格式化的唯一入口。
 
 ## 凭证与桌面入口

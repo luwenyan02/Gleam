@@ -16,7 +16,7 @@ import { canAutoConfirmAiItem } from '../../core/aiInboxPolicy';
 import type { AiPendingItem, Account, Category } from '../../core/types';
 import { on } from '../../core/store';
 import { getSetting } from '../../core/repo/settingsRepo';
-import { secretStore } from '../../core/secretStore';
+import { getActiveAiConfig } from '../../core/repo/aiProviderRepo';
 import { listCategories } from '../../core/repo/categoryRepo';
 import { listAccounts } from '../../core/repo/accountRepo';
 import { ensureMerchant, touchMerchant } from '../../core/repo/merchantRepo';
@@ -463,10 +463,10 @@ async function refresh(): Promise<void> {
   const el = body;
   if (!el?.isConnected) return;
   const token = ++refreshToken;
-  const [items, batches, expenseCats, incomeCats, accounts, apiKey, baseUrl, model] = await Promise.all([
+  const [items, batches, expenseCats, incomeCats, accounts, { apiKey, baseUrl, model }] = await Promise.all([
     listAiPendingItems(), listAiBatches(3),
     listCategories('expense'), listCategories('income'), listAccounts(),
-    secretStore.get('ai.apiKey'), getSetting('ai.baseUrl'), getSetting('ai.model'),
+    getActiveAiConfig(),
   ]);
   // 截图预览：附件 → object URL（旧 URL 统一回收）
   const attIds = [...new Set(items.map((it) => it.attachmentId).filter((id): id is number => id != null))];
