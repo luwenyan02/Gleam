@@ -1,4 +1,5 @@
 import { db, now } from '../db';
+import { reversesPreference } from '../memoryRecall';
 import { getSetting } from './settingsRepo';
 import { emitAfterCommit as emit } from './transactionEvents';
 
@@ -86,28 +87,29 @@ export async function savePersonalMemory(text: string, previous?: PersonalMemory
   });
 }
 
-/** 只追加本轮新记忆，按输入顺序返回实际写入项。开关与记忆在同一事务内读取。 */
+/** 追加新原话。恢复此前被更正的偏好时复用原条目，只刷新时间，不增加条数。 */
 export async function rememberAutomatically(texts: string[]): Promise<PersonalMemory[]> {
   const candidates = [...texts];
   return db.transaction('rw', db.settings, async () => {
     if (await getSetting('life.autoRemember') !== true) return [];
     const items = await listPersonalMemories();
-    const seen = new Set(items.map(item => normalized(item.text)));
-    const added: PersonalMemory[] = [];
+    const byText = new Map(items.map(item => [normalized(item.text), item]));
+    const changed: PersonalMemory[] = [];
     let latest = items[0]?.updatedAt ?? 0;
     for (const candidate of candidates) {
-      if (items.length + added.length >= MEMORY_LIMIT) break;
       if (typeof candidate !== 'string') continue;
       const text = candidate.trim();
       if (!validText(text)) continue;
       const key = normalized(text);
-      if (seen.has(key)) continue;
-      seen.add(key);
+      const previous = byText.get(key);
+      if (previous ? !reversesPreference(previous, byText.values()) : byText.size >= MEMORY_LIMIT) continue;
       latest = Math.max(now(), latest + 1);
-      added.push({ id: crypto.randomUUID(), text, updatedAt: latest });
+      const item = previous ? { ...previous, updatedAt: latest } : { id: crypto.randomUUID(), text, updatedAt: latest };
+      byText.set(key, item);
+      changed.push(item);
     }
-    if (added.length) await write([...added, ...items]);
-    return added;
+    if (changed.length) await write([...byText.values()]);
+    return changed;
   });
 }
 
