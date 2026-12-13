@@ -1,7 +1,8 @@
 import type { LifeChatMessage } from './types';
+import { personalRecords, recordClarification, sourceCorrection } from './recordIntent';
 
-/** 只判断是否在问本人的账本。项目名称、日期、过滤方式和统计意图交给查询规划器。 */
-export interface LedgerRequest { question:string; context:string[]; today:string }
+/** 只判断是否在问本人的记录。项目名称、日期、过滤方式和统计意图交给查询规划器。 */
+export interface LedgerRequest { question:string; context:string[]; today:string; source?:'records' }
 const ledgerSource = /查账|账本|账单|账目|账簿|账务|流水|记账(?:数据|记录|明细|里|中)|我的账|消费记录|支付记录|收支明细/;
 const money = /财务|消费|开销|支出|收入|收支|花了|花费|花过|我.{0,20}多少钱|开支|付过|支付|付款|扣款|缴费|商家|转账|借贷|退款|报销|余额|账上|交易/;
 const ask = /付没付|交没交|付了没|交了没|过吗|查|搜|找|翻翻|看看|看下|看一下|统计|算|对比|分析|比较|列出|按.{1,12}(?:排|分|看|汇总)|有哪些|有没有|几笔|多少|多久|哪[里天家次笔]|最[贵多高低大少后]|什么时候|上次|是否|几次|[?？]/;
@@ -14,7 +15,8 @@ const avoid = [
   /翻译|润色|改写|造句|代码|脚本|开发|提示词|(?:怎么|如何|怎样).{0,18}(?:导出|导入|设置|添加|查账|查我的|查询|查找|记账)|示例|举例|假设|虚构/,
   /换个话题|换话题|聊聊|随便聊|(?:我|刚|昨天|今天).{0,8}(?:查了|看了|翻了).{0,5}(?:账单|账本|流水)/,
   /消费(?:观|主义|者|市场|指数|水平|税)|国内生产|全国|人均|(?:工资|收入|消费|支出)(?:概念|定义)|(?:朋友|同事|父母|别人|他人|同学|公司|他|她)的(?:账|流水|收支|消费)/,
-  /日记|聊天记录|通话记录|浏览记录|历史消息|运动记录|天气|新闻|股价|汇率|联网|上网|验证码|密码/,
+  /日记|聊天记录|通话记录|浏览记录|历史消息|天气|新闻|股价|汇率|联网|上网|验证码|密码/,
+  /(?:手机|运动app|健康app|其他app).{0,16}(?:记录|数据)|拾光.{0,12}(?:怎么|如何|怎样).{0,18}(?:记录|数据)/i,
 ];
 const compact=(s:string)=>s.normalize('NFKC').replace(/\s+/g,'');
 const shortRecord = (text:string) => /(?:记录|明细)呢[。?？]?$/.test(text);
@@ -32,6 +34,10 @@ export function refersToResult(question:string){
 }
 const financial = (text:string) => ledgerSource.test(text) || (money.test(text) && ask.test(text));
 const continuation = /^(?:那|再|在帮|还有|接着|继续|换成|换为|改成|把|将|只|光看|去掉|排除|除了|按|算|加上|列|分别|最大|最高|最低|最贵|具体|上次|这几|这些|这笔|其中|哪|相隔|平均|间隔)|呢[?？。]?$|(?:间隔|几次|多久|多少钱|哪天|几笔|前几|对比|分组)/;
+export function continuesRecords(question:string){
+  const text=compact(question);
+  return !financial(text) && continuation.test(text);
+}
 function plain(m?:LifeChatMessage):m is LifeChatMessage {
   return !!m && m.role==='user' && !m.photos?.length && !m.photoRefs?.length && !!m.content.trim()
     && m.content.length<=1200 && !avoid.some(pattern=>pattern.test(compact(m.content)));
@@ -44,11 +50,14 @@ export function ledgerRequest(messages:readonly LifeChatMessage[],today:string):
   const previous=messages.at(-2), original=messages.at(-3);
   const adjacent = previous?.role==='assistant' && !previous.memoryContext && plain(original) && !original.unanswered;
   const prior = adjacent && (previous.ledgerAnalysis || original.ledgerAnalysis);
-  const followup = prior && (continuation.test(text) || previous.content===clarification
+  const clarifying=prior && previous.content===recordClarification;
+  const followup = prior && (clarifying || continuation.test(text) || previous.content===clarification
     || (refersToResult(text) && (!!inspection(text) || ask.test(text))));
-  const correction = ledgerSource.test(text) && /找|查|搜|看|翻|用|从|数据/.test(text);
-  if (!last.plannedLedger && !(financial(text) || records(text) || followup)) return;
-  if (!ask.test(text) && !shortRecord(text) && !/查账|[中里]|记账数据|(?:账单|账本|流水)[:：]/.test(text) && !last.plannedLedger && !followup) return;
+  const sourceOnly=sourceCorrection(text);
+  const personal=personalRecords(text);
+  const correction = sourceOnly || (ledgerSource.test(text) && /找|查|搜|看|翻|用|从|数据/.test(text));
+  if (!last.plannedLedger && !(financial(text) || records(text) || followup || personal)) return;
+  if (!personal && !ask.test(text) && !shortRecord(text) && !/查账|[中里]|记账数据|(?:账单|账本|流水)[:：]/.test(text) && !last.plannedLedger && !followup) return;
   const context:string[]=[];
   if (adjacent && (correction || followup || records(text))) {
     for(let i=messages.length-3; i>=0 && context.length<3; i-=2){
@@ -56,13 +65,17 @@ export function ledgerRequest(messages:readonly LifeChatMessage[],today:string):
       if (!plain(prompt) || prompt.unanswered || prompt.content.length>400 || answer.role!=='assistant' || answer.memoryContext) break;
       const q=prompt.content.trim();
       // “在账本里找”可修正刚才一次未成功的查找。绝不转发旧回答、照片、记忆或无关聊天。
-      const lookup=records(q) || financial(q) || (/上次|哪天|什么时候|几次|多久|哪年|几号/.test(q) && /我|以前|最近|之前/.test(q));
+      const lookup=records(q) || financial(q) || personalRecords(q) || (/上次|哪天|什么时候|几次|多久|哪年|几号/.test(q) && /我|以前|最近|之前/.test(q));
       if (!prompt.ledgerAnalysis && !(i===messages.length-3 && correction && lookup)) break;
       context.unshift(q);
-      if (!prompt.ledgerAnalysis || (!continuation.test(q) && !ledgerSource.test(q) && !(refersToResult(q) && inspection(q)))) break;
+      if (!prompt.ledgerAnalysis || (!continuation.test(q) && !ledgerSource.test(q) && !sourceCorrection(compact(q)) && !(refersToResult(q) && inspection(q)))) break;
     }
   }
-  return {question,context,today};
+  const subject=sourceOnly||followup?context.find(q=>!sourceCorrection(compact(q))):undefined;
+  const inherited=subject && personalRecords(compact(subject)) && !financial(compact(subject));
+  const useRecords=!financial(text) && (sourceOnly ? !subject || !financial(compact(subject))
+    : clarifying || personal || inherited);
+  return {question,context,today,...(useRecords?{source:'records' as const}:{})};
 }
 
 // 固定周期的整体报表走原有可调月份、图表和分类预览。出现报表以外的条件，由模型规划。
@@ -74,8 +87,8 @@ export function plainLedgerReport(question:string){
 }
 
 export function localOnlyLedger(text:string){
-  return noSend.test(compact(text))
-    && (financial(text)||records(text));
+  const query=compact(text);
+  return noSend.test(query) && (financial(query)||records(query)||personalRecords(query.replace(noSend,'')));
 }
 
 export const clarification='想在拾光里查哪一类记录？可以补充项目、时段或条件，例如「查账，去年周末超过 50 元的消费」。';
@@ -86,6 +99,8 @@ const groups=['none','day','month','year','weekday','category','type','merchant'
 const orders=['newest','oldest','largest','smallest'] as const;
 type Filter={field:typeof queryFields[number];op:typeof ops[number];values:string[]};
 export interface LedgerPlan {
+  /** 只由本机校验过的 query_records 计划设置，模型的账本工具无权指定。 */
+  records?:true;
   from:string; to:string; types:(typeof queryTypes[number])[]; where:Filter[];
   analysis?:AnalysisMode;
   offset?:number; weekdays?:number[]; startHour?:number; endHour?:number;

@@ -3,7 +3,7 @@ import type { LedgerItem } from '../ledgerEvents';
 import type { Category } from '../types';
 import { summarizeLedgerEntries } from '../ledgerQuery';
 import { formatFen } from '../money';
-import { formatAccountingRange, monthKey, shiftMonthKey } from '../period';
+import { formatAccountingRange, monthKey, shiftMonthKey, MONTH_NAMES, monthWindow } from '../period';
 import { accountingMonthRange, getAccountingMonth } from './periodRepo';
 import { dayKey } from './entryRepo';
 import { getSetting } from './settingsRepo';
@@ -70,7 +70,6 @@ const STALE_REVIEW = '账本或统计范围已变化，请重新确认后发送'
 const RECENT_MONTH = /(?:最近|近|过去)\s*(?:(?:1|一)\s*个?\s*月|(?:30|三十)\s*天)/;
 
 const ROLLING_YEAR = /(?:最近|近|过去|这)\s*(?:12|十二)\s*个?\s*月|(?:最近|近|过去)\s*这?(?:1|一)\s*整?年/;
-const MONTH_NAMES = ['一', '二', '三', '四', '五', '六', '七', '八', '九', '十', '十一', '十二'];
 const CALENDAR_YEAR = /今年|本年|全年|这(?:一|1)?整?年|去年|上(?:一|1)?年|前年|年度|\d{4}\s*年/;
 
 export function isAggregateLedgerMode(mode?: Analysis): mode is 'year' | 'rollingYear' | 'window' {
@@ -98,14 +97,6 @@ function recentRange(endDate: string) {
   if (!/^\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/.test(endDate)
     || year < 100 || dayKey(date.getTime()) !== endDate) throw new Error('请选择有效的账本范围');
   return { from: new Date(year, month - 1, day - 29).getTime(), to: new Date(year, month - 1, day + 1).getTime() };
-}
-
-const WINDOW = /(?:最近|过去|近|这|前面)\s*(?:的|这)?\s*(\d+|[一二三四五六七八九十两]+)\s*个?\s*(完整的?|自然)?\s*月/;
-function monthWindow(text: string) {
-  const match = WINDOW.exec(text);
-  if (!match) return;
-  const count = Number(match[1]) || MONTH_NAMES.indexOf(match[1].replace('两','二')) + 1;
-  return { count, complete: !!match[2]?.startsWith('完整'), expression: match[0] };
 }
 
 export function windowScope(month: string, months: number, includeIncome: boolean, clock = Date.now()): LifeLedgerScope {

@@ -81,3 +81,13 @@ export function accountingRangeProgress(range: TimeRange, timestamp = Date.now()
     percent: (elapsedDays / totalDays) * 100,
   };
 }
+
+// 周期报表与开放式记录查询使用相同的自然月计数。
+export const MONTH_NAMES = ['一', '二', '三', '四', '五', '六', '七', '八', '九', '十', '十一', '十二'];
+const WINDOW = /(?:最近|过去|近|这|前面)\s*(?:的|这)?\s*(\d+|[一二三四五六七八九十两]+)\s*个?\s*(完整的?|自然)?\s*月/;
+export function monthWindow(text: string) {
+  const match = WINDOW.exec(text);
+  if (!match) return;
+  const count = Number(match[1]) || MONTH_NAMES.indexOf(match[1].replace('两','二')) + 1;
+  return { count, complete: !!match[2]?.startsWith('完整'), expression: match[0] };
+}

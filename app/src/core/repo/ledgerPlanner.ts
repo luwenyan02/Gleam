@@ -1,6 +1,8 @@
-import { inspection, refersToResult, type AnalysisMode, clarification, parseQueries, planningPrompt, queryTool, QueryPlanError, type LedgerPlan, type LedgerRequest } from '../ledgerPlan';
+import { continuesRecords, inspection, refersToResult, type AnalysisMode, clarification, parseQueries, planningPrompt, queryTool, QueryPlanError, type LedgerPlan, type LedgerRequest } from '../ledgerPlan';
 import { auditPrompt, detailPrompt, evidencePreview, parseDecisions, type EvidencePreview, type QueryAudit } from '../ledgerEvidence';
 import { formatFenCny } from '../money';
+import { recordTool, recordWindow, parseRecordPlan, recordPrompt, recordInstructions } from '../recordPlan';
+import { recordClarification, sourceCorrection } from '../recordIntent';
 import { requestAiChat, requestToolTurn, ToolSupportError } from './aiRepo';
 import { allowsLedgerTools } from './ledgerAgent';
 import { executeQueries, type QueryResult } from './ledgerExecutor';
@@ -40,25 +42,30 @@ async function guard(destination:Destination,signal?:AbortSignal,check?:Guard){
 }
 
 /** 第一轮只带逻辑表说明、设备日期和提问。永远不把查询工具放进普通聊天的工具列表。 */
-function readPlan(raw:string,today:string) {
+function readPlan(raw:string,request:LedgerRequest,window?:ReturnType<typeof recordWindow>) {
   if (/^\s*\{\s*"clarify"\s*:\s*true\s*\}\s*$/.test(raw)) return [];
-  return parseQueries(raw,today);
+  return request.source==='records'?parseRecordPlan(raw,request,window):parseQueries(raw,request.today);
 }
 
 async function generate(request:LedgerRequest,destination:Destination,signal:AbortSignal,check?:Guard,previousPlan?:LedgerPlan[]){
-  const user={role:'user',content:JSON.stringify({...request,previousPlan})};
+  const records=request.source==='records';
+  if(records && !request.context.length && sourceCorrection(request.question.normalize('NFKC').replace(/\s+/g,''))) return [];
+  const tool=records?recordTool:queryTool;
+  const prompt=records?recordPrompt:planningPrompt;
+  const window=recordWindow(request,previousPlan);
+  const user={role:'user',content:JSON.stringify({...request,window,previousPlan})};
   if(allowsLedgerTools(destination)){
     try{
-      const reply=await requestToolTurn(destination,{signal,tools:[queryTool],
-        messages:[{role:'system',content:planningPrompt},user]}) as {tool_calls?:unknown;content?:unknown};
+      const reply=await requestToolTurn(destination,{signal,tools:[tool],
+        messages:[{role:'system',content:prompt},user]}) as {tool_calls?:unknown;content?:unknown};
       if(reply.tool_calls!=null && !(Array.isArray(reply.tool_calls) && !reply.tool_calls.length)){
-        if(!Array.isArray(reply.tool_calls)||reply.tool_calls.length>3) throw new QueryPlanError();
+        if(!Array.isArray(reply.tool_calls)||reply.tool_calls.length>(records?1:3)) throw new QueryPlanError();
         const ids=new Set<string>();
         const plans=reply.tool_calls.flatMap(call=>{
-          if(call?.type!=='function'||call.function?.name!==queryTool.function.name || typeof call.id!=='string'
+          if(call?.type!=='function'||call.function?.name!==tool.function.name || typeof call.id!=='string'
             || !/^[a-zA-Z0-9_.:-]{1,128}$/.test(call.id) || ids.has(call.id)) throw new QueryPlanError();
           ids.add(call.id);
-          return parseQueries(call.function.arguments,request.today);
+          return records?parseRecordPlan(call.function.arguments,request,window):parseQueries(call.function.arguments,request.today);
         });
         if(plans.length>3) throw new QueryPlanError();
         return plans;
@@ -66,7 +73,7 @@ async function generate(request:LedgerRequest,destination:Destination,signal:Abo
       // 有些兼容接口忽略工具而直接回答。仅对这种情况再请求一次受限 JSON，
       // 不把拒答原文交回模型。显式的非法工具和越界参数直接拒绝。
       if(typeof reply.content==='string' && /^\s*(?:[\[{]|```)/.test(reply.content)) {
-        return readPlan(reply.content,request.today);
+        return readPlan(reply.content,request,window);
       }
     } catch(e){
       if(!(e instanceof ToolSupportError)) throw e;
@@ -74,10 +81,10 @@ async function generate(request:LedgerRequest,destination:Destination,signal:Abo
     await guard(destination,signal,check);
   }
   const raw=await requestAiChat({privateContent:true,expectedDestination:destination,signal,messages:[
-    {role:'system',content:planningPrompt+'\n只输出符合以下 JSON Schema 的一个 JSON 对象。\n'+JSON.stringify(queryTool.function.parameters)},user,
+    {role:'system',content:prompt+'\n只输出符合以下 JSON Schema 的一个 JSON 对象。\n'+JSON.stringify(tool.function.parameters)},user,
   ]});
   if(!/^\s*(?:[\[{]|```)/.test(raw)) return [];
-  return readPlan(raw,request.today);
+  return readPlan(raw,request,window);
 }
 
 interface PlanningOptions {check?:Guard;onStep?:(text:string)=>void;previous?:QueryReview}
@@ -91,23 +98,26 @@ export async function prepareQuery(source:LedgerRequest,target:Destination,signa
   const timer=setTimeout(()=>controller.abort(new Error('查询规划超时，请稍后重试')),120_000);
   try{
     await guard(destination,controller.signal,check);
-    onStep?.('正在确定账本范围和筛选条件…');
+    onStep?.(request.source==='records'?'正在确定查询主题和时间范围…':'正在确定账本范围和筛选条件…');
     const prior=previous && completed.get(previous);
     const previousPlan=prior && prior.question===request.context.at(-1) && prior.destination.baseUrl===destination.baseUrl
       && prior.destination.model===destination.model ? prior.plans : undefined;
+    // 只在相邻、同一模型、已执行的查询内延续来源，不依赖最初提问仍在三句窗口中。
+    if(previousPlan?.[0]?.records && continuesRecords(request.question)) request.source='records';
     const intent=inspection(request.question);
     // 指向刚才结果的复核不让模型重写筛选条件。重新指定范围时仍可另起查询。
-    const reuse=!!previousPlan && !!intent && refersToResult(request.question)
+    const reuse=!!previousPlan && !!previousPlan[0]?.records===(request.source==='records') && !!intent && refersToResult(request.question)
       && !/(?:换成|改成|改为|只查|只看|仅查|限定|新增条件)/.test(request.question);
     // 连续复核即使超过上下文窗口也保留原始目的，仅沿用同一次查询的用户提问。
     if(reuse && prior && !request.context.includes(prior.topic)){
       request.context=[prior.topic,...request.context.slice(-2)];
     }
     const plans=reuse?structuredClone(previousPlan):await generate(request,destination,controller.signal,check,previousPlan);
-    const suggested=intent ?? (reuse?'summary':plans.find(p=>p.analysis && p.analysis!=='summary')?.analysis) ?? 'summary';
+    const preferred=intent ?? (reuse?'summary':plans.find(p=>p.analysis && p.analysis!=='summary')?.analysis) ?? 'summary';
     await guard(destination,controller.signal,check);
     const results=plans.length?await executeQueries(plans,controller.signal,onStep):[];
     await guard(destination,controller.signal,check);
+    const suggested=results.some(r=>r.totalRows)?preferred:'summary';
     // 仅序列化已经校验的条件和数值汇总。证据、显示名称和本机 ID 不在这个投影中。
     const projection=JSON.stringify({...request,queries:plans.map((plan,i)=>({plan,summary:results[i].summary}))});
     if(reuse && prior?.snapshot!==JSON.stringify(results)) throw new Error('上一批账单已变化，请先重新查询再复核');
@@ -123,13 +133,19 @@ export async function prepareQuery(source:LedgerRequest,target:Destination,signa
   }
 }
 
+export function hasQueryData(result:QueryResult){
+  const days=result.summary.recordDays;
+  return result.totalRows>0 || !!(days && (days.habit || days.diary));
+}
+
 export function approveQuery(review:QueryReview,send:boolean,mode:AnalysisMode='summary'):QueryGrant{
   const original=pending.get(review);
   pending.delete(review);
   if(!original||original!==JSON.stringify(review)) throw new Error(stale);
   const grant:QueryGrant={kind:'query_ledger'};
   if(!['summary','audit','detail'].includes(mode)) throw new Error(stale);
-  const payload=send===true && review.results.some(r=>r.totalRows>0) ? evidencePreview(review,mode) : undefined;
+  if(send && mode!=='summary' && !review.results.some(r=>r.totalRows)) throw new Error('本次没有可分析的账单明细');
+  const payload=send===true && review.results.some(hasQueryData) ? evidencePreview(review,mode) : undefined;
   grants.set(grant,{review:structuredClone(review),mode,payload});
   return grant;
 }
@@ -148,6 +164,15 @@ export async function checkEvidence(review:QueryReview,group:number,row:number){
 
 export function localSummary(q:LedgerPlan,result:QueryResult){
   const s=result.summary;
+  if(s.recordDays){
+    if(!hasQueryData(result)) return '在所选范围的账单、习惯打卡和日记里没有找到匹配记录。可以换成平时使用的分类或叫法再查。';
+    const parts=['相关账单 '+s.count+' 笔，覆盖 '+s.recordDays.ledger+' 个记账日'];
+    if(s.expenseFen||s.refundCount) parts.push('净支出 '+formatFenCny(s.expenseFen));
+    if(s.incomeFen) parts.push('收入 '+formatFenCny(s.incomeFen));
+    if(s.transferFen) parts.push('转账 '+formatFenCny(s.transferFen));
+    if(s.loanCount) parts.push('借贷 '+s.loanCount+' 笔');
+    return parts.join('，')+'。习惯打卡 '+s.recordDays.habit+' 天，日记提及 '+s.recordDays.diary+' 天。各来源可能重叠，不能直接推算实际次数。';
+  }
   if(!result.totalRows) return '在所选范围内没有找到匹配的账单。可以换个关键词或调整时间再查。';
   const parts=[s.matched>s.count?'匹配 '+s.matched+' 笔，选取 '+s.count+' 笔':'找到 '+s.count+' 笔'];
   if(q.types.includes('expense')) parts.push('净支出 '+formatFenCny(s.expenseFen));
@@ -233,7 +258,7 @@ export async function finishQuery(grant:QueryGrant,question:string,target:Destin
   };
   await verify();
   const local=review.results.map((r,i)=>(review.results.length>1?'第 '+(i+1)+' 组 · ':'')+localSummary(review.plans[i],r)).join('\n\n');
-  let reply=local || clarification;
+  let reply=local || (review.request.source==='records'?recordClarification:clarification);
   if(payload){
     review.sentMode=mode;
     try{
@@ -242,8 +267,10 @@ export async function finishQuery(grant:QueryGrant,question:string,target:Destin
         reply=auditSummary(review,audit);
         review.audit=audit;
       }else{
+        const prompt=(mode==='detail'?detailPrompt:instructions)
+          +(review.plans.some(p=>p.records)?'\n'+recordInstructions:'');
         const result=await requestAiChat({signal,expectedDestination:destination,privateContent:true,
-          messages:[{role:'system',content:mode==='detail'?detailPrompt:instructions},{role:'user',content:payload.bodies[0]}]});
+          messages:[{role:'system',content:prompt},{role:'user',content:payload.bodies[0]}]});
         if(!result.trim() || result.length>12000) throw new Error('分析结果无效');
         reply=result.trim();
       }

@@ -1,5 +1,6 @@
 import { clueText, evidenceLimit } from '../ledgerEvidence';
 import { db } from '../db';
+import { groupRecordDays, matchingLifeDays } from './recordDays';
 import { runReadTool } from '../agentHarness';
 import { LOAN_KIND_META, type Entry } from '../types';
 import { typeName } from '../entryAmount';
@@ -75,7 +76,7 @@ async function indexNames(rows:LedgerItem[]){
     values.push(tag(link.tagId));
     byEntry.set(link.entryId,values);
   }
-  return (e:LedgerItem)=>{
+  return (e:LedgerItem,records=false)=>{
     const c=category.get(e.categoryId??-1);
     const fields={
       category:[c?.name??'',category.get(c?.parentId??-1)?.name??''],
@@ -85,7 +86,7 @@ async function indexNames(rows:LedgerItem[]){
       loanKind:e.loanKind?[e.loanKind,LOAN_KIND_META[e.loanKind].name]:[],
       reimburseStatus:e.kind==='reimbursement'?['done','已报销']:[e.reimburseStatus,({none:'未报销',pending:'待报销',done:'已报销'})[e.reimburseStatus]],
     };
-    return {...fields,any:[...fields.category,...fields.note,...fields.merchant,...fields.tag,...fields.account]};
+    return {...fields,any:[...fields.category,...fields.note,...fields.merchant,...fields.tag,...(records?[]:fields.account)]};
   };
 }
 type Names=Awaited<ReturnType<typeof indexNames>>;
@@ -103,7 +104,7 @@ function totals(rows:LedgerItem[],q:LedgerPlan,income:boolean){
     ...(loans.length?{loanFen:sum(loans)}:{}),...(reimbursed.length?{reimbursementFen:sum(reimbursed)}:{})};
 }
 
-function query(rows:LedgerItem[],q:LedgerPlan,names:Names,income:boolean,aliases:Map<string,string>,omit?:ReadonlySet<number>){
+function query(rows:LedgerItem[],q:LedgerPlan,names:Names,income:boolean,aliases:Map<string,string>,omit?:ReadonlySet<number>,life?:Awaited<ReturnType<typeof matchingLifeDays>>){
   const r=range(q),filters=q.where.map(f=>({...f,values:f.values.map(normalize)}));
   function matchText(raw:string,f:typeof filters[number]){
     if(!raw) return false;
@@ -111,7 +112,7 @@ function query(rows:LedgerItem[],q:LedgerPlan,names:Names,income:boolean,aliases
     return f.values.some(needle=>f.op==='equals'?value===needle:value.includes(needle));
   }
   const matches=(e:LedgerItem)=>{
-    const fields=names(e);
+    const fields=names(e,q.records);
     return filters.every(f=>{
       const match=fields[f.field].some(raw=>matchText(raw,f));
       return f.op==='excludes'?!match:match;
@@ -178,12 +179,15 @@ function query(rows:LedgerItem[],q:LedgerPlan,names:Names,income:boolean,aliases
     const key=group(e),items=grouped.get(key)??[];
     items.push(e);grouped.set(key,items);
   }
-  const groups=Array.from(grouped,([key,items])=>({key,...totals(items,q,income)}));
+  const records=life && groupRecordDays(q,days,life);
+  if(records) for(const month of records.months.keys()) if(!grouped.has(month)) grouped.set(month,[]);
+  const groups=Array.from(grouped,([key,items])=>({key,...totals(items,q,income),
+    ...(records?{recordDays:records.months.get(key)}:{})}));
   const period=['day','month','year'].includes(q.groupBy);
   if(period) groups.sort((a,b)=>a.key.localeCompare(b.key));
   else groups.sort((a,b)=>b.expenseFen-a.expenseFen||b.incomeFen-a.incomeFen||b.count-a.count);
   const shown=period?groups.slice(-maxGroups):groups.slice(0,maxGroups);
-  const summary={...totals(events,q,income),matched:candidates.length,first,latest,averageGapDays,
+  const summary={...totals(events,q,income),...(records?{recordDays:records.total}:{}),matched:candidates.length,first,latest,averageGapDays,
     ...(selected.length?{largestFen:selected.reduce((n,e)=>Math.max(n,e.amount),-Infinity),
       smallestFen:selected.reduce((n,e)=>Math.min(n,e.amount),Infinity),averageFen:Math.round(sum(selected)/selected.length)}:{}),
     ...(groups.length?{groups:shown,groupCount:groups.length}:{}),reimburseMode:income?'income':'offset'};
@@ -192,7 +196,7 @@ function query(rows:LedgerItem[],q:LedgerPlan,names:Names,income:boolean,aliases
   visible.forEach((e,i)=>{if(kind(e)==='expense') paid.set(e.id,i);});
   return {summary,labels:Object.fromEntries(shown.map(g=>[g.key,labels.get(g.key)??g.key])),totalRows:events.length,
     rows:visible.map(e=>{
-      const info=names(e);
+      const info=names(e,q.records);
       const field=filters.find(f=>f.op!=='excludes' && info[f.field].some(raw=>matchText(raw,f)));
       const hit=field && info[field.field].find(raw=>matchText(raw,field));
       const label=hit || (e.refundFlag && e.refundOfEntryId?'关联原支出':'')
@@ -224,12 +228,22 @@ function query(rows:LedgerItem[],q:LedgerPlan,names:Names,income:boolean,aliases
 export type QueryResult=ReturnType<typeof query>;
 
 export function executeQueries(plans:LedgerPlan[],signal?:AbortSignal,onStep?:(s:string)=>void,omit?:ReadonlySet<number>[]):Promise<QueryResult[]>{
-  return runReadTool({name:'query_ledger',description:'执行校验后的只读计划',label:'正在核对本机账单…',fields:{},
-    read:()=>db.transaction('r',[db.entries,db.accounts,db.categories,db.merchants,db.entryTags,db.tags,db.settings],async()=>{
+  const records=plans.some(q=>q.records);
+  const tables=[db.entries,db.accounts,db.categories,db.merchants,db.entryTags,db.tags,db.settings,
+    ...(records?[db.habits,db.habitChecks,db.lifeNotes]:[])];
+  return runReadTool({name:records?'query_records':'query_ledger',description:'执行校验后的只读计划',
+    label:records?'正在核对账单、打卡和日记提及…':'正在核对本机账单…',fields:{},
+    read:()=>db.transaction('r',tables,async()=>{
       const income=await getSetting('reimburse.countAsIncome');
       const rows=await readEntries(plans,income,signal);
       const names=await indexNames(rows);
       const aliases=new Map<string,string>();
-      return plans.map((q,i)=>{ signal?.throwIfAborted();return query(rows,q,names,income,aliases,omit?.[i]); });
+      const results:QueryResult[]=[];
+      for(const [i,q] of plans.entries()){
+        signal?.throwIfAborted();
+        const life=q.records?await matchingLifeDays(q,range(q),signal):undefined;
+        results.push(query(rows,q,names,income,aliases,omit?.[i],life));
+      }
+      return results;
     })}, {},signal,onStep);
 }
