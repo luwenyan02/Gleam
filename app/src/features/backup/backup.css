@@ -62,3 +62,7 @@
 .restore-progress progress{display:block;width:100%;height:8px;margin:18px 0 10px;accent-color:var(--primary)}
 .restore-progress .dialog{overflow-wrap:anywhere}
 .restore-progress .tiny{margin-top:12px;color:var(--muted)}
+#sp-backup .backup-status [data-extension-summary]{margin:0 0 12px;line-height:1.5}
+.bk-form [data-backup-scope]{line-height:1.6;margin:4px 0 8px}
+.dialog[aria-label="确认恢复此备份？"],.dialog[aria-label="恢复完成"]{max-height:100%;overflow-y:auto}
+.dialog[aria-label="确认恢复此备份？"] .sub,.dialog[aria-label="恢复完成"] .sub{white-space:pre-line}

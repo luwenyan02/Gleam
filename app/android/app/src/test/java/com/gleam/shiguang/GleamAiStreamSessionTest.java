@@ -130,4 +130,20 @@ public class GleamAiStreamSessionTest {
         }
         try { GleamAiStreamSession.request(URL, "Bearer synthetic-key\r\nOther: value", "{}"); fail("header injection accepted"); } catch (IllegalArgumentException expected) {}
     }
+
+    @Test public void mcpBridgeUsesOnlyKnownHeadersWithAnIndependentRequestLimit() {
+        java.util.Map<String,String> headers = new java.util.HashMap<>();
+        headers.put("mcp-session-id","test-session");
+        headers.put("x-api-key","synthetic-value");
+        Request request = GleamAiStreamSession.mcpRequest(URL, "{}", headers);
+        assertEquals("test-session",request.header("Mcp-Session-Id"));
+        assertEquals("synthetic-value",request.header("X-API-Key"));
+        assertEquals("application/json, text/event-stream",request.header("Accept"));
+        assertNull(request.header("Authorization"));
+        for (String addr : new String[] {"http://x.example.invalid/", URL+"?x=1", URL+"#f"}) {
+            try { GleamAiStreamSession.mcpRequest(addr,"{}",headers); fail("address"); } catch (IllegalArgumentException expected) {}
+        }
+        headers.put("cookie","not allowed");
+        try { GleamAiStreamSession.mcpRequest(URL,"{}",headers); fail("header"); } catch (IllegalArgumentException expected) {}
+    }
 }

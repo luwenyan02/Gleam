@@ -143,8 +143,22 @@ function excerpt(c:Candidate,names:string[]){
   return field+' · '+(start?'…':'')+text.slice(start,start+size)+(start+size<text.length?'…':'');
 }
 
+const recommenders=(rows:LifeRow[])=>[...new Set(rows.map(row=>compact(row.recommender??'')).filter(Boolean))];
+
+/** 综合任务可带回安全的心愿名称，仍只使用已获准展示的摘录及其对应行。 */
+export function taskLifeProjection(result:LifeResult){
+  const names=recommenders(result.rows);
+  const items=result.model.items.map(item=>{
+    if(item.source!=='wish') return item;
+    const row=result.rows[item.ref-1];
+    const title=row?.source==='wish' && masked(row.title,names).slice(0,100);
+    return title?{...item,title}:item;
+  });
+  return {...result.model,items,memoryOff:result.memoryOff};
+}
+
 function projection(candidates:Candidate[],summary:string){
-  const names=[...new Set(candidates.map(c=>compact(c.row.recommender??'')).filter(Boolean))];
+  const names=recommenders(candidates.map(c=>c.row));
   const items:ModelItem[]=candidates.slice(0,modelLimit).map(c=>{
     // 独立列出允许的字段，不展开本机行。行号仅对本轮有效。
     const {ref,source,date,kind,relation,related,amountFen,connection}=c.row;

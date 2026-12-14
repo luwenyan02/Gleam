@@ -11,6 +11,7 @@ import { openLifeNotePreview } from './lifeNotePreview';
 import { openKeepsakeBox, openHiddenKeepsakes } from './keepsakeDetail';
 import { openLifeMuseum } from './lifeMuseum';
 import { openLifeYearbook } from './lifeYearbook';
+import { mountInsights } from './lifeInsights';
 import './lifeReview.css';
 
 const labels = { month: '月度回顾', year: '年度回顾', today: '往年今日' } as const;
@@ -55,6 +56,7 @@ function renderReview(body: HTMLElement, initialMonth: number): void {
       </svg><span>人生博物馆</span>
     </button>
     </div>
+    <div data-insight-host></div>
     <div class="lr-controls">
     <div class="seg lr-modes" role="group" aria-label="回顾范围">${Object.entries(labels).map(([value, name]) =>
       `<button data-lr-mode="${value}">${name}</button>`).join('')}</div>
@@ -184,4 +186,5 @@ function renderReview(body: HTMLElement, initialMonth: number): void {
     }
   });
   load();
+  mountInsights(page);
 }

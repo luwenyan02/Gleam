@@ -28,6 +28,9 @@ import type { ImportSource } from '../import/wacai';
 import { openMonthWheel } from '../../shared/dateTimeWheel';
 import type { Entry } from '../../core/types';
 import { restoredEntryRange, restoreFailureMessage } from './restoreStatus';
+import { getExtensions } from '../../core/repo/extensionRepo';
+import { extensionSummary, type ExtensionAssets } from '../../core/extensionAssets';
+import { afterExtensionRestore, beforeExtensionRestore, showBackupScope } from './backupScope';
 import { openRestoreProgress } from './restoreProgress';
 
 /* ── 模块状态 ── */
@@ -84,12 +87,13 @@ async function refresh(): Promise<void> {
   if (!el?.isConnected) return;
   const token = ++refreshToken;
   // [R09] 计数改走 countLocalStats（db 直接 count），避免每次刷新都全量导出附件 Blob
-  const [counts, lastAt, records, snapshots] = await Promise.all([
+  const [counts, lastAt, records, snapshots, extensions] = await Promise.all([
     countLocalStats(), getLastLocalBackupAt(),
-    listBackupHistory(), listSnapshots(),
+    listBackupHistory(), listSnapshots(), getExtensions(),
   ]);
   if (token !== refreshToken || !el.isConnected) return;
 
+  const summary = extensions.skills.length || extensions.services.length ? extensionSummary(extensions) : '';
   const curMonth = (() => {
     const d = new Date();
     return { year: d.getFullYear(), month: d.getMonth() + 1 };
@@ -107,8 +111,9 @@ async function refresh(): Promise<void> {
         <span>账户 <b class="num">${counts.accounts.toLocaleString('zh-CN')}</b></span>
         <span>生活记录 <b class="num">${counts.liveLifeNotes.toLocaleString('zh-CN')}</b></span>
       </div>
+      ${summary ? `<p class="sub" data-extension-summary>${esc(summary)}</p>` : ''}
       <button class="btn primary" data-act="backup">立即备份（下载 .skbak）</button>
-      <p class="tiny" style="margin-top:8px">开启口令加密可一并备份个人记忆</p>
+      <p class="tiny" style="margin-top:8px">口令加密可备份个人记忆、技能和 MCP 配置</p>
     </section>
 
     <h3 class="bk-group-title">云端配置</h3>
@@ -123,7 +128,7 @@ async function refresh(): Promise<void> {
           <div class="e-main"><p class="e-title" title="${esc(r.fileName)}">${esc(r.fileName)}</p><p class="e-meta"><span>${fmtTime(r.createdAt)}</span> · <span>${fmtSize(r.size)}</span> · <span>${r.entryCount} 条账单</span>${r.encrypted ? ' · <span>已加密</span>' : ''}</p><p class="e-meta">${r.provider === 'email' ? '邮件服务器已接收' : r.provider === 'webdav' ? '已上传 WebDAV' : r.provider === 's3' ? '已上传 S3' : '已导出到本机'} · ${r.fileId ? '本机副本可用' : '需选择备份文件'}</p></div>
           <button class="restore-link" ${r.fileId ? `data-history-file="${esc(r.fileId)}"` : 'data-act="restore" aria-label="选文件恢复"'}>${r.fileId ? '恢复' : '选文件'}</button>
         </div>`).join('') : '<p class="sub cb-list-state">还没有备份记录，也可选择已有备份文件恢复。</p>'}
-      <p class="bk-history-note">恢复将全量替换；恢复前自动创建快照，7 天内可撤销。</p>
+      <p class="bk-history-note">恢复将全量替换账本，7 天内可撤销。不含扩展的备份会保留本机技能与 MCP 配置。</p>
       <details class="backup-details"><summary>本机副本说明</summary><p>本机保留最近 10 份副本（合计最多 100 MB）；更早的备份请选择文件。卸载或清除应用数据会丢失本机副本。</p></details>
     </section>
 
@@ -171,13 +176,14 @@ async function refresh(): Promise<void> {
     mountCloudBackup(cloudHost, {
       onChanged: () => void refresh(),
       restoreFile: runRestore,
+      summary,
     });
   }
 }
 
 /* ── 备份生成（可选口令） ── */
 
-function openBackupSheet(): void {
+function openBackupSheet(summary: string): void {
   openSheet({
     ariaLabel: '生成备份',
     onClose: () => sheetAbort?.abort(),
@@ -194,19 +200,15 @@ function openBackupSheet(): void {
             <input class="note" type="password" id="bk-p2" placeholder="再次输入口令" autocomplete="new-password">
             <p class="tiny" style="margin-bottom:8px">⚠️ 口令不存储、不可找回：忘记口令将无法恢复该备份包</p>
           </div>
+          <p class="sub" role="status" data-backup-scope></p>
           <button class="btn primary" data-act="gen">生成并下载</button>
-          <p class="tiny" style="margin-top:8px">仅加密备份包含个人记忆清单。云备份与 AI 接口的密钥需要重新填写。</p>
         </div>`;
+      showBackupScope(el, summary, 'bk-pwd');
       el.addEventListener('click', (e) => {
         const act = (e.target as HTMLElement).closest<HTMLElement>('[data-act]')?.dataset.act;
         if (!act) return;
         if (act === 'close') closeSheet();
-        else if (act === 'enc') {
-          const sw = el.querySelector<HTMLElement>('[data-act="enc"]')!;
-          const onNow = sw.classList.toggle('on');
-          sw.setAttribute('aria-checked', String(onNow));
-          el.querySelector<HTMLElement>('#bk-pwd')!.hidden = !onNow;
-        } else if (act === 'gen') {
+        else if (act === 'gen') {
           void (async () => {
             let password: string | undefined;
             if (el.querySelector('[data-act="enc"]')!.classList.contains('on')) {
@@ -281,10 +283,10 @@ function askPassword(): Promise<string | undefined> {
 }
 
 /** 恢复完成报告（时点 / 条数 / 时间范围） */
-async function showRestoreReport(manifest: SkbakManifest, range: string): Promise<void> {
+async function showRestoreReport(manifest: SkbakManifest, range: string, extensions?: ExtensionAssets): Promise<void> {
   await confirmDialog({
     title: '恢复完成',
-    message: `备份时点：${fmtTime(manifest.generatedAt)} · 账单 ${manifest.counts.entries ?? 0} 条（流水范围 ${range}）、账户 ${manifest.counts.accounts ?? 0} 个、生活记录 ${manifest.counts.lifeNotes ?? 0} 条。恢复前的数据已存为快照，7 天内可在本页撤销。`,
+    message: `备份于 ${fmtTime(manifest.generatedAt)}。账单 ${manifest.counts.entries ?? 0} 条（${range}），账户 ${manifest.counts.accounts ?? 0} 个，生活记录 ${manifest.counts.lifeNotes ?? 0} 条。\n${afterExtensionRestore(extensions)}7 天内可在本页撤销。`,
     okText: '好的',
     cancelText: '关闭',
   });
@@ -325,12 +327,14 @@ async function runRestore(source: File | string): Promise<void> {
     }
     // 第二步：校验（校验值 + schemaVersion + 口令）
     progress.update('校验备份文件…');
-    const { manifest, dump, memoryCount } = await parseSkbak(buf, password);
+    const { manifest, dump, memoryCount, extensions } = await parseSkbak(buf, password);
+    const current = await getExtensions();
+    const extensionNotice = beforeExtensionRestore(current, extensions);
     const range = restoredEntryRange((dump.entries ?? []) as Entry[]);
     progress.close();
     const ok = await confirmDialog({
       title: '确认恢复此备份？',
-      message: `备份时点 ${fmtTime(manifest.generatedAt)} · 账单 ${manifest.counts.entries ?? 0} 条。当前数据将被完全替换。\n${memoryCount ? `个人记忆将替换为备份中的 ${memoryCount} 条。` : '备份中没有个人记忆，恢复后本机的记忆清单将清空。'}\n恢复前会自动创建快照，7 天内可撤销。`,
+      message: `备份时点 ${fmtTime(manifest.generatedAt)} · 账单 ${manifest.counts.entries ?? 0} 条。当前账本将被替换。\n${extensionNotice}\n${memoryCount ? `个人记忆将替换为备份中的 ${memoryCount} 条。` : '备份中没有个人记忆，恢复后本机的记忆清单将清空。'}\n恢复前会自动创建快照，7 天内可撤销。`,
       okText: '恢复',
       danger: true,
     });
@@ -339,11 +343,11 @@ async function runRestore(source: File | string): Promise<void> {
     progress = openRestoreProgress('保留恢复前的数据快照…');
     await createSnapshot('restore', `恢复「${file.name}」前`);
     // 第四步：事务化整库替换（失败由 Dexie 回滚）
-    await restoreAll(dump, values => progress?.update('正在写入账本…', values));
+    await restoreAll(dump, values => progress?.update('正在写入账本…', values), current);
     committed = true;
     progress.close();
     // 第五步：完成报告
-    await showRestoreReport(manifest, range);
+    await showRestoreReport(manifest, range, extensions);
     await refresh();
   } catch (err) {
     progress?.close();
@@ -367,7 +371,7 @@ async function runUndoSnapshot(id: number): Promise<void> {
   try {
     const ok = await confirmDialog({
       title: '撤销到该快照？',
-      message: '全部数据将回滚到快照时点。之后新增的账单、记录和个人记忆将丢失。',
+      message: '全部数据将回滚到快照时点。之后新增的账单、记录、个人记忆和扩展配置将丢失。服务需重新核验。',
       okText: '撤销',
       danger: true,
     });
@@ -456,7 +460,7 @@ export function initBackup(): void {
           void runUndoSnapshot(Number(undoId));
         } else if (t.closest('[data-src]') && t.closest<HTMLElement>('[data-src]')!.dataset.src !== 'wacai') {
           showToast('当前仅支持挖财 Excel');
-        } else if (act === 'backup') openBackupSheet();
+        } else if (act === 'backup') openBackupSheet(el.querySelector('[data-extension-summary]')?.textContent ?? '');
         else if (act === 'restore') pickRestoreFile();
         else if (act === 'wifi') {
           void (async () => {

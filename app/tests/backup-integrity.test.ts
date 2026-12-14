@@ -46,9 +46,21 @@ async function archive({
   return bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer;
 }
 
-describe('SKBAK v1 解析完整性', () => {
-  it('当前格式升为 v5，同时兼容含旧生活草稿的 v4 包', async () => {
-    expect(SKBAK_SCHEMA_VERSION).toBe(5);
+describe('SKBAK 解析完整性', () => {
+  it.each([5,6])('v%s 明文包即使夹带扩展配置，也不能覆盖本机技能与服务', async schemaVersion => {
+    const data = emptyDump();
+    data.settings = [
+      {key:'life.extensions',value:{skills:[],services:[]},updatedAt:1},
+      {key:'mcp.service.fictional',value:'fictional-key',updatedAt:1},
+      {key:'theme.mode',value:'dark',updatedAt:1},
+    ];
+    const parsed = await parseSkbak(await archive({data,mutateManifest: m => { m.schemaVersion = schemaVersion; }}));
+    expect(parsed.extensions).toBeUndefined();
+    expect(parsed.dump.settings).toEqual([data.settings[2]]);
+  });
+
+  it('当前格式为 v6，同时兼容含旧生活草稿的 v4 包', async () => {
+    expect(SKBAK_SCHEMA_VERSION).toBe(6);
     const data = emptyDump();
     data.lifeDrafts = [{
       key: 'legacy-v4', title: '', body: '', occurredAt: 1,

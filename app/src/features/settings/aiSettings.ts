@@ -6,6 +6,8 @@ import { testAiConnection, listAiModels } from '../../core/repo/aiRepo';
 import { AI_PROVIDERS, buildModelChoices, matchProviderId, modelPreset } from './providers';
 import { registerSubpage, openSubpage, SUBPAGE_CLOSE_EVENT } from '../shell/router';
 import { showToast } from '../shell/toast';
+import { openExtensions } from '../life/extensionSettings';
+import { iconHtml } from '../../assets/icons';
 import { openPickList } from '../../shared/pickList';
 import { canRememberAi, isAiRemembered } from '../../core/repo/browserAiVault';
 import { initializeAiProviderProfiles, setRememberAi, setAiBaseUrl, setAiConfigField, switchAiProvider, testAndSaveAiProvider } from '../../core/repo/aiProviderRepo';
@@ -158,6 +160,9 @@ export function initAiSettings(): void {
   registerSubpage('sp-ai-settings', {
     title: 'AI 配置',
     render(el) {
+      const head = el.closest('.subpage')!.querySelector<HTMLElement>('.sub-head')!;
+      head.insertAdjacentHTML('beforeend', `<button data-extensions>${iconHtml('ic-bolt', 18)}能力扩展</button>`);
+      head.querySelector<HTMLButtonElement>('[data-extensions]')!.onclick = openExtensions;
       body = el;
       customModel = false;
       mountVoiceConnectionTest(el);

@@ -2,7 +2,7 @@
  * 拾光 · .skbak 备份包格式（features/backup/skbak）
  * 包结构（明文）：zip（JSZip）内含
  *   - manifest.json：appVersion / schemaVersion / 各表条数 / 生成时间 / data.json 的 SHA-256；
- *   - data.json：各表导出（明文包排除个人记忆，attachments 行剥离 blob）；
+ *   - data.json：各表导出（明文包排除个人记忆和能力扩展，attachments 行剥离 blob）；
  *   - attachments/{id}：照片 Blob 按附件 id 存文件。
  * 加密包（可选口令）：自定义头 MAGIC(8B ascii) + salt(16B) + iv(12B) + AES-256-GCM 密文（整 zip）。
  * 密钥派生：PBKDF2(SHA-256, 150000 迭代)。口令不存储、不可找回。
@@ -16,8 +16,10 @@ import { lifeDraftAttachmentRefs } from '../../core/lifeDraftPhotos';
 import { validateChatChart } from '../../core/chatChart';
 import { validateLifeEdition } from '../../core/repo/lifeEditionRepo';
 import { KEEPSAKE_KEY, validateKeepsakeSettings } from '../../core/repo/keepsakeRepo';
+import { validateAssistantPlans } from '../../core/repo/assistantActionRepo';
 import { WISH_KEY, validateWishes } from '../../core/repo/wishRepo';
 import { PERSONAL_MEMORY_KEY, validatePersonalMemories } from '../../core/repo/personalMemoryRepo';
+import { EXTENSION_KEY, extensionRow, portableExtensions, type ExtensionAssets } from '../../core/extensionAssets';
 
 /** 按需加载 JSZip（仅备份/恢复时才需要） */
 async function loadJSZip(): Promise<typeof JSZipType> {
@@ -26,8 +28,8 @@ async function loadJSZip(): Promise<typeof JSZipType> {
 
 /** 应用版本（构建时从 package.json 注入，也是 Android versionName 的唯一来源） */
 export const APP_VERSION = __APP_VERSION__;
-/** v5 扩展生活 AI 会话与摘要草稿；仍兼容 v1–v4。 */
-export const SKBAK_SCHEMA_VERSION = 5;
+/** v6 的加密包明确包含扩展资产。旧客户端无法安全地再次导出这些数据。 */
+export const SKBAK_SCHEMA_VERSION = 6;
 /** 加密包头 magic（8 字节 ASCII） */
 const MAGIC = 'SKBAK1E:';
 /** PBKDF2 迭代次数（≥100k） */
@@ -87,8 +89,17 @@ export async function buildSkbak(dump: TableDump, password?: string): Promise<Bl
   for (const name of TABLE_NAMES) dataDump[name] = dump[name] ?? [];
   dataDump.attachments = atts.map((a) => ({ ...a, blob: null }));
 
-  // 本地、云盘及邮件共用此入口。明文包不带个人记忆，原始快照不变。
+  // 本地、云盘及邮件共用此入口。明文包排除整项，密文包独立标识“明确为空”。
+  dataDump.settings = dataDump.settings.filter(row => !isExtensionRow(row) && !isMcpSecret(row));
   if (!password) dataDump.settings = dataDump.settings.filter(row => !isMemoryRow(row));
+  else {
+    const current = extensionRow(dump.settings);
+    dataDump.settings.push({
+      key: EXTENSION_KEY,
+      value: current ? portableExtensions(current.value) : { skills: [], services: [] },
+      updatedAt: current?.updatedAt ?? Date.now(),
+    });
+  }
   const dataJson = JSON.stringify(dataDump);
   const manifest: SkbakManifest = {
     app: '拾光',
@@ -126,6 +137,14 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 
 function isMemoryRow(row: unknown): row is Record<string, unknown> {
   return isRecord(row) && row.key === PERSONAL_MEMORY_KEY;
+}
+
+function isExtensionRow(row: unknown) {
+  return isRecord(row) && row.key === EXTENSION_KEY;
+}
+
+function isMcpSecret(row: unknown) {
+  return isRecord(row) && typeof row.key === 'string' && row.key.startsWith('mcp.service.');
 }
 
 function parseManifest(text: string): SkbakManifest {
@@ -203,7 +222,7 @@ export function sniffEncrypted(buf: ArrayBuffer): boolean {
 export async function parseSkbak(
   buf: ArrayBuffer,
   password?: string,
-): Promise<{ manifest: SkbakManifest; dump: TableDump; memoryCount: number }> {
+): Promise<{ manifest: SkbakManifest; dump: TableDump; memoryCount: number; extensions?: ExtensionAssets }> {
   let zipData = buf;
   const encrypted = sniffEncrypted(buf);
   if (encrypted) {
@@ -240,6 +259,12 @@ export async function parseSkbak(
   }
 
   const dump = parseTableDump(dataJson, manifest);
+  // 即使旧包或明文文件被人工加入扩展字段，也不能覆盖本机选择。
+  const withExtensions = encrypted && manifest.schemaVersion >= 6;
+  dump.settings = dump.settings.filter(row => !isMcpSecret(row) && (withExtensions || !isExtensionRow(row)));
+  const extensions = extensionRow(dump.settings, true)?.value;
+  if (withExtensions && !extensions) throw new Error('备份包缺少技能和 MCP 配置');
+  validateAssistantPlans(dump.settings);
   const wishes = dump.settings.filter((r): r is Record<string, unknown> => isRecord(r) && r.key === WISH_KEY);
   if (wishes.length > 1) throw new Error('备份包心愿清单重复');
   if (wishes.length) validateWishes(wishes[0].value);
@@ -339,5 +364,5 @@ export async function parseSkbak(
       editionKeys.add(edition.weekKey); editionIds.add(edition.id!);
     } catch { throw new Error('备份包生活周刊损坏'); }
   }
-  return { manifest, dump, memoryCount };
+  return { manifest, dump, memoryCount, extensions };
 }

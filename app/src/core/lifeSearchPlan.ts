@@ -180,7 +180,7 @@ export function lifeTool(sources:LifeSource[]){
     }},
   }};
 }
-export function parseLifePlan(raw:string,request:LifeRequest):LifePlan{
+export function parseLifePlan(raw:string,request:LifeRequest,explicitSources?:readonly LifeSource[]):LifePlan{
   const invalid=():never=>{throw new QueryPlanError();};
   if(typeof raw!=='string'||raw.length>4096) invalid();
   let value;
@@ -201,7 +201,7 @@ export function parseLifePlan(raw:string,request:LifeRequest):LifePlan{
   const terms=words(value.terms).filter(t=>!generic.test(compact(t))),exclude=words(value.exclude===undefined?[]:value.exclude);
   const sources:LifeSource[]=value.sources;
   if(!Array.isArray(sources)||!sources.some(s=>s!=='ledger')||sources.some(s=>!request.sources.includes(s))
-    ||new Set(sources).size!==sources.length||(!terms.length&&value.from==='all')) invalid();
+    ||new Set(sources).size!==sources.length||(!terms.length&&value.from==='all'&&!(explicitSources&&value.mode))) invalid();
   const [{from,to}]=parseQueries(JSON.stringify({queries:[{from:value.from,to:value.to,types:['expense'],where:[],limit:1}]}),request.today);
   const plan:LifePlan={from,to,terms,...(exclude.length?{exclude}:{}),sources};
   const mode=request.linked?'linked':value.mode;
@@ -209,7 +209,7 @@ export function parseLifePlan(raw:string,request:LifeRequest):LifePlan{
   // 模型可以表达关系，不能把“查往事”的推断来源提升为可浏览的权限。
   // 与本机直接列举分开，模型计划即使带 mode 也必须有实质主题或日期。
   const text=compact(request.question);
-  const declared=sourcesOf(text,false);
+  const declared=explicitSources??sourcesOf(text,false);
   if(sources.some(s=>!declared.includes(s))) invalid();
   if(mode==='linked'){
     if(!request.sources.includes('ledger') || !declared.includes('ledger')
@@ -217,4 +217,16 @@ export function parseLifePlan(raw:string,request:LifeRequest):LifePlan{
     if(!sources.includes('ledger')) sources.push('ledger');
   }else if(sources.includes('ledger')) invalid();
   return {...plan,mode,...(sources.includes('diary')?noteFilter(text):{})};
+}
+
+/** 显式回指可以跨过无关对话。这里只产生选择条件，调用方还要在当前页面找回并核对原件。 */
+export function lifePointer(question:string){
+  const text=compact(question).replace(noSend,'');
+  if(forbidden.test(text)||otherOwner.test(text)||text.length>90)return;
+  const cleaned=text.replace(/之前的?|刚才的?|先前的?|前面的?|最早的?|上(?:一)?轮的?|再|关于|回到/g,'')
+    .replace(/花了?(?:多少[钱元]?|多少钱)|用了多少钱|要多少钱|费用|多少钱|多[少贵]钱/g,'花费');
+  const shape=browseShape(cleaned);
+  if(!shape.refer||!shape.bare)return;
+  const source=sourcesOf(cleaned,false);
+  return {ordinal:shape.ordinal,sources:source.filter(s=>s!=='ledger'),linked:source.includes('ledger')||relation.test(cleaned)};
 }

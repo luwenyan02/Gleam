@@ -1,6 +1,7 @@
 import { esc } from '../../core/esc';
 import type { FinanceInsights, FinanceRow } from '../../core/financeInsights';
 import { formatFen, formatFenCny } from '../../core/money';
+import { focusTrialEntry } from '../../core/repo/ledgerRecheck';
 import { checkEvidence, type QueryReview } from '../../core/repo/ledgerPlanner';
 import { openEntryDetail } from '../detail/entrySwipe';
 import { closeSheet, openSheet } from '../shell/sheet';
@@ -160,6 +161,7 @@ function openFinanceRows(review:QueryReview,selection:Selection,opener:HTMLEleme
             if(closed || !active()) return;
             closeSheet();
             opener.focus({preventScroll:true});
+            focusTrialEntry(review,id);
             openEntryDetail(id);
           }catch(e){error(e);}
           finally{button.disabled=false;}

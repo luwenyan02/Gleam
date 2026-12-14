@@ -1,0 +1,30 @@
+.task-options,.task-review,.task-receipt{overflow-wrap:anywhere}
+.task-option{width:100%;display:flex;align-items:center;gap:13px;background:var(--surface);border:0;border-bottom:1px solid var(--border);padding:14px 5px;text-align:left;color:var(--fg);min-height:54px}
+.task-option>svg{color:var(--primary);flex:none}
+.task-option span{flex:1;min-width:0;overflow-wrap:anywhere}
+.task-option b{font-size:16px}
+.task-option small,.task-receipt small{display:block;color:var(--muted);font-size:14px;line-height:1.55;margin-top:3px}
+.task-options h4{margin:16px 4px 0;color:var(--muted)}
+.task-review{font-size:15px;line-height:1.65;padding-bottom:8px}
+.task-review label{display:block;font-weight:600;margin-top:16px}
+.task-review input{display:block;border:1px solid var(--border);width:100%;padding:12px;background:var(--bg);color:var(--fg);border-radius:var(--r-s);font-size:16px;margin:6px 0}
+.task-review pre,.task-receipt pre{font:inherit;font-size:14px;white-space:pre-wrap;overflow-wrap:anywhere;background:var(--bg);color:var(--fg);border-radius:var(--r-s);padding:12px;margin:0;line-height:1.55;unicode-bidi:plaintext}
+.task-review pre{max-height:34dvh;overflow:auto}
+.task-dest{background:var(--accent-soft);border-radius:var(--r-s);padding:10px 12px;margin:12px 0 4px;font-size:14px;white-space:pre-wrap}
+.task-buttons{display:flex;gap:10px;margin:10px 0 0}
+.task-buttons .btn{flex:1;min-height:46px;padding:10px 6px}
+.task-review summary,.task-receipt summary{font-weight:600;min-height:44px;line-height:1.5;padding:11px 0;cursor:pointer}
+.task-receipt{margin-top:10px;padding:0 14px;background:var(--surface);border:1px solid var(--border);border-radius:var(--r);font-size:14px}
+.task-receipt summary{color:var(--primary)}
+.task-receipt .chip{min-height:44px;margin:4px 6px 8px 0}
+.task-receipt pre{margin-bottom:10px;max-height:32dvh;overflow:auto}
+.chat-compose-tools>[data-chat-task]{color:var(--primary)}
+.chat-compose-fields .task-mode{color:var(--primary);background:var(--accent-soft);display:flex;align-items:center;justify-content:space-between;gap:6px;max-width:100%;min-height:44px;border:0;border-radius:var(--r-s);padding:8px 12px;font-size:14px}
+.chat-compose-fields .task-mode span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.chat-compose-fields .task-mode[hidden]{display:none}
+@media(max-width:470px){
+  .life-chat .chat-compose-tools{gap:2px;justify-content:space-between}
+  .life-chat .chat-compose-tools>button:not(.btn){flex-direction:column;gap:2px;padding:3px 0;min-width:44px}
+  .life-chat .chat-compose-tools>button:not(.btn) svg{display:block}
+  .life-chat .chat-compose-tools .btn{margin-left:0}
+}

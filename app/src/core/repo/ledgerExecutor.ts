@@ -1,4 +1,5 @@
 import { clueText, evidenceLimit } from '../ledgerEvidence';
+import { formatFenCny } from '../money';
 import { db } from '../db';
 import { groupRecordDays, matchingLifeDays } from './recordDays';
 import { runReadTool } from '../agentHarness';
@@ -101,7 +102,20 @@ function totals(rows:LedgerItem[],q:LedgerPlan,income:boolean){
     ...(loans.length?{loanFen:sum(loans)}:{}),...(reimbursed.length?{reimbursementFen:sum(reimbursed)}:{})};
 }
 
-function query(rows:LedgerItem[],q:LedgerPlan,names:Names,income:boolean,aliases:Map<string,string>,omit?:ReadonlySet<number>,life?:Awaited<ReturnType<typeof matchingLifeDays>>){
+/** 只在用户复核时取出本机计账依据。绝不进入模型参数或草稿。 */
+export interface ReviewLine {
+  id:number; origin:number; date:string; amount:number; kind:string; label:string;
+  reason?:string; adjustment?:string; evidence?:string; excluded:boolean;
+}
+export interface RecheckOptions {
+  rows?:ReviewLine[][];
+  chart?:boolean;
+  // 本机快速查找的命中与原序，不能扩大到同月其他流水。
+  positions?:ReadonlyMap<number,number>;
+  days?:{visits:number;distinct:number;months:number}[];
+}
+
+function query(rows:LedgerItem[],q:LedgerPlan,names:Names,income:boolean,aliases:Map<string,string>,omit?:ReadonlySet<number>,life?:Awaited<ReturnType<typeof matchingLifeDays>>,review?:ReviewLine[]|true,positions?:ReadonlyMap<number,number>){
   const r=range(q),filters=q.where.map(f=>({...f,values:f.values.map(normalize)}));
   function matchText(raw:string,f:typeof filters[number]){
     if(!raw) return false;
@@ -122,6 +136,7 @@ function query(rows:LedgerItem[],q:LedgerPlan,names:Names,income:boolean,aliases
     return (!q.weekdays || q.weekdays.includes(at.getDay()||7)) && at.getHours()>=(q.startHour??0) && at.getHours()<(q.endHour??24);
   };
   const order=(a:LedgerItem,b:LedgerItem)=>{
+    if(positions) return positions.get(a.id)!-positions.get(b.id)!;
     const newest=b.occurredAt-a.occurredAt||b.id-a.id;
     if(q.order==='largest') return b.amount-a.amount||newest;
     if(q.order==='smallest') return a.amount-b.amount||newest;
@@ -152,6 +167,41 @@ function query(rows:LedgerItem[],q:LedgerPlan,names:Names,income:boolean,aliases
       if(!original||matches(original,exclusions)) events.push(e);
     }
     events.sort(order);
+  }
+  if(Array.isArray(review)){
+    const same=new Map<string,ReviewLine>();
+    const terms=filters.filter(f=>f.op!=='excludes' && (f.field==='any'||f.field==='merchant'));
+    for(const e of events){
+      const info=names(e,q.records);
+      const date=dayKey(e.occurredAt);
+      const merchant=info.merchant[0];
+      const origin=e.refundFlag && e.refundOfEntryId!=null?e.refundOfEntryId:e.id;
+      const label=[info.category[0],merchant,e.note].filter(Boolean).join(' · ').slice(0,80)||typeName(e);
+      const row:ReviewLine={id:e.id,origin,date,amount:e.amount,label,kind:e.kind==='reimbursement'?'报销到账':typeName(e),excluded:false};
+      if(e.refundFlag) row.adjustment=origin!==e.id?'随原支出核算':'独立退款';
+      else if(e.kind==='reimbursement') row.adjustment='随原支出核算';
+      else if(e.reimburseStatus==='done' && e.reimbursedAmount) row.adjustment=income?'报销另计收入':'已冲抵报销 '+formatFenCny(e.reimbursedAmount);
+      if(life){
+        const visit=life.visits.get(e.id+':'+e.createdAt);
+        if(visit) row.evidence='关联心愿体验 · '+visit;
+        else if(e.lifeNoteId && life.diaryIds.has(e.lifeNoteId)) row.evidence='关联日记提及';
+        else if(life.habit.has(date)) row.evidence='当天有打卡，关联未确认';
+      }
+      if(!e.refundFlag && e.kind!=='reimbursement'){
+        const flags:string[]=[];
+        if(merchant && terms.some(f=>matchText(merchant,f) &&
+          ![...info.note,...info.category,...info.tag].some(raw=>matchText(raw,f)))) flags.push('仅商家命中');
+        if(/代付|代买|垫付|垫款|替.{1,8}付/.test(e.note??'')) flags.push('疑似代付');
+        const key=JSON.stringify([date,e.type,e.amount,e.merchantId,e.categoryId]);
+        const other=same.get(key);
+        if(other){
+          flags.push('同日同额');
+          if(!other.reason?.includes('同日同额')) other.reason=[other.reason,'同日同额'].filter(Boolean).join('、');
+        }else same.set(key,row);
+        row.reason=flags.join('、')||undefined;
+      }
+      review.push(row);
+    }
   }
   // 只在原样本上做假设计算。先排序取样再排除，不能用下一笔补位。
   if(omit?.size){
@@ -207,8 +257,14 @@ function query(rows:LedgerItem[],q:LedgerPlan,names:Names,income:boolean,aliases
   const visible=events.slice(0,evidenceLimit);
   const paid=new Map<number,number>();
   visible.forEach((e,i)=>{if(kind(e)==='expense') paid.set(e.id,i);});
-  const insights=financeInsights(q,events,income,dayKey,groupLabel);
+  // 活动复核图只画净支出，不把收入、借贷和转账的本金相加。
+  const trial=review===true && q.records;
+  const insights=trial
+    ?financeInsights({...q,records:undefined,types:['expense']},events.filter(e=>e.type==='expense'),income,dayKey,groupLabel)
+    :financeInsights(q,events,income,dayKey,groupLabel);
   return {summary:summary as typeof summary & {comparison?:FinanceComparisonSummary},insights,
+    // 活动查询没有常规财务图，仍需追踪超过线索上限的原件，避免等额替换沿用旧编号。
+    ...(q.records&&events.length>evidenceLimit?{tailVersions:events.slice(evidenceLimit).map(e=>[e.id,e.createdAt,e.updatedAt,e.amount,e.occurredAt])}:{}),
     labels:Object.fromEntries(shown.map(g=>[g.key,labels.get(g.key)??g.key])),totalRows:events.length,
     rows:visible.map(e=>{
       const info=names(e,q.records);
@@ -242,7 +298,7 @@ function query(rows:LedgerItem[],q:LedgerPlan,names:Names,income:boolean,aliases
 }
 export type QueryResult=ReturnType<typeof query>;
 
-export function executeQueries(plans:LedgerPlan[],signal?:AbortSignal,onStep?:(s:string)=>void,omit?:ReadonlySet<number>[]):Promise<QueryResult[]>{
+export function executeQueries(plans:LedgerPlan[],signal?:AbortSignal,onStep?:(s:string)=>void,omit?:ReadonlySet<number>[],review?:RecheckOptions):Promise<QueryResult[]>{
   const records=plans.some(q=>q.records);
   const tables=[db.entries,db.accounts,db.categories,db.merchants,db.entryTags,db.tags,db.settings,
     ...(records?[db.habits,db.habitChecks,db.lifeNotes]:[])];
@@ -250,14 +306,19 @@ export function executeQueries(plans:LedgerPlan[],signal?:AbortSignal,onStep?:(s
     label:records?'正在核对账单、打卡和日记提及…':'正在核对本机账单…',fields:{},
     read:()=>db.transaction('r',tables,async()=>{
       const income=await getSetting('reimburse.countAsIncome');
-      const rows=await readEntries(plans,income,signal);
+      const entries=await readEntries(plans,income,signal);
+      const rows=review?.positions?entries.filter(e=>e.kind==='entry' && review.positions!.has(e.id)):entries;
       const names=await indexNames(rows);
       const aliases=new Map<string,string>();
       const results:QueryResult[]=[];
       for(const [i,q] of plans.entries()){
         signal?.throwIfAborted();
-        const life=q.records?await matchingLifeDays(q,range(q),signal):undefined;
-        results.push(query(rows,q,names,income,aliases,omit?.[i],life));
+        const life=q.records?await matchingLifeDays(q,range(q),signal,!!review?.days):undefined;
+        if(life && review?.days){
+          const dates=new Set([...life.habit,...life.visitDays]);
+          review.days[i]={visits:life.visitDays.size,distinct:dates.size,months:new Set([...dates].map(d=>d.slice(0,7))).size};
+        }
+        results.push(query(rows,q,names,income,aliases,omit?.[i],life,review?.chart?true:review?.rows?.[i],review?.positions));
       }
       results.forEach((result,i)=>{
         const comparison=compareFinance(plans,results,i);

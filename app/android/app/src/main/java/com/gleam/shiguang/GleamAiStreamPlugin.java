@@ -22,7 +22,7 @@ import okhttp3.OkHttpClient;
 import okhttp3.Request;
 import okhttp3.Response;
 
-/** AI-only HTTPS JSON POST bridge. Each JS pull owns at most one 8KiB raw-byte read. */
+/** Bounded AI and MCP HTTPS JSON POST bridge. Each JS pull owns at most one 8KiB raw-byte read. */
 @CapacitorPlugin(name = "GleamAiStream")
 public final class GleamAiStreamPlugin extends Plugin {
     private static final int MAX_ACTIVE = 4;
@@ -56,8 +56,22 @@ public final class GleamAiStreamPlugin extends Plugin {
         String id = pluginCall.getString("id");
         if (!validId(id) || !getConfig().getBoolean("enabled", true)) { reject(pluginCall, "INVALID_REQUEST"); return; }
         final Request request;
-        try { request = GleamAiStreamSession.request(pluginCall.getString("url"), pluginCall.getString("authorization"), pluginCall.getString("body"),
-                Boolean.TRUE.equals(pluginCall.getBoolean("jsonResponse"))); }
+        final JSObject mcp = pluginCall.getObject("mcp");
+        try {
+            String url = pluginCall.getString("url"), body = pluginCall.getString("body");
+            if (mcp == null) {
+                request = GleamAiStreamSession.request(url, pluginCall.getString("authorization"), body,
+                    Boolean.TRUE.equals(pluginCall.getBoolean("jsonResponse")));
+            } else {
+                Map<String,String> headers = new HashMap<>();
+                Iterator<String> keys = mcp.keys();
+                while (keys.hasNext()) {
+                    String key = keys.next();
+                    headers.put(key, mcp.optString(key, ""));
+                }
+                request = GleamAiStreamSession.mcpRequest(url, body, headers);
+            }
+        }
         catch (RuntimeException invalid) { reject(pluginCall, "INVALID_REQUEST"); return; }
         Call call = client.newCall(request);
         GleamAiStreamSession session = new GleamAiStreamSession(call);
@@ -77,6 +91,9 @@ public final class GleamAiStreamPlugin extends Plugin {
             @Override public void onResponse(Call completed, Response response) {
                 String contentType = response.header("Content-Type", "");
                 JSObject result = new JSObject().put("status", response.code()).put("contentType", contentType);
+                if (mcp != null && response.header("Mcp-Session-Id") != null) {
+                    result.put("mcpSession", response.header("Mcp-Session-Id"));
+                }
                 if (!response.isSuccessful() || response.code() == 204 || response.code() == 205) {
                     // Never read private remote error bodies.
                     remove(id, session, "HTTP_STATUS");

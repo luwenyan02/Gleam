@@ -18,7 +18,7 @@ function setBusy(value: boolean): void {
   currentHost?.querySelectorAll<HTMLInputElement | HTMLButtonElement>('input, button').forEach(el => { el.disabled = value; });
 }
 
-export function mountEmailBackup(host: HTMLElement, onChanged: () => void): void {
+export function mountEmailBackup(host: HTMLElement, onChanged: () => void, summary: string): void {
   if (Capacitor.getPlatform() !== 'android') { host.replaceChildren(); return; }
   currentHost = host;
   void (async () => {
@@ -43,7 +43,7 @@ export function mountEmailBackup(host: HTMLElement, onChanged: () => void): void
         try {
           const auth = read('authCode');
           const config = validateEmailConfig({ username: read('username'), recipient: read('recipient') }, auth);
-          if (action === 'send') openEmailSheet(config, auth, onChanged);
+          if (action === 'send') openEmailSheet(config, auth, onChanged, summary);
           else void testAndSave(config, auth);
         } catch (error) { showToast((error as Error).message, 3600); }
       });
@@ -69,7 +69,7 @@ async function testAndSave(config: EmailConfig, token: string): Promise<void> {
   } finally { setBusy(false); }
 }
 
-function openEmailSheet(config: EmailConfig, token: string, onChanged: () => void): void {
+function openEmailSheet(config: EmailConfig, token: string, onChanged: () => void, summary: string): void {
   let alive = true;
   let prepared: { blob: Blob; name: string; requestId: string; entryCount: number } | undefined;
   openSheet({
@@ -79,10 +79,10 @@ function openEmailSheet(config: EmailConfig, token: string, onChanged: () => voi
         <div class="sheet-head"><p class="sheet-title">发送邮箱备份</p><button class="icon-btn" data-email-close aria-label="关闭">${iconHtml('ic-close')}</button></div>
         <div class="sheet-scroll bk-form">
           <p class="eb-destination">收件邮箱：<b>${esc(config.recipient)}</b></p>
-          <p class="tiny eb-destination">通过 ${esc(config.username)} 发送加密备份，包含个人记忆清单。</p>
+          <p class="tiny eb-destination">通过 ${esc(config.username)} 发送加密备份，包含个人记忆清单${summary ? `、${esc(summary)}` : ''}。</p>
           <label class="cb-field"><span>备份口令</span><input class="note" type="password" id="email-p1" placeholder="至少 8 位" autocomplete="new-password"></label>
           <label class="cb-field"><span>确认口令</span><input class="note" type="password" id="email-p2" placeholder="再次输入备份口令" autocomplete="new-password"></label>
-          <p class="tiny">口令不会随邮件发送，也不会保存；忘记口令将无法恢复。备份不包含云端及 AI 密钥。</p>
+          <p class="tiny">口令不会随邮件发送，也不会保存；忘记口令将无法恢复。备份不包含云端、AI 及 MCP 密钥。</p>
           <p class="tiny eb-result" role="status" aria-live="polite"></p>
           <button class="btn primary" data-email-confirm>生成并发送</button>
         </div>`;

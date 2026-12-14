@@ -129,3 +129,19 @@ it('千问工具轮只要求 JSON 回复，原生桥不要求流式文本',async
   expect(await response.json()).toEqual({ok:true});
   expect(state.start).toHaveBeenCalledWith(expect.objectContaining({jsonResponse:true}));
 });
+
+it('MCP 原生通道与普通聊天隔离，携带会话标识和受限协议头', async()=>{
+  const { fetchMcpStream }=await import('../src/core/aiStreamTransport');
+  state.start.mockResolvedValue({status:200,contentType:'application/json',mcpSession:'session-001'});
+  const res=await fetchMcpStream('https://tool.example.invalid/mcp',{
+    method:'POST',body:'{}',headers:{
+      'Content-Type':'application/json','MCP-Protocol-Version':'2025-06-18','MCP-Session-Id':'session-000',
+      'X-API-Key':'synthetic-value',
+    }});
+  expect(state.start).toHaveBeenCalledWith(expect.objectContaining({authorization:'',mcp:{
+    'mcp-protocol-version':'2025-06-18','mcp-session-id':'session-000','x-api-key':'synthetic-value',
+  }}));
+  expect(res.headers.get('Mcp-Session-Id')).toBe('session-001');
+  await res.body?.cancel();
+  await expect(fetchMcpStream(url,{...options(),headers:{'content-type':'application/json','Cookie':'not-permitted'}})).rejects.toThrow();
+});

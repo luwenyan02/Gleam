@@ -26,6 +26,8 @@ export function personalRecords(text:string){
   const subject=text.replace(/帮我|给我|为我|替我/g,'');
   const personal=/我|本人|自己/.test(subject), scoped=period.test(text);
   if(!personal && !scoped) return false;
+  // 时间范围 + 开放主题 + 数据名词也是完整的检索请求，不能把普通叙述当作请求。
+  if(scoped && /^(?:我(?:的)?|在拾光(?:里|中)?)?(?:最?近|过去|上个?|本|这|今|去|前)[一二三四五六七八九十两半0-9]*个?(?:天|周|月|季度|年)的?[^,。!?]{2,32}(?:数据|记录|次数|频率)[?。!]*$/.test(text)) return true;
   if(action.test(text) && (measure.test(text)||scoped && /复盘|盘点|回顾|汇总|情况|状况|表现|规律/.test(text))) return true;
   // 区分“这几天”“过几天”等日常陈述与询问历史频次。
   const question=text.replace(/(?:最近|过|这|那|前|后)几天/g,'');

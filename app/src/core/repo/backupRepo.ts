@@ -1,7 +1,7 @@
 /**
  * 拾光 · 备份仓库（backupRepo）[M3 新增]
  * 三块能力：
- * 1. 全库导出 / 恢复：exportAll 在单只读事务内导出 18 张表；restoreAll 在单写事务内
+ * 1. 全库导出 / 恢复：exportAll 在单只读事务内导出全部表；restoreAll 在单写事务内
  *    清空全部表后写入（保留原 id），失败由 Dexie 事务整体回滚；
  * 2. 快照：恢复 / 导入前的自动快照存放在**独立库 GleamSnapshotDB**（若存主库，
  *    整库替换时会被一并清掉），保留 7 天，可一键撤销（undoSnapshot = 用快照恢复主库）；
@@ -13,6 +13,8 @@ import Dexie, { type EntityTable } from 'dexie';
 import { db, now } from '../db';
 import { emit, type AppEvent } from '../store';
 import type { BackupRecord } from '../types';
+import { EXTENSION_KEY, extensionRow, portableExtensions, type McpService, type ExtensionAssets } from '../extensionAssets';
+import { forgetMcpKey } from '../mcpCredentials';
 
 /** 主库全部表名（与 db.ts schema 一一对应，导出/恢复按此清单遍历） */
 export const TABLE_NAMES = [
@@ -94,11 +96,21 @@ async function withRestoreOperation<T>(operation: () => Promise<T>): Promise<T> 
   finally { restoreRunning = false; }
 }
 
-export async function restoreAll(dump: Partial<TableDump>, onProgress?: (progress: RestoreProgress) => void): Promise<void> {
-  await withRestoreOperation(() => applyRestore(dump, onProgress));
+export async function restoreAll(dump: Partial<TableDump>, onProgress?: (progress: RestoreProgress) => void,
+  expectedExtensions?: ExtensionAssets): Promise<void> {
+  await withRestoreOperation(() => applyRestore(dump, onProgress, false, expectedExtensions));
 }
 
-async function applyRestore(dump: Partial<TableDump>, onProgress?: (progress: RestoreProgress) => void): Promise<void> {
+async function applyRestore(dump: Partial<TableDump>, onProgress?: (progress: RestoreProgress) => void,
+  snapshotIncludesExtensions = false, expectedExtensions?: ExtensionAssets): Promise<void> {
+  const incoming = extensionRow(dump.settings ?? []);
+  const replaceExtensions = !!incoming || snapshotIncludesExtensions;
+  const retired: McpService[] = [];
+  const settings = incoming ? dump.settings!.map(row =>
+    (row as {key:string}).key === EXTENSION_KEY
+      ? { ...incoming, value: portableExtensions(incoming.value) }
+      : row,
+  ) : dump.settings;
   const tables = TABLE_NAMES.map((n) => db.table(n));
   const total = TABLE_NAMES.reduce((sum, name) => sum + (dump[name]?.length ?? 0), 0);
   let completed = 0;
@@ -108,9 +120,18 @@ async function applyRestore(dump: Partial<TableDump>, onProgress?: (progress: Re
   };
   report();
   await db.transaction('rw', tables, async () => {
+    // 在写事务内读取，避免确认期间或另一标签页对扩展的修改被旧包清空。
+    const local = await db.settings.get(EXTENSION_KEY);
+    if (replaceExtensions) {
+      const previous = local ? extensionRow([local])!.value : {skills:[], services:[]};
+      if (expectedExtensions && JSON.stringify(previous) !== JSON.stringify(expectedExtensions)) {
+        throw new Error('本机技能或服务已变化，请重新核对恢复范围');
+      }
+      retired.push(...previous.services.filter(s => s.credentialId));
+    }
     for (const name of TABLE_NAMES) {
       await db.table(name).clear();
-      const rows = dump[name];
+      const rows = name === 'settings' ? settings : dump[name];
       // 保持同一事务，限制同时排队的 IDB 请求；任一批失败仍整库回滚。
       for (let offset = 0; rows && offset < rows.length; offset += 1000) {
         const batch = rows.slice(offset, offset + 1000);
@@ -119,10 +140,15 @@ async function applyRestore(dump: Partial<TableDump>, onProgress?: (progress: Re
         report();
       }
     }
+    if (!replaceExtensions && local) await db.settings.put(local);
+    // 空清单是包内的覆盖语义，不在未使用扩展的本机额外创建设置行。
+    if (incoming && !incoming.value.skills.length && !incoming.value.services.length) await db.settings.delete(EXTENSION_KEY);
     await db.settings.put({ key: 'life.aiEnabled', value: false, updatedAt: now() });
     // 语音凭据只属于原生安全存储；不采用任何备份中夹带的明文 Key。
     await db.settings.delete('voice.bailian.apiKey');
   });
+  // 调用身份已在主库中解除。仅于事务提交后回收旧密钥，失败不冒充整库恢复失败。
+  await Promise.allSettled(retired.map(service => forgetMcpKey(service)));
   const events: AppEvent[] = [
     'entries-changed', 'accounts-changed', 'categories-changed',
     'budgets-changed', 'life-changed', 'settings-changed',
@@ -146,7 +172,7 @@ export interface SnapshotRow {
 }
 
 type SnapshotMetadata = Omit<SnapshotRow, 'tables'>;
-type SnapshotContents = Pick<SnapshotRow, 'id' | 'tables'>;
+type SnapshotContents = Pick<SnapshotRow, 'id' | 'tables'> & { includesExtensions?: boolean };
 
 const snapDb = new Dexie('GleamSnapshotDB') as Dexie & {
   snapshots: EntityTable<SnapshotMetadata, 'id'>;
@@ -176,9 +202,12 @@ snapDb.version(2).stores({
  */
 export async function createSnapshot(reason: SnapshotRow['reason'], label: string): Promise<number> {
   const dump = await exportAll();
+  const row = extensionRow(dump.settings);
+  if (row) dump.settings = dump.settings.map(setting =>
+    (setting as {key:string}).key === EXTENSION_KEY ? { ...row, value: portableExtensions(row.value) } : setting);
   return snapDb.transaction('rw', snapDb.snapshots, snapDb.snapshotContents, async () => {
     const id = await snapDb.snapshots.add({ createdAt: now(), reason, label, counts: countDump(dump) });
-    await snapDb.snapshotContents.add({ id, tables: dump });
+    await snapDb.snapshotContents.add({ id, tables: dump, includesExtensions: true });
     return id;
   });
 }
@@ -200,7 +229,7 @@ export async function undoSnapshot(id: number, onProgress?: (progress: RestorePr
   return withRestoreOperation(async () => {
     const snap = await snapDb.snapshotContents.get(id);
     if (!snap) throw new Error('快照不存在或已过期清理');
-    await applyRestore(snap.tables, onProgress);
+    await applyRestore(snap.tables, onProgress, snap.includesExtensions);
     try {
       await deleteSnapshot(id);
       return { restored: true, snapshotDeleted: true };

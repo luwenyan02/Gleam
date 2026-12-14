@@ -60,6 +60,9 @@
     <!-- Permissions -->
 
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- 仅限本次前台定位。Capacitor WebView 同时请求两项，用户可选择大致位置。 -->
+    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
+    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
     <!-- Only requested after the user downloads a verified GitHub update and taps install. -->
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
     <!-- 仅在用户确认百炼说明并主动开始短语音后申请，不在启动时申请。 -->

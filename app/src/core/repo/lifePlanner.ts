@@ -185,3 +185,12 @@ export async function finishLife(grant:LifeGrant,question:string,target:Destinat
   if(analyzed && !result.keepsake && result.rows.some(row=>row.recommender)) reply+='\n\n推荐人可在本机心愿来源中查看。';
   return {reply,lifeResult:review};
 }
+
+/** 使用已校验的综合任务计划。浏览与明确关联仍按原件分组，不继承任何外发许可。 */
+export async function readTaskLife(request:LifeRequest,plan:LifePlan,destination:Destination,signal:AbortSignal){
+  await guard(destination,signal);
+  const result=await searchLife(plan);
+  const review:LifeReview={request,destination,result,localRead:true};
+  pending.set(review,JSON.stringify(review));
+  return finishLife(approveLife(review,false),request.question,destination,signal);
+}

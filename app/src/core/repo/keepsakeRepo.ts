@@ -1,15 +1,17 @@
 import { liveQuery } from 'dexie';
 import { db, now } from '../db';
 import type { Keepsake, KeepsakeCollection } from '../keepsake';
+import { defaultInsights, validInsights, type InsightPrefs } from '../lifeInsights';
 import type { LifeNote } from '../types';
 import { dayKey } from './entryRepo';
-import { getWishBills, listWishes, type BillRef, type Wish, type Visit } from './wishRepo';
+import { getWishBills, listWishes, type BillRef, type Wish, type Visit, type WishBill } from './wishRepo';
 
 export const KEEPSAKE_KEY = 'life.keepsakes';
 interface KeepsakeSettings {
   hidden: string[];
   removed: string[];
   hideAmounts: boolean;
+  insights?: InsightPrefs;
 }
 const invalid = '生活回顾设置损坏，请检查备份';
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
@@ -30,8 +32,10 @@ function validKey(key: unknown): key is string {
 }
 
 export function validateKeepsakeSettings(value: unknown): asserts value is KeepsakeSettings {
-  if (!value || typeof value !== 'object' || Array.isArray(value) || Object.keys(value).length !== 3) throw new Error(invalid);
+  if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error(invalid);
   const prefs = value as KeepsakeSettings;
+  if (Object.keys(value).some(k=>!['hidden','removed','hideAmounts','insights'].includes(k))
+    || ('insights' in prefs && !validInsights(prefs.insights))) throw new Error(invalid);
   if (typeof prefs.hideAmounts !== 'boolean') throw new Error(invalid);
   for (const keys of [prefs.hidden, prefs.removed]) {
     if (!Array.isArray(keys) || !keys.every(validKey) || new Set(keys).size !== keys.length) throw new Error(invalid);
@@ -55,9 +59,17 @@ async function changePreferences(mutate: (prefs: KeepsakeSettings) => void): Pro
     const prefs = await preferences();
     mutate(prefs);
     validateKeepsakeSettings(prefs);
-    if (!prefs.hidden.length && !prefs.removed.length && !prefs.hideAmounts) await db.settings.delete(KEEPSAKE_KEY);
+    if (!prefs.hidden.length && !prefs.removed.length && !prefs.hideAmounts && !prefs.insights) await db.settings.delete(KEEPSAKE_KEY);
     else await db.settings.put({ key: KEEPSAKE_KEY, value: prefs, updatedAt: now() });
   });
+}
+
+export async function insightPreferences(): Promise<InsightPrefs> {
+  return (await preferences()).insights ?? defaultInsights();
+}
+
+export async function changeInsightPreferences(mutate: (prefs: InsightPrefs) => void) {
+  await changePreferences(prefs => mutate(prefs.insights ??= defaultInsights()));
 }
 
 export async function setKeepsakeFlag(keys: string[], flag: 'hidden' | 'removed', enabled: boolean): Promise<void> {
@@ -119,11 +131,11 @@ async function linkedBills(items: Keepsake[], today: string) {
   return bills;
 }
 
-async function readCollection(clock: number, focus?: string): Promise<KeepsakeCollection> {
+async function readCollection(clock: number, focus?: string, from = 0, amounts = true): Promise<KeepsakeCollection> {
   const date = new Date(clock);
   const tomorrow = new Date(date.getFullYear(), date.getMonth(), date.getDate() + 1).getTime();
   if (!Number.isFinite(tomorrow)) throw new Error('回顾日期无效');
-  const today = dayKey(clock);
+  const today = dayKey(clock), startDay = dayKey(from);
   return db.transaction('r', [db.settings, db.lifeNotes, db.entries, db.categories, db.merchants, db.accounts], async () => {
     const prefs = await preferences();
     const blocked = new Set(prefs.hidden);
@@ -131,10 +143,10 @@ async function readCollection(clock: number, focus?: string): Promise<KeepsakeCo
     function add(item?: Keepsake) {
       if (!item || (focus && item.key !== focus)) return;
       if (!blocked.has(item.key)) items.push(item);
-      else if (!focus) hidden.push({ ...item, bills: [] });
+      else if (!focus && !from) hidden.push({ ...item, bills: [] });
     }
     if (!focus) {
-      await db.lifeNotes.where('[deletedAt+occurredAt]').between([0, 0], [0, tomorrow], true, false)
+      await db.lifeNotes.where('[deletedAt+occurredAt]').between([0, from], [0, tomorrow], true, false)
         .reverse().each(n => add(diaryMoment(n)));
     } else if (focus.startsWith('diary:')) {
       const note = await db.lifeNotes.get(Number(focus.split(':')[1]));
@@ -146,6 +158,7 @@ async function readCollection(clock: number, focus?: string): Promise<KeepsakeCo
         if (wish.archived || (wishId && wishId !== wish.id)) continue;
         for (const visit of wish.visits) {
           // 补勾日期仅用于排除尚未发生的标记，永远不作为归年依据。
+          if (from && (visit.date ? visit.date < startDay : visit.markedAt < from)) continue;
           if (visit.date ? visit.date <= today : visit.markedAt < tomorrow) add(visitMoment(wish, visit));
         }
       }
@@ -154,9 +167,13 @@ async function readCollection(clock: number, focus?: string): Promise<KeepsakeCo
     items.sort(newest);
     hidden.sort(newest);
     const visible = new Set(items.map(m => m.key));
-    const bills = await linkedBills(items, today);
+    const bills = amounts && !(from && prefs.hideAmounts) ? await linkedBills(items, today) : new Map<number, WishBill>();
     return { items, hidden, bills, removed: prefs.removed.filter(key => visible.has(key)), hideAmounts: prefs.hideAmounts };
   });
+}
+
+export function insightCollection(clock: number, from: number, amounts: boolean) {
+  return readCollection(clock, undefined, from, amounts);
 }
 
 export function getKeepsakes(clock = now()): Promise<KeepsakeCollection> {

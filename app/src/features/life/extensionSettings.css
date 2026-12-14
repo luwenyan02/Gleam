@@ -1,0 +1,59 @@
+#sp-ai-settings [data-extensions]{
+  margin-left:auto;min-height:44px;padding:0 3px;display:flex;align-items:center;gap:5px;
+  color:var(--primary);font-size:var(--text-body);font-weight:600
+}
+.ext-tabs{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));position:sticky;top:0;z-index:1;background:var(--border)}
+.ext-tabs button{padding-inline:4px;font-size:var(--text-body)}
+.ext-tabs button.active{color:var(--primary)}
+.ext-toolbar,.ext-between,.ext-item,.ext-item [data-ext-edit],.ext-check,.ext-submit{
+  display:flex;align-items:center;gap:10px
+}
+.ext-toolbar{margin:14px 0;justify-content:flex-end;flex-wrap:wrap}
+.ext-toolbar [data-ext-import]{margin-right:auto;background:var(--surface)}
+.ext-empty{text-align:center;display:grid;justify-items:center;gap:10px;padding:32px 18px}
+.ext-empty p{max-width:21em}
+.ext-hint{padding-inline:3px}
+.ext-item+.ext-item,.ext-tool+.ext-tool{border-top:1px solid var(--border)}
+.ext-item [data-ext-edit]{flex:1;min-width:0;text-align:left;padding:15px 0;color:var(--fg);font:inherit}
+.ext-item [data-ext-edit]>.ic{flex:none;color:var(--faint)}
+.ext-item .e-main{display:grid;gap:3px;overflow-wrap:anywhere}
+.ext-item .e-main>strong,.ext-item .e-main>.sub{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden}
+.ext-item .ext-state{color:var(--faint)}
+.ext-form{margin:2px 0 6px;font-size:var(--text-body);overflow-wrap:anywhere;overscroll-behavior:contain}
+.ext-form h4{font-size:var(--text-body);font-weight:600;margin:14px 0 6px}
+.ext-form .ext-label{display:block;color:var(--muted);font-size:var(--text-meta)}
+.ext-form .ext-label+.ext-label{margin-top:12px}
+.ext-form input:not([type=checkbox]),.ext-form textarea{
+  display:block;width:100%;min-height:44px;margin:5px 0 0;padding:10px 12px;
+  border-radius:var(--r-s);border:1px solid var(--border);resize:vertical;
+  background:var(--surface);color:var(--fg);font:inherit;font-size:var(--text-body);line-height:1.5
+}
+.ext-form summary,.ext-error,.ext-form .sub{font-size:var(--text-meta);text-wrap:pretty}
+.ext-form summary{cursor:pointer;min-height:44px;padding:12px 0;color:var(--muted)}
+.ext-check,.ext-form input[type=checkbox]{cursor:pointer}
+.ext-check{min-height:44px;align-items:flex-start;padding-block:11px}
+.ext-check input{appearance:none;display:grid;place-items:center;width:44px;height:44px;flex:none;margin:-11px -4px -11px -10px}
+.ext-check input:before{content:'';display:block;box-sizing:border-box;width:21px;height:21px;border:1px solid var(--input-focus);border-radius:5px}
+.ext-check input:checked:before{content:'✓';background:var(--primary);border-color:var(--primary);color:var(--on-accent);font-size:16px;line-height:19px;text-align:center}
+.ext-check input:focus-visible{outline:2px solid var(--input-focus);outline-offset:-7px;border-radius:var(--r-s)}
+.ext-check span{min-width:0}
+.ext-check .sub{display:block;margin-top:3px}
+.ext-tool details{margin:0 0 6px 36px}
+.ext-tool details[open]{padding-bottom:8px}
+.ext-form details .ext-label{margin-top:8px}
+.ext-between{justify-content:space-between}
+.ext-auth,.ext-form [data-ext-connect]{margin-top:12px}
+.ext-auth .pick-trigger{width:auto;flex:0 1 61%}
+.ext-note{margin:8px 0}
+.ext-error{color:var(--danger);padding:6px 0;overflow-wrap:anywhere}
+.ext-submit{margin-top:8px;flex:none}
+.ext-submit .btn{padding:11px;flex:1}
+.ext-submit .primary{flex:1.7}
+.ext-revision{padding:12px;background:var(--bg);border-radius:var(--r-s);margin-bottom:10px}
+.ext-excerpt{white-space:pre-wrap;margin:8px 0;max-height:11em;overflow:auto}
+.ext-delete,.ext-clear{min-height:44px;min-width:44px;font-size:var(--text-meta);color:var(--danger);flex:none}
+.ext-delete{margin-top:12px;width:100%;border-top:1px solid var(--border)}
+.ext-clear{padding:0 2px}
+.ext-refine{margin-left:auto;margin-right:10px;display:flex;align-items:center;gap:5px}
+.ext-refine button{color:var(--primary);min-width:44px;min-height:44px;font-size:var(--text-body);font-weight:600}
+.ext-refine [data-ext-undo]{color:var(--muted);font-weight:400}

@@ -1,9 +1,9 @@
 import { Capacitor, registerPlugin } from '@capacitor/core';
 
-interface NativeHeaders { status: number; contentType?: string; }
+interface NativeHeaders { status: number; contentType?: string; mcpSession?: string; }
 interface NativeChunk { done: boolean; dataBase64?: string; }
 interface NativeAiStream {
-  start(options: { id: string; url: string; authorization: string; body: string; jsonResponse?: boolean }): Promise<NativeHeaders>;
+  start(options: { id: string; url: string; authorization: string; body: string; jsonResponse?: boolean; mcp?: Record<string,string> }): Promise<NativeHeaders>;
   read(options: { id: string }): Promise<NativeChunk>;
   cancel(options: { id: string }): Promise<void>;
 }
@@ -16,13 +16,29 @@ const aborted = () => new DOMException('AI 请求已取消', 'AbortError');
 const failed = () => new Error('AI 流式请求失败，请重试');
 
 /** Android uses a bounded native pull stream; all other requests retain browser fetch. */
-export async function fetchAiStream(url: string, init: RequestInit): Promise<Response> {
+export function fetchAiStream(url: string, init: RequestInit): Promise<Response> {
+  return fetchStream(url,init,false);
+}
+/** MCP needs the same native stream limits as AI. Do not pass tokens through the buffering HTTP proxy. */
+export function fetchMcpStream(url:string,init:RequestInit):Promise<Response> {
+  return fetchStream(url,init,true);
+}
+async function fetchStream(url: string, init: RequestInit, mcp:boolean): Promise<Response> {
   if (!Capacitor.isNativePlatform() || Capacitor.getPlatform() !== 'android') return fetch(url, init);
   if (init.signal?.aborted) throw aborted();
   const destination = new URL(url), headers = new Headers(init.headers);
   if (destination.protocol !== 'https:' || destination.username || destination.password || destination.hash
     || init.method?.toUpperCase() !== 'POST' || typeof init.body !== 'string' || init.body.length > MAX_REQUEST_CHARS
     || !headers.get('content-type')?.toLowerCase().startsWith('application/json')) throw failed();
+  const extensionHeaders:Record<string,string>={};
+  if (mcp) {
+    if (destination.search || init.body.length>65_536) throw failed();
+    for (const [name,value] of headers) {
+      if (name==='accept'||name==='content-type') continue;
+      if (!/^(?:authorization|x-api-key|api-key|mcp-protocol-version|mcp-session-id|mcp-method|mcp-name|mcp-param-[a-z0-9_.-]{1,80})$/.test(name)) throw failed();
+      extensionHeaders[name]=value;
+    }
+  }
   const id = crypto.randomUUID(), signal = init.signal;
   let closed = false, controller: ReadableStreamDefaultController<Uint8Array> | undefined;
   let rejectAbort!: (error: Error) => void;
@@ -34,7 +50,8 @@ export async function fetchAiStream(url: string, init: RequestInit): Promise<Res
     clean(); cancelNative(); rejectAbort(aborted()); controller?.error(aborted());
   };
   signal?.addEventListener('abort', abort, { once: true });
-  const pending = native.start({ id, url, authorization: headers.get('authorization') ?? '', body: init.body,
+  const pending = native.start({ id, url, authorization: mcp ? '' : headers.get('authorization') ?? '', body: init.body,
+    ...(mcp ? {mcp:extensionHeaders} : {}),
     ...(headers.get('accept') === 'application/json' ? { jsonResponse:true } : {}) });
   // A cancellation can beat native's start dispatch; close the late-created session too.
   void pending.then(() => { if (closed) cancelNative(); }, () => {});
@@ -43,12 +60,14 @@ export async function fetchAiStream(url: string, init: RequestInit): Promise<Res
     response = await Promise.race([pending, cancellation]);
     if (closed || signal?.aborted) throw aborted();
     if (!Number.isInteger(response.status) || response.status < 200 || response.status > 599
+      || (mcp && response.mcpSession != null && !/^[\x21-\x7e]{1,1024}$/.test(response.mcpSession))
       || (response.contentType != null && (typeof response.contentType !== 'string' || response.contentType.length > 256 || /[\r\n]/.test(response.contentType)))) throw failed();
   } catch {
     if (!closed) { clean(); cancelNative(); }
     throw signal?.aborted ? aborted() : failed();
   }
   const responseHeaders: HeadersInit = response.contentType ? { 'Content-Type': response.contentType } : {};
+  if (mcp && response.mcpSession) responseHeaders['Mcp-Session-Id']=response.mcpSession;
   if (response.status < 200 || response.status >= 300 || response.status === 204 || response.status === 205) {
     clean(); cancelNative();
     return new Response(null, { status: response.status, headers: responseHeaders });

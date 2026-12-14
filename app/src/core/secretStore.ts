@@ -4,6 +4,7 @@ import { getSetting, setSetting } from './repo/settingsRepo';
 export type SecretKey =
   | 'ai.apiKey'
   | 'ai.activeCredential'
+  | `mcp.service.${string}`
   | `ai.provider.${string}`
   | 'cloud.webdav.password'
   | 'cloud.email.authCode'

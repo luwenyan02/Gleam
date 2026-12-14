@@ -8,6 +8,9 @@ import type { LifeChatMessage } from '../../core/types';
 import { openEntryDetail } from '../detail/entrySwipe';
 import { closeSheet, openSheet } from '../shell/sheet';
 import { bindFinanceInsights, financeInsightsHtml } from './financeInsightsView';
+import { focusTrialEntry, trialFor } from '../../core/repo/ledgerRecheck';
+import { bindTrial, trialList, trialHeadline } from './ledgerRecheckView';
+export { recheckLedgerTurn } from './ledgerRecheckView';
 import { queryEvidence } from './lifeChatSession';
 
 const fields={any:'关键词',category:'分类',merchant:'商家',account:'账户',tag:'标签',note:'备注',
@@ -177,25 +180,60 @@ export function queryResultsHtml(message:LifeChatMessage,index:number,disabled:b
   if(!review) return '';
   return review.results.map((r,i)=>{
     const q=review.plans[i],audit=review.audit?.[i];
-    const action=latest && i===review.results.length-1 && review.results.some(x=>x.totalRows>0) && !audit;
-    const title=review.results.length>1?'第 '+(i+1)+' 组':audit?'账单复核结果':q.records?'拾光记录':'本机查询';
-    const heading=q.records&&!audit?title:title+' · '+r.totalRows+' 条记录';
+    const trial=trialFor(review);
+    const action=!trial && latest && i===review.results.length-1 && review.results.some(x=>x.totalRows>0) && !audit;
+    const title=trial?'本机试算'+(review.results.length>1?' · 第 '+(i+1)+' 组':''):review.results.length>1?'第 '+(i+1)+' 组':audit?'账单复核结果':q.records?'拾光记录':'本机查询';
+    const heading=trial || q.records&&!audit?title:title+' · '+r.totalRows+' 条记录';
     return `<section class="life-ledger-result" data-query-results="${index}" data-query-group="${i}" ${audit?'data-query-audit':''}>
       <div class="life-ledger-result-head"><strong>${heading}</strong>
       ${action?`<button class="chip" data-audit-previous ${disabled?'disabled':''}>复核匹配</button>`:''}</div>
-      <small>${audit?'仅作试算，原账单未改动':review.sentMode==='detail'?'本轮已授权逐笔分析':review.sentMode==='audit'?'本轮已授权发送匹配线索':'明细仅本机可见'}</small>
-      ${audit?auditGroups(r,audit,disabled):`<div class="life-ledger-result-scope">${esc(scope(q))}</div>
+      <small>${audit||trial?'仅作试算，原账单未改动':review.sentMode==='detail'?'本轮已授权逐笔分析':review.sentMode==='audit'?'本轮已授权发送匹配线索':'明细仅本机可见'}</small>
+      ${trial?`<div class="life-ledger-result-scope">${esc(scope(q))}</div>${trialHeadline(review,i)}
+        ${financeInsightsHtml(r.insights,disabled)}${breakdown(q,r)}
+        <div data-trial-list>${trialList(review,i,disabled)}</div>`:audit?auditGroups(r,audit,disabled):`<div class="life-ledger-result-scope">${esc(scope(q))}</div>
       ${hasQueryData(r) && !message.content.includes(localSummary(q,r))?`<p>${esc(localSummary(q,r))}</p>`:''}
-      ${queryDetails(q,r,disabled)}`}</section>`;
+      ${queryDetails(q,r,disabled)}`}
+      ${trial||!r.totalRows?'':`<button data-trial-start ${disabled?'disabled':''}>本机试算 · 排除或恢复账单</button>`}
+      <span role="status" data-trial-error></span></section>`;
   }).join('');
 }
 
-export function bindQueryResults(container:HTMLElement,messages:LifeChatMessage[],active:()=>boolean,status:(text:string)=>void,onAudit:()=>void){
-  for(const section of container.querySelectorAll<HTMLElement>('[data-query-results]')){
+function sectionScroll(node:HTMLElement){
+  for(let e=node.parentElement;e;e=e.parentElement){
+    if(/auto|scroll/.test(getComputedStyle(e).overflowY)&&e.scrollHeight>e.clientHeight) return e;
+  }
+}
+
+export function bindQueryResults(container:HTMLElement,messages:LifeChatMessage[],active:()=>boolean,status:(text:string)=>void,onAudit:()=>void,
+  sections=Array.from(container.querySelectorAll<HTMLElement>('[data-query-results]'))){
+  for(const section of sections){
     const review=queryEvidence.get(messages[Number(section.dataset.queryResults)]);
     const group=Number(section.dataset.queryGroup);
     if(!review?.results[group]) continue;
     bindFinanceInsights(section,review,group,active);
+    const index=Number(section.dataset.queryResults);
+    const message=messages[index];
+    bindTrial(section,message,group,review,active,(next,focus)=>{
+      if(messages[index]!==message) return;
+      queryEvidence.set(message,next);
+      const siblings=Array.from(section.parentElement!.querySelectorAll<HTMLElement>(`[data-query-results="${index}"]`));
+      const temp=document.createElement('div');
+      temp.innerHTML=queryResultsHtml(message,index,false,index===messages.length-1);
+      const cards=Array.from(temp.querySelectorAll<HTMLElement>('[data-query-results]'));
+      const nextSection=temp.children[group] as HTMLElement;
+      const target=nextSection.querySelector<HTMLElement>(focus)??nextSection.querySelector<HTMLElement>('[data-trial-list] [aria-pressed=true]');
+      const offset=focus.startsWith('[data-trial-toggle')?section.querySelector(focus)?.getBoundingClientRect().top:undefined;
+      siblings[0].before(...Array.from(temp.children));
+      for(const row of siblings) row.remove();
+      bindQueryResults(container,messages,active,status,onAudit,cards);
+      if(target){
+        target.tabIndex=target.tagName==='BUTTON'?0:-1;
+        target.focus({preventScroll:true});
+        const scroll=sectionScroll(nextSection);
+        if(offset!=null && scroll) scroll.scrollTop+=target.getBoundingClientRect().top-offset;
+        else target.scrollIntoView({block:'nearest'});
+      }
+    });
     section.onclick=async event=>{
       const button=(event.target as HTMLElement).closest('button');
       if(!active()||!button||button.disabled) return;
@@ -213,7 +251,7 @@ export function bindQueryResults(container:HTMLElement,messages:LifeChatMessage[
       button.disabled=true;
       try{
         const id=await checkEvidence(review,group,row);
-        if(active() && button.isConnected) openEntryDetail(id);
+        if(active() && button.isConnected){focusTrialEntry(review,id);openEntryDetail(id);}
       }catch(e){if(active()) status(e instanceof Error?e.message:'账本暂时无法读取');}
       finally{button.disabled=false;}
     };

@@ -1,10 +1,11 @@
-import { continuesRecords, inspection, refersToResult, type AnalysisMode, clarification, parseQueries, planningPrompt, ledgerTool, type LedgerPlan, type LedgerRequest } from '../ledgerPlan';
+import { QueryPlanError, continuesRecords, inspection, refersToResult, type AnalysisMode, clarification, parseQueries, planningPrompt, ledgerTool, type LedgerPlan, type LedgerRequest } from '../ledgerPlan';
 import { auditPrompt, detailPrompt, evidencePreview, parseDecisions, type EvidencePreview, type QueryAudit } from '../ledgerEvidence';
 import { formatFenCny } from '../money';
 import { recordTool, recordWindow, parseRecordPlan, recordPrompt, recordInstructions } from '../recordPlan';
 import { recordClarification, sourceCorrection } from '../recordIntent';
 import { requestAiChat } from './aiRepo';
 import { guard, requestPlans, type Destination, type Guard } from './readPlanner';
+import { recheck, trialFor } from './ledgerRecheck';
 import { executeQueries, type QueryResult } from './ledgerExecutor';
 import { assertLifeLedgerReviewFresh,lifeLedgerPeriods,type LifeLedgerReview } from './lifeLedgerContextRepo';
 import { dayKey } from './entryRepo';
@@ -125,18 +126,21 @@ export function approveQuery(review:QueryReview,send:boolean,mode:AnalysisMode='
 
 async function fresh(review:QueryReview,signal?:AbortSignal){
   if(!review.plans.length) return;
-  const results=await executeQueries(review.plans,signal);
+  const trial=trialFor(review)?await recheck(review,{op:'inspect'},signal):undefined;
+  const results=trial?.results??await executeQueries(review.plans,signal);
   if(JSON.stringify(results)!==JSON.stringify(review.results)) throw new Error(stale);
+  return trial && trialFor(trial);
 }
 // 只允许从本机会话中实际执行过、仍与数据库一致的结果展开。行号始终留在本机。
 export async function verifiedBillScope(review:QueryReview,target:Destination,signal:AbortSignal){
-  const prior=completed.get(review);
+  const source=trialFor(review)?.original??review;
+  const prior=completed.get(source);
   if(!prior || prior.destination.baseUrl!==target.baseUrl || prior.destination.model!==target.model
-    || prior.snapshot!==JSON.stringify(review.results) || JSON.stringify(prior.plans)!==JSON.stringify(review.plans)) throw new Error(stale);
-  await fresh(review,signal);
+    || prior.snapshot!==JSON.stringify(source.results) || JSON.stringify(prior.plans)!==JSON.stringify(review.plans)) throw new Error(stale);
+  const verified=await fresh(review,signal);
   const ids=new Set<number>();
-  for(const r of review.results){
-    const rows=r.insights?.rows ?? r.rows;
+  for(const [i,r] of review.results.entries()){
+    const rows=verified?.rows[i].filter(item=>!item.excluded)??r.insights?.rows??r.rows;
     if(rows.length<r.totalRows) throw new Error('请缩小账单范围再查关联记录');
     for(const row of rows) ids.add(row.id);
   }
@@ -147,7 +151,8 @@ export async function verifiedBillScope(review:QueryReview,target:Destination,si
 }
 
 export async function checkEvidence(review:QueryReview,group:number,row:number){
-  const hit=review.results[group]?.rows[row] ?? review.results[group]?.insights?.rows[row];
+  const result=review.results[group];
+  const hit=trialFor(review)?result?.insights?.rows[row] : result?.rows[row] ?? result?.insights?.rows[row];
   if(!hit) throw new Error(stale);
   await fresh(review);
   return hit.id;
@@ -277,4 +282,16 @@ export async function finishQuery(grant:QueryGrant,question:string,target:Destin
     destination:{...destination},plans:structuredClone(review.plans),snapshot:JSON.stringify(review.results),
   });
   return {reply,queryResult:review};
+}
+
+/** 综合任务和单独查账共享计划校验、原件快照及复核能力。这里不产生任何对外发送许可。 */
+export async function readTaskLedger(source:LedgerRequest,raw:string,target:Destination,signal:AbortSignal) {
+  await guard(target,signal);
+  const plans=source.source==='records'?parseRecordPlan(raw,source):parseQueries(raw,source.today);
+  if(!plans.length) throw new QueryPlanError();
+  const results=await executeQueries(plans,signal);
+  const projection=JSON.stringify({...source,queries:plans.map((plan,i)=>({plan,summary:results[i].summary}))});
+  const review:QueryReview={request:source,destination:target,plans,results,projection,suggested:'summary',reused:false};
+  pending.set(review,JSON.stringify(review));
+  return finishQuery(approveQuery(review,false),source.question,target,signal);
 }

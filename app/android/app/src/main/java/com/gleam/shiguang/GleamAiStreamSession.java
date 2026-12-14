@@ -44,6 +44,23 @@ final class GleamAiStreamSession {
         return request(url, authorization, body, false);
     }
 
+    static Request mcpRequest(String url, String body, java.util.Map<String,String> headers) {
+        if (url == null || body == null || url.length() > 2048 || body.length() > 65536 || headers.size() > 40) {
+            throw new IllegalArgumentException();
+        }
+        URI uri = URI.create(url);
+        if (!"https".equalsIgnoreCase(uri.getScheme()) || uri.getHost() == null || uri.getRawUserInfo() != null
+            || uri.getFragment() != null || uri.getRawQuery() != null) throw new IllegalArgumentException();
+        Request.Builder request = new Request.Builder().url(url).header("Accept", "application/json, text/event-stream");
+        for (java.util.Map.Entry<String,String> entry : headers.entrySet()) {
+            if (!entry.getKey().matches("authorization|x-api-key|api-key|mcp-protocol-version|mcp-session-id|mcp-method|mcp-name|mcp-param-[a-z0-9_.-]{1,80}")
+                || entry.getValue().length() > 8192) throw new IllegalArgumentException();
+            request.header(entry.getKey(), entry.getValue());
+        }
+        return request.post(RequestBody.create(body.getBytes(StandardCharsets.UTF_8),
+            MediaType.get("application/json; charset=utf-8"))).build();
+    }
+
     static Request request(String url, String authorization, String body, boolean jsonResponse) {
         if (url == null || authorization == null || body == null || body.length() > MAX_REQUEST_CHARS) throw new IllegalArgumentException();
         URI uri = URI.create(url);

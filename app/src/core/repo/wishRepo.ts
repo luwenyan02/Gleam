@@ -29,6 +29,7 @@ export interface Wish extends WishDraft {
   visits: Visit[];
 }
 export interface WishBill extends BillRef {
+  occurredAt: number; updatedAt: number;
   label: string; detail: string; date: string;
   type: EntryType; kind: string; amount: number; fen: number;
   refundOfEntryId?: number;
@@ -128,7 +129,7 @@ async function describe(rows: Entry[], allRows?: Entry[]): Promise<Map<number, W
       ? summarizeLedgerEntries([e, ...offsets.get(e.id) ?? []], { reimburseMode: income ? 'income' : 'offset' }).expense
       : e.amount;
     if (!Number.isSafeInteger(fen)) throw new Error('账单金额超出计算范围');
-    result.set(e.id, { id:e.id, createdAt:e.createdAt, date:dayKey(e.occurredAt), label:parts[0] || kind,
+    result.set(e.id, { id:e.id, createdAt:e.createdAt, occurredAt:e.occurredAt, updatedAt:e.updatedAt, date:dayKey(e.occurredAt), label:parts[0] || kind,
       detail:parts.slice(1).join(' · '), type:e.type, kind, amount:e.amount, fen, refundOfEntryId:e.refundOfEntryId });
   }
   return result;

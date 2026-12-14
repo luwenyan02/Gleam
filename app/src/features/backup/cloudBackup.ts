@@ -17,6 +17,7 @@ import { confirmDialog } from '../shell/dialog';
 import { showToast } from '../shell/toast';
 import { backupFileName, buildSkbak } from './skbak';
 import { buildCurrentProvider, CloudError, type BackupProvider, type CloudFile } from './provider';
+import { showBackupScope } from './backupScope';
 import { mountEmailBackup } from './emailBackup';
 import { recordBackupFile } from './backupHistory';
 import { createWebdavProvider } from './providers/webdav';
@@ -28,6 +29,7 @@ const LIST_LIMIT = 10;
 
 /** 宿主注入的回调 */
 export interface CloudBackupHooks {
+  summary: string;
   /** 上传 / 删除成功后通知备份页刷新状态卡与备份历史 */
   onChanged(): void;
   /** 复用备份页现有恢复五步流程（校验 → 确认 → 快照 → 替换 → 报告） */
@@ -144,12 +146,12 @@ export function mountCloudBackup(host: HTMLElement, hooks: CloudBackupHooks): vo
           <button class="btn primary" data-cb-act="upload">上传到云端</button>
         </div>
         <p class="cb-hint">修改配置后点「测试连接」保存。</p>
-        <details class="backup-details"><summary>上传与凭证说明</summary><p>上传 .skbak 备份，开启口令加密可一并备份个人记忆。${secretStore.kind === 'android-keystore' ? '凭证由 Android 系统加密保存。' : '浏览器版凭证仅保留在当前标签页会话。'}</p></details>
+        <details class="backup-details"><summary>上传与凭证说明</summary><p>上传 .skbak 备份，口令加密可备份个人记忆、技能和 MCP 配置。${secretStore.kind === 'android-keystore' ? '凭证由 Android 系统加密保存。' : '浏览器版凭证仅保留在当前标签页会话。'}</p></details>
         <div class="cb-list" id="cb-list"><p class="sub cb-list-state">正在加载云端列表…</p></div>
       `}`;
 
     bindEvents(host, hooks);
-    if (kind === 'email') mountEmailBackup(host.querySelector<HTMLElement>('#email-backup')!, hooks.onChanged);
+    if (kind === 'email') mountEmailBackup(host.querySelector<HTMLElement>('#email-backup')!, hooks.onChanged, hooks.summary);
     else if (kind !== 'none') void loadList(host, token);
   })();
 }
@@ -296,19 +298,16 @@ function openUploadSheet(provider: BackupProvider, hooks: CloudBackupHooks): voi
             <input class="note" type="password" id="cb-p2" placeholder="再次输入口令" autocomplete="new-password">
             <p class="tiny" style="margin-bottom:8px">⚠️ 口令不存储、不可找回：忘记口令将无法恢复该备份包</p>
           </div>
+          <p class="sub" role="status" data-backup-scope></p>
+          <p class="tiny">备份包会覆盖云端同名文件。</p>
           <button class="btn primary" data-act="up">生成并上传</button>
-          <p class="tiny" style="margin-top:8px">备份包会覆盖云端同名文件。仅加密备份包含个人记忆清单。云备份与 AI 接口的密钥需要重新填写。</p>
         </div>`;
+      showBackupScope(el, hooks.summary, 'cb-pwd');
       el.addEventListener('click', (e) => {
         const act = (e.target as HTMLElement).closest<HTMLElement>('[data-act]')?.dataset.act;
         if (!act) return;
         if (act === 'close') closeSheet();
-        else if (act === 'enc') {
-          const sw = el.querySelector<HTMLElement>('[data-act="enc"]')!;
-          const onNow = sw.classList.toggle('on');
-          sw.setAttribute('aria-checked', String(onNow));
-          el.querySelector<HTMLElement>('#cb-pwd')!.hidden = !onNow;
-        } else if (act === 'up') {
+        else if (act === 'up') {
           void (async () => {
             let password: string | undefined;
             if (el.querySelector('[data-act="enc"]')!.classList.contains('on')) {
