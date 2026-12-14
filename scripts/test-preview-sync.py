@@ -18,14 +18,26 @@ log = Path(os.environ['GLEAM_TEST_DOCKER_LOG'])
 with log.open('a') as f:
     f.write(json.dumps({'args':args,'image':os.environ.get('GLEAM_PREVIEW_IMAGE')})+'\\n')
 if args[:1] == ['--context']: args = args[2:]
-if args[:1] == ['compose']:
-    if 'ps' in args: print('fixture-web')
+if args[:1] == ['info']:
+    gate = log.with_suffix('.starting')
+    if gate.exists():
+        count = int(gate.read_text())
+        if count:
+            gate.write_text(str(count-1))
+            print('cannot connect to docker.sock', file=sys.stderr)
+            sys.exit(1)
+    print('fixture-daemon')
+elif args[:1] == ['compose']:
+    if 'ps' in args:
+        if os.environ.get('GLEAM_TEST_DROP_ENGINE'):
+            log.with_suffix('.starting').write_text('1')
+            sys.exit(1)
+        if not os.environ.get('GLEAM_TEST_NO_WEB'): print('fixture-web')
     if 'up' in args:
         head = subprocess.check_output(['git','rev-parse','HEAD'],text=True).strip()
         if head == os.environ.get('GLEAM_TEST_FAIL_SHA'): sys.exit(7)
 elif args[:1] == ['inspect']: print('sha256:' + 'a'*64)
 elif args[:2] == ['image','inspect']: print('sha256:' + 'a'*64)
-elif args[:1] == ['info']: print('fixture-daemon')
 '''
 
 
@@ -93,6 +105,95 @@ class PreviewSyncTests(unittest.TestCase):
 
     def ups(self):
         return [call for call in self.calls() if 'up' in call['args']]
+
+    def fake_mac(self, failures=0):
+        self.env['GLEAM_DOCKER_CONTEXT'] = 'orbstack'
+        self.log.with_suffix('.starting').write_text(str(failures))
+        self.open_log = self.root / 'open.log'
+        self.env['OPEN_LOG'] = str(self.open_log)
+        for name, script in {'uname':'echo Darwin', 'sleep':':',
+                             'open':'echo "$*" >> "$OPEN_LOG"'}.items():
+            path = self.bin/name
+            path.write_text('#!/bin/sh\n'+script+'\n')
+            path.chmod(0o755)
+
+    def test_ready_engine_does_not_open_orbstack(self):
+        self.fake_mac()
+        self.run_sync()
+        self.assertFalse(self.open_log.exists())
+        self.assertIn('--build', self.ups()[0]['args'])
+
+    def test_double_click_waits_for_orbstack_then_updates(self):
+        # Existing installations keep the outer launcher next to checkout.
+        folder = self.root/'preview with spaces'
+        shutil.copytree(ROOT/'deploy/preview/bootstrap', folder)
+        self.local = self.local.rename(folder/'checkout')
+        self.run_sync()
+        target = self.publish()
+        self.log.write_text('')
+        self.fake_mac(failures=2)
+        env = {**self.env,'GLEAM_PREVIEW_GIT_URL':str(self.remote)}
+        out = subprocess.run(['sh', str(folder/'更新拾光预览.command')], env=env,
+                             input='\n', capture_output=True, text=True, timeout=30)
+        self.assertEqual(out.returncode, 0, out.stdout+out.stderr)
+        self.assertEqual(self.open_log.read_text().splitlines(), ['-g -a OrbStack'])
+        self.assertEqual([c['args'][:3] for c in self.calls()[:3]], [['--context','orbstack','info']]*3)
+        self.assertEqual(git(self.local,'rev-parse','HEAD'), target)
+        self.assertEqual(len(self.ups()), 1)
+        self.assertNotIn('docker.sock', out.stderr)
+
+    def test_orbstack_timeout_preserves_last_success_and_releases_lock(self):
+        self.run_sync()
+        target = self.publish()
+        self.log.write_text('')
+        self.fake_mac(failures=999)
+        state = self.local/'.tmp/preview-sync/state'
+        before = {p.name:p.read_bytes() for p in state.iterdir()}
+        failed = self.run_sync(ok=False)
+        self.assertIn('OrbStack',failed.stderr)
+        self.assertIn('docker --context orbstack info',failed.stderr)
+        self.assertNotIn('找不到上一版预览镜像',failed.stderr)
+        self.assertEqual(self.open_log.read_text().splitlines(), ['-g -a OrbStack'])
+        self.assertLessEqual(len(self.calls()), 35)
+        self.assertTrue(all(c['args'][2]=='info' for c in self.calls()))
+        self.assertEqual(git(self.local,'rev-parse','HEAD'),self.initial)
+        self.assertEqual(before,{p.name:p.read_bytes() for p in state.iterdir()})
+        self.assertFalse((self.local/'.git/gleam-preview-sync.lock').exists())
+        self.log.with_suffix('.starting').unlink()
+        self.run_sync()
+        self.assertEqual(git(self.local,'rev-parse','HEAD'),target)
+
+    def test_unavailable_custom_context_does_not_launch_or_switch(self):
+        self.fake_mac(failures=999)
+        failed = self.run_sync(ok=False,env={'GLEAM_DOCKER_CONTEXT':'fixture'})
+        self.assertIn('fixture',failed.stderr)
+        self.assertFalse(self.open_log.exists())
+        self.assertEqual(self.ups(),[])
+        self.assertTrue(all(c['args'][:2]==['--context','fixture'] for c in self.calls()))
+
+    def test_disconnected_engine_and_missing_container_are_distinct(self):
+        self.run_sync()
+        self.publish()
+        self.fake_mac()
+        missing = self.run_sync(ok=False,env={'GLEAM_TEST_NO_WEB':'1'})
+        self.assertIn('容器',missing.stderr)
+        self.assertNotIn('docker --context orbstack info',missing.stderr)
+        dropped = self.run_sync(ok=False,env={'GLEAM_TEST_DROP_ENGINE':'1'})
+        self.assertIn('docker --context orbstack info',dropped.stderr)
+        self.assertFalse(self.open_log.exists())
+        self.assertEqual(git(self.local,'rev-parse','HEAD'),self.initial)
+
+    def test_rollback_checks_engine_before_reading_image(self):
+        self.run_sync()
+        target = self.publish()
+        self.run_sync()
+        self.fake_mac(failures=999)
+        self.log.write_text('')
+        failed = self.run_sync('rollback',ok=False)
+        self.assertIn('docker --context orbstack info',failed.stderr)
+        self.assertNotIn('镜像不在本机',failed.stderr)
+        self.assertEqual(git(self.local,'rev-parse','HEAD'),target)
+        self.assertTrue(all(c['args'][2]=='info' for c in self.calls()))
 
     def test_initial_start_and_same_version_do_not_rebuild_twice(self):
         self.run_sync()

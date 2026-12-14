@@ -74,6 +74,23 @@ sh scripts/preview-local.sh stop
 
 ## 排错
 
+### 双击更新时提示 docker.sock 不存在
+
+如果前面出现 `failed to connect to the docker API` 和 `.orbstack/run/docker.sock`，说明当时无法连接 OrbStack 的 Docker 服务。旧脚本随后可能提示“找不到上一版预览镜像”，这条提示无法证明镜像丢失。此时脚本还没切换源码。
+
+1. 按回车关闭报错窗口，在 Mac 上打开 OrbStack，等 Docker 服务启动。可在终端检查连接，看到“已就绪”再继续。
+
+   ```sh
+   docker --context orbstack info >/dev/null && echo '已就绪'
+   ```
+
+2. 回到原目录，双击同一个 `更新拾光预览.command`。不需要重新解压、删除镜像或清理浏览器。若仍连不上，在 OrbStack 中确认 Docker 服务已启动，检查 `docker context ls` 中是否有 `orbstack`。无须切换全局上下文。
+3. 如果服务已就绪但脚本依然不能读取镜像，在 OrbStack 中查看 `gleam-preview` 项目的 `web` 容器，或在专用 `checkout/` 目录运行 `sh scripts/preview-sync.sh status`。保留旧镜像和恢复目录。
+
+同步助手每次先执行本机已有的脚本。旧版用户需先成功更新一次。此后在 macOS 的 `orbstack` 上下文中，更新和回退会先检查 Docker，连不上时尝试打开 OrbStack 一次，每 2 秒复查，最多 30 次。等待失败会在切换源码前停止。其他上下文和只读状态查询不会唤起 OrbStack。
+
+### 预览健康状态与锁
+
 先执行 `status`，等待 `healthy`，再刷新。失败时看 `logs`：端口占用不要直接杀未知进程；依赖变化执行 `up`；OrbStack 未运行先打开 OrbStack。不要清理 Docker 全部镜像、其他容器或浏览器账本。
 
 若窗口提示锁仍存在，先确认没有正在更新的 Terminal 进程，再移除对应 `.bootstrap-lock` 或 `checkout/.git/gleam-preview-sync.lock`；不要在更新中删除锁。容器健康检查验证 HTTP 能响应，应用操作仍需浏览器验收。

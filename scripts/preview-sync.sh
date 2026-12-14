@@ -47,6 +47,28 @@ fi
 context=${GLEAM_DOCKER_CONTEXT:-orbstack}
 helper() { sh scripts/preview-local.sh "$@"; }
 docker_cmd() { docker --context "$context" "$@"; }
+engine_ready() { docker_cmd info >/dev/null 2>&1; }
+engine_unavailable() {
+  if [ "$context" = orbstack ]; then
+    fail '暂时连不上 OrbStack 的 Docker 服务。请打开 OrbStack，等服务就绪后再双击原脚本。可在终端用 docker --context orbstack info >/dev/null 检查连接。'
+  fi
+  fail "无法连接 Docker 上下文 $context，请检查该服务后重试。"
+}
+ensure_engine() {
+  command -v docker >/dev/null 2>&1 || fail '找不到 Docker 命令，请检查 OrbStack 安装。'
+  if engine_ready; then return 0; fi
+  # Only wake the local Mac app. Never change the user's active Docker context.
+  if [ "$context" = orbstack ] && [ "$(uname -s)" = Darwin ] && open -g -a OrbStack >/dev/null 2>&1; then
+    printf '%s\n' '正在等待 OrbStack 的 Docker 服务就绪…'
+    tries=0
+    while [ "$tries" -lt 30 ]; do
+      sleep 2
+      if engine_ready; then return 0; fi
+      tries=$((tries + 1))
+    done
+  fi
+  engine_unavailable
+}
 stamp=$(date -u +%Y%m%dT%H%M%SZ)-$$
 
 snapshot() {
@@ -60,7 +82,10 @@ snapshot() {
   printf '源码备份：%s\n' "$backup"
 }
 cache_image() {
-  old_image=$(helper image-id) || fail '找不到上一版预览镜像，已停止；请先恢复容器或检查 OrbStack。'
+  if ! old_image=$(helper image-id); then
+    engine_ready || engine_unavailable
+    fail 'Docker 已连接，但无法读取上一版预览容器的镜像标识。请检查 gleam-preview 的 web 容器。已停止，未切换源码。'
+  fi
   old_ref=gleam-preview:backup-$(printf '%s' "$head" | cut -c1-12)
   docker_cmd image tag "$old_image" "$old_ref"
 }
@@ -86,7 +111,11 @@ if [ "$action" = rollback ]; then
   previous=$(cat "$state/previous-good.sha" 2>/dev/null || true)
   image=$(cat "$state/previous-good.image" 2>/dev/null || true)
   [ -n "$previous" ] && [ -n "$image" ] || fail '没有可回退的上一版预览。'
-  docker_cmd image inspect "$image" >/dev/null || fail '上一版镜像不在本机；保留当前预览，未回退。'
+  ensure_engine
+  if ! docker_cmd image inspect "$image" >/dev/null; then
+    engine_ready || engine_unavailable
+    fail '无法读取上一版镜像，保留当前预览，未回退。'
+  fi
   snapshot
   restore "$previous" "$image" "$head"
   exit
@@ -101,6 +130,7 @@ rm -f "$state/fetch-error.tmp"
 target=$(git rev-parse FETCH_HEAD)
 preview_head=$(git rev-parse "refs/heads/$branch")
 git merge-base --is-ancestor "$preview_head" "$target" || fail '远端回退、分支分叉或存在本地提交，已停止；未覆盖源码。'
+ensure_engine
 if [ "$current" != "$branch" ] && [ "$target" = "$(cat "$state/rejected.sha")" ]; then
   image=$(cat "$state/recovery.image")
   GLEAM_PREVIEW_IMAGE="$image" helper ensure
