@@ -98,9 +98,20 @@ export interface AiChatRequest {
   requireImageModel?: boolean;
   /** 生活记录等私密内容不得读取、记录或回显远端错误正文。 */
   privateContent?: boolean;
+  /** 任务计划和总结不能采纳截断的输出或意外工具指令。 */
+  requireComplete?: boolean;
 }
 
 export class ToolSupportError extends Error {}
+
+/** 只保留状态类别。私密请求的远端错误正文不可用于诊断或回传。 */
+class AiResponseError extends Error {
+  constructor(message:string, readonly kind:'busy'|'network'|'format'|'auth'|'unavailable'){super(message);}
+}
+function privateFailure(status:number, message:string){
+  if(status===401||status===403)return new AiResponseError('生活 AI 配置不可用，请检查设置','auth');
+  return new AiResponseError(message,status===429?'busy':'unavailable');
+}
 
 /** 百炼工具调用使用单个 JSON 响应。复用 Android 原生桥，只发给本轮已确认的官方接口。 */
 export async function requestToolTurn(destination: {baseUrl:string;model:string}, input:ToolRequest): Promise<unknown> {
@@ -115,12 +126,11 @@ export async function requestToolTurn(destination: {baseUrl:string;model:string}
     headers:{'Content-Type':'application/json', Accept:'application/json', Authorization:'Bearer '+apiKey},
     body:JSON.stringify({ model,messages:input.messages,stream:false,reasoning_effort:'low',
       ...(input.tools.length ? {tools:input.tools,tool_choice:'auto'} : {}) }),
-  }).catch(()=>{ throw new Error('分步查账连接失败，请检查网络'); });
+  }).catch(()=>{ throw new AiResponseError('分步查账连接失败，请检查网络','network'); });
   if (input.signal.aborted) throw cancelledError();
   if (!res.ok) {
-    if (res.status === 401 || res.status === 403) throw new Error('生活 AI 配置不可用，请检查设置');
     if ([400,404,422].includes(res.status)) throw new ToolSupportError('接口未接受工具调用');
-    throw new Error('分步分析暂时不可用，请稍后重试');
+    throw privateFailure(res.status,'分步分析暂时不可用，请稍后重试');
   }
   const payload = await res.json().catch(()=>{ throw new Error('工具响应格式无效'); });
   if (input.signal.aborted) throw cancelledError();
@@ -143,7 +153,7 @@ export async function requestAiChat(request: AiChatRequest): Promise<string> {
 }
 
 async function requestConfiguredChat({ baseUrl, model, apiKey }: { baseUrl: string; model: string; apiKey: string }, {
-  messages, signal, requireImageModel = false, privateContent = false, expectedDestination, onDelta, onSearch, searchRequired,
+  messages, signal, requireImageModel = false, privateContent = false, requireComplete = false, expectedDestination, onDelta, onSearch, searchRequired,
 }: AiChatRequest): Promise<string> {
   if (expectedDestination && (baseUrl.trim() !== expectedDestination.baseUrl || model.trim() !== expectedDestination.model)) {
     throw new Error('AI 配置已变化，请重新确认发送目的地');
@@ -197,8 +207,7 @@ async function requestConfiguredChat({ baseUrl, model, apiKey }: { baseUrl: stri
         if (detail) console.warn(`AI 接口 ${res.status} 响应详情：${detail}`);
       }
       if (privateContent) {
-        if (res.status === 401 || res.status === 403) throw new Error('生活 AI 配置不可用，请检查设置');
-        throw new Error('生活 AI 暂时不可用，请稍后重试');
+        throw privateFailure(res.status,'生活 AI 暂时不可用，请稍后重试');
       }
       if (res.status === 401) throw new Error('AI 接口认证失败（请检查 API Key）');
       if (res.status === 429) throw new Error('AI 接口限流，请稍后重试');
@@ -250,15 +259,18 @@ async function requestConfiguredChat({ baseUrl, model, apiKey }: { baseUrl: stri
         reader.releaseLock();
       }
     }
-    let data: { choices?: { message?: { content?: string } }[] } & Parameters<typeof usage>[0];
+    let data: { error?:unknown; choices?: { finish_reason?:string; message?: { content?: string; tool_calls?:unknown[] } }[] } & Parameters<typeof usage>[0];
     try {
       data = await res.json() as typeof data;
     } catch {
-      throw new Error(privateContent ? '生活 AI 暂时不可用，请稍后重试' : 'AI 接口返回格式无效');
+      throw new AiResponseError(privateContent ? '生活 AI 暂时不可用，请稍后重试' : 'AI 接口返回格式无效','format');
     }
     if (signal?.aborted) throw cancelledError();
     if (ctrl.signal.aborted) throw new Error(`AI 请求超时（${timeout / 1000} 秒）`);
-    const content = data.choices?.[0]?.message?.content;
+    const choice = data?.choices?.[0];
+    if (requireComplete && (data?.error || choice?.message?.tool_calls?.length || (choice?.finish_reason && choice.finish_reason !== 'stop')))
+      throw new AiResponseError('任务回答不完整','format');
+    const content = choice?.message?.content;
     if (typeof content !== 'string' || !content.trim()) {
       throw new Error(privateContent ? '生活 AI 未返回可用内容' : 'AI 接口未返回内容');
     }
@@ -274,7 +286,7 @@ async function requestConfiguredChat({ baseUrl, model, apiKey }: { baseUrl: stri
     if ((err instanceof DOMException && err.name === 'AbortError') || ctrl.signal.aborted) {
       throw new Error(`AI 请求超时（${timeout / 1000} 秒）`);
     }
-    if (privateContent && err instanceof TypeError) throw new Error('生活 AI 暂时不可用，请稍后重试');
+    if (privateContent && err instanceof TypeError) throw new AiResponseError('生活 AI 暂时不可用，请稍后重试','network');
     throw err;
   } finally {
     globalThis.clearTimeout(timer);

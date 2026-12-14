@@ -37,7 +37,8 @@ def refine(page, width):
     sheet.locator('#ext-enabled').uncheck()
     refine_button.click()
     expect(sheet.locator('.task-dest')).to_contain_text('test-model')
-    expect(sheet.locator('.task-review pre')).to_contain_text(recipe)
+    expect(sheet.locator('.task-review > pre')).to_contain_text(recipe)
+    expect(sheet.locator('.task-review details pre')).to_be_hidden()
     expect(sheet).not_to_contain_text('PRIVATE_DOC')
     expect(sheet).not_to_contain_text('synthetic-test-key')
     assert not calls
@@ -51,7 +52,9 @@ def refine(page, width):
     expect(sheet.locator('[role=alert]')).to_be_visible()
     expect(sheet.locator('#ext-name')).to_have_value('虚构名称')
     refine_button.click()
-    preview = sheet.locator('.task-review pre').inner_text()
+    sheet.locator('.task-review details summary').click()
+    preview = sheet.locator('.task-review details pre').inner_text()
+    assert json.loads(preview)['instructions'] == recipe
     sheet.locator('[data-task-yes]').click()
     expect(sheet.locator('#ext-name')).to_have_value(proposal['name'])
     expect(sheet.locator('#ext-description')).to_have_value(proposal['description'])

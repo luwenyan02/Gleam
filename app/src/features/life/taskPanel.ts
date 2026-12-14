@@ -1,4 +1,5 @@
 import { iconHtml } from '../../assets/icons';
+import { isStructuredReply,readableResult } from '../../core/taskPresentation';
 import { esc } from '../../core/esc';
 import { getExtensions } from '../../core/repo/extensionRepo';
 import { currentLocation,openNavigation } from '../../core/deviceTools';
@@ -58,10 +59,12 @@ export interface Consent {
   summary?:string;title:string;target:string;content:string;description:string;accept:string;decline:string;
 }
 export function reviewTask(info:Consent,signal:AbortSignal){
+  const structured=isStructuredReply(info.content);
+  const preview=info.summary??(structured?readableResult(info.content):undefined);
   return panel<'yes'|'no'>(info.title,signal,`<div class="sheet-scroll task-review"><p>${esc(info.description)}</p>
     <div class="task-dest">${esc(info.target)}</div>
-    ${info.summary?`<pre>${esc(info.summary)}</pre>`:''}
-    <details ${info.summary?'':'open'}><summary>核对本次内容</summary><pre dir="ltr">${esc(info.content)}</pre></details></div>
+    ${preview?`<pre>${esc(preview)}</pre>`:''}
+    <details ${preview?'':'open'}><summary>${preview?'核对发送原文':'核对本次内容'}</summary><pre dir="ltr">${esc(info.content)}</pre></details></div>
     <div class="task-buttons"><button class="btn ghost" data-task-no>${esc(info.decline)}</button>
     <button class="btn primary" data-task-yes>${esc(info.accept)}</button></div>`,(el,done)=>{
       el.querySelector<HTMLButtonElement>('[data-task-yes]')!.onclick=()=>done('yes');

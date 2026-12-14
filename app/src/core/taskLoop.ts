@@ -1,3 +1,4 @@
+import { isStructuredReply } from './taskPresentation';
 import type { ToolRequest } from './agentHarness';
 
 export type TaskArgs = Record<string,unknown>;
@@ -14,6 +15,7 @@ interface TaskOptions {
   request:(request:ToolRequest)=>Promise<unknown>;
   check:()=>Promise<void>;
   signal:AbortSignal;
+  stopSignal?:AbortSignal;
   onStep?:(label:string)=>void;
 }
 
@@ -26,12 +28,23 @@ function stable(value:unknown,depth=0):unknown {
   return Object.fromEntries(entries.map(([k,v])=>[k,stable(v,depth+1)]));
 }
 
+export const isClarification=(text:string)=>/^[^。！？!?]{1,90}[？?]$/.test(text.trim());
+
+export function taskAnswer(content:unknown){
+  if(typeof content!=='string'||!content.trim()||content.length>10000)throw new Error('任务回答不完整');
+  if(isStructuredReply(content))throw new Error('任务回答格式无效');
+  return content.trim();
+}
+
 /** 工具集可以在技能核验后变化。每轮只接受本轮明确提供的函数，工具负责各自的数据校验与单次授权。 */
 export async function runTaskLoop(options:TaskOptions):Promise<string> {
   const controller=new AbortController();
   const {signal}=controller;
   const stop=()=>controller.abort(options.signal.reason);
+  const stopTask=()=>controller.abort();
   options.signal.throwIfAborted();
+  options.stopSignal?.throwIfAborted();
+  options.stopSignal?.addEventListener('abort',stopTask,{once:true});
   options.signal.addEventListener('abort',stop,{once:true});
   const timer=setTimeout(()=>controller.abort(new Error('任务已达两分钟，已停止后续调用')),120000);
   const stopped=new Promise<never>((_,reject)=>signal.addEventListener('abort',()=>reject(signal.reason),{once:true}));
@@ -47,19 +60,24 @@ export async function runTaskLoop(options:TaskOptions):Promise<string> {
       const available=round===4 || ids.size+retries===6 ? [] : options.tools();
       const registry=new Map(available.map(tool=>[tool.schema.function.name,tool]));
       if(registry.size!==available.length) throw new Error('工具登记冲突');
-      const tools=available.map(tool=>tool.schema);
-      if(JSON.stringify([messages,tools]).length>60000) throw new Error('任务内容过长，请减少服务或缩小范围');
+      let tools=available.map(tool=>tool.schema);
+      // 结果仍能放下时优先保留结果。此轮不再接收任何工具指令。
+      if(JSON.stringify([messages,tools]).length>60000){
+        if(!ids.size||JSON.stringify([messages,[]]).length>60000)throw new Error('任务内容过长，请减少服务或缩小范围');
+        tools=[];
+      }
+      if(ids.size)options.onStep?.('整理任务结果');
       const output=await wait(options.request({messages:messages.slice(),tools,signal})) as {content?:unknown;tool_calls?:unknown};
       signal.throwIfAborted();
       const calls=output?.tool_calls;
       if(calls==null || Array.isArray(calls)&&!calls.length){
-        if(typeof output?.content!=='string'|| !output.content.trim()||output.content.length>10000) throw new Error('任务回答不完整');
+        const answer=taskAnswer(output?.content);
         await wait(options.check());
-        if(round===0 && options.requireEvidence?.()){
-          messages.push({role:'user',content:'请先使用已提供的工具查证，再根据结果回答。确实缺少查询条件时只问一个澄清问题。'});
+        if(round===0 && !isClarification(answer) && options.requireEvidence?.()){
+          messages.push({role:'user',content:'当前没有查询依据。需要事实依据且条件齐全时才查证，缺少必要条件时只问一个澄清问题。'});
           continue;
         }
-        return output.content.trim();
+        return answer;
       }
       if(!tools.length || !Array.isArray(calls) || ids.size+retries+calls.length>6) throw new Error('任务已达工具上限');
       const actions=calls.map(raw=>{
@@ -88,6 +106,7 @@ export async function runTaskLoop(options:TaskOptions):Promise<string> {
     throw new Error('本次任务已到上限');
   } finally{
     options.signal.removeEventListener('abort',stop);
+    options.stopSignal?.removeEventListener('abort',stopTask);
     clearTimeout(timer);
   }
 }

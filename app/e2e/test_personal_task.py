@@ -113,6 +113,14 @@ def run(browser, width):
         send('刚才第一条心愿花了多少钱？')
         expect(chat.locator('.assistant').last).to_contain_text('52.99')
         assert len(model)==4
+        send('演示服务2能做什么？')
+        expect(chat.locator('.assistant').last).to_contain_text('查询时段')
+        send('那帮我查询演示服务2的开放时段')
+        expect(bottom).to_contain_text('开始任务')
+        expect(bottom).not_to_contain_text('帮我结合心愿选时间')
+        bottom.locator('[data-task-no]').click()
+        expect(chat).to_contain_text('已取消任务')
+        assert len(model)==4
         send('上个月我坚持打卡的习惯有哪些？')
         approve('开始任务')
         expect(bottom).to_contain_text('习惯打卡')

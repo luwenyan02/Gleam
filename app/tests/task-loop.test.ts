@@ -37,3 +37,16 @@ it('第五轮撤回工具',async()=>{
   expect(await runTaskLoop({...base,request})).toBe('结束');
   expect(request).toHaveBeenCalledTimes(5);
 });
+it('缺少条件时直接澄清，不强制多请求一轮',async()=>{
+  const request=vi.fn(async()=>({content:'请问要查哪个时间段？'}));
+  expect(await runTaskLoop({...base,request,requireEvidence:()=>true})).toContain('时间段');
+  expect(request).toHaveBeenCalledOnce();
+});
+it('工具结果可单独放入上下文时撤回大目录，保留最后一次总结机会',async()=>{
+  const request=vi.fn().mockResolvedValueOnce({tool_calls:[call('read')]})
+    .mockResolvedValueOnce({content:'已整理'});
+  const wide={...tools[0],schema:{type:'function',function:{name:'read',description:'字'.repeat(40000),parameters:{}}},
+    run:async()=>({value:'数据'.repeat(12000)})};
+  expect(await runTaskLoop({...base,tools:()=>[wide],request})).toBe('已整理');
+  expect(request.mock.calls[1][0].tools).toEqual([]);
+});

@@ -10,7 +10,7 @@
 
 ## 使用边界
 
-- 每次综合任务最多 5 轮、6 次工具调用、120 秒。网络中断或部分服务失败时展开已经取得的依据。单个服务可在剩余预算内重新核对并重试。切换模型、配置变化或原件改变时停止使用过期结果。
+- 每次综合任务最多 5 轮、6 次工具调用、120 秒。部分失败时先交付已查内容。临时网络或服务故障可在剩余预算内核对并重试本步一次。重新总结单独确认，不会再次调用工具。切换模型、配置变化或原件改变时停止使用过期结果。
 - 试算仅作用于当前结果。模型可以建议排查误匹配，原账金额、退款和报销仍由本机计算。生活片段关联原支出与账本净支出的口径不同。
 - 当前聊天页承接隔轮指代。清单与临时编号不跨会话复用。重新打开后须重查。模型给出的代办只是草稿，核对原件后才写入。当前聊天页面保留最近一次代办的撤销入口，刷新或重新打开后不保留。
 - 支持自定义 HTTPS MCP 工具，无需预装特定服务。请使用可信的只读服务。网页端受跨域规则约束。认证、服务兼容性和排查方法见[接入说明](ASSISTANT_TOOLS.md)。迁移前请读[备份范围](data-backup.md)。
@@ -20,6 +20,7 @@
 | 范围 | 可复现的检查 |
 | --- | --- |
 | 问题入口与多步规划 | [25 组入口](../app/tests/task-routing.test.ts)、[预算与取消](../app/tests/task-loop.test.ts)、[本机工具](../app/tests/task-data.test.ts)、[任务授权](../app/tests/task-agent.test.ts) |
+| MCP 能力与结果 | [目录问答](../app/tests/mcp-catalog.test.ts)、[可读明细](../app/tests/task-presentation.test.ts)、[离线介绍、部分结果和重新总结](../app/e2e/test_mcp_answers.py) |
 | 综合任务 | [本机心愿和两个同名外部工具](../app/e2e/test_personal_task.py)，含跨话题追问、拒绝回传、清单歧义、核对代办 |
 | 技能与服务 | [创建、提炼、回退和接入](../app/e2e/test_extensions.py)、[协议与参数校验](../app/tests/mcp-client.test.ts)、[设备位置](../app/tests/device-tools.test.ts) |
 | 个人资产 | [离线换机](../app/e2e/test_extension_backup.py)、[备份与快照](../app/tests/extension-assets.test.ts) |

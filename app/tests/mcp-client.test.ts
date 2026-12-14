@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { McpService } from '../src/core/extensionAssets';
 import {
-  assertMcpArgs, callMcpTool, discoverMcp, sameMcpDefinition, forgetMcpKey, hasMcpKey, normalizeMcpUrl, saveMcpKey
+  assertMcpArgs, callMcpTool, discoverMcp, sameMcpDefinition, forgetMcpKey, hasMcpKey, McpError, normalizeMcpUrl, saveMcpKey
 } from '../src/core/mcpClient';
 
 const schema = {
@@ -137,10 +137,74 @@ it('超时和取消不等待晚到的服务响应',async()=>{
   vi.useFakeTimers();
   stub(()=>new Promise(()=>{}));
   const a=new AbortController();
-  const stopped=expect(discoverMcp(service,undefined,a.signal)).rejects.toThrow();
+  const stopped=expect(discoverMcp(service,undefined,a.signal)).rejects.toMatchObject({name:'AbortError'});
   await vi.advanceTimersByTimeAsync(1);a.abort();await stopped;
-  const expired=expect(discoverMcp(service)).rejects.toThrow(/超时/);
-  await vi.advanceTimersByTimeAsync(60_000);await expired;
+  const expired=expect(discoverMcp(service)).rejects.toMatchObject({kind:'timeout',retryable:true,message:expect.stringContaining('超时')});
+  await Promise.all([expired,vi.advanceTimersByTimeAsync(60_000)]);
+});
+
+it('默认按协议错误处理，仅网络中断、超时和服务繁忙允许重试',async()=>{
+  expect(new McpError('响应异常')).toMatchObject({kind:'protocol',retryable:false});
+  stub(()=>{throw new TypeError(secret);});
+  await expect(discoverMcp(service)).rejects.toMatchObject({
+    kind:'network',retryable:true,message:expect.not.stringContaining(secret),
+  });
+  stub(()=>new Response(new ReadableStream({start(c){c.error(new Error(secret));}}),{headers:{'content-type':'application/json'}}));
+  await expect(discoverMcp(service)).rejects.toMatchObject({
+    kind:'network',retryable:true,message:expect.not.stringContaining(secret),
+  });
+  stub(()=>{throw new DOMException(secret,'TimeoutError');});
+  await expect(discoverMcp(service)).rejects.toMatchObject({
+    kind:'timeout',retryable:true,message:expect.not.stringContaining(secret),
+  });
+  for(const [status,kind] of [
+    [408,'busy'],[429,'busy'],[500,'busy'],[503,'busy'],[401,'auth'],[403,'auth'],[413,'limit'],[415,'protocol'],[307,'config'],
+  ] as const){
+    stub(()=>new Response(secret,{status,statusText:secret}));
+    await expect(discoverMcp(service)).rejects.toMatchObject({
+      kind,retryable:kind==='busy',message:expect.not.stringContaining(secret),
+    });
+  }
+});
+
+it('配置、凭据与参数问题在发出请求前分类，不触发重试',async()=>{
+  const config={kind:'config',retryable:false};
+  const auth={kind:'auth',retryable:false};
+  expect(()=>normalizeMcpUrl('http://example.invalid')).toThrow(expect.objectContaining(config));
+  expect(()=>assertMcpArgs(schema,{})).toThrow(expect.objectContaining({kind:'arguments',retryable:false}));
+  await expect(discoverMcp({...service,url:'http://example.invalid'})).rejects.toMatchObject(config);
+  await expect(discoverMcp(bearer,'\r\n'+secret)).rejects.toMatchObject(auth);
+  await expect(discoverMcp(bearer)).rejects.toMatchObject(auth);
+  await expect(callMcpTool({...service,enabled:false},tool.name,{})).rejects.toMatchObject(config);
+  await expect(callMcpTool(service,tool.name,{})).rejects.toMatchObject({kind:'arguments',retryable:false});
+  expect(post).not.toHaveBeenCalled();
+});
+
+it('区分远端参数问题、协议拒绝、空结果及超限，不回显错误正文或重放调用',async()=>{
+  for(const [kind,message] of [
+    ['arguments',{error:{code:-32602,message:secret}}],
+    ['protocol',{error:{code:-32000,message:secret}}],
+    ['arguments',{result:{isError:true,content:[{type:'text',text:secret}]}}],
+    ['empty',{result:{content:[]}}],
+    ['limit',{result:{content:[{type:'text',text:secret.repeat(1000)}]}}],
+  ] as const){
+    requests.length=0;
+    stub(({id,method})=>method==='tools/call'?Response.json({jsonrpc:'2.0',id,...message}):rpc(id,reply(method)));
+    await expect(callMcpTool(service,tool.name,{name:'大地'})).rejects.toMatchObject({
+      kind,retryable:false,message:expect.not.stringContaining(secret),
+    });
+    expect(requests.filter(r=>r.body.method==='tools/call')).toHaveLength(1);
+  }
+});
+
+it('非法编码与超大响应不误报为网络故障',async()=>{
+  const headers={'content-type':'application/json'};
+  stub(()=>new Response(Uint8Array.of(0xff),{headers}));
+  await expect(discoverMcp(service)).rejects.toMatchObject({kind:'protocol',retryable:false});
+  stub(()=>new Response('{}',{headers:{...headers,'content-length':'1048577'}}));
+  await expect(discoverMcp(service)).rejects.toMatchObject({kind:'limit',retryable:false});
+  stub(()=>new Response('x'.repeat(1048577),{headers}));
+  await expect(discoverMcp(service)).rejects.toMatchObject({kind:'limit',retryable:false});
 });
 
 it('同一工具的参数显示顺序变化不影响核验，类型或含义变化时拒绝',async()=>{

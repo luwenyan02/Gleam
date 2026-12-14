@@ -7,6 +7,7 @@
 **长期产品原则**　用户创建、配置、积累和培养的内容属于个人资产。每次新增功能需明确如何备份、恢复、迁移，区分可重建的计算、用户保留的选择、需重新获得的权限。
 
 - **聊天与任务**　普通文字聊天保留旧的清单、查账、联网及记忆路径。在 `lifeChat.ts` 识别组合目标，也可手动指定技能或综合任务。`taskAgent.ts` 按需加载技能，`taskLoop.ts` 限制轮数、工具预算、超时和重复请求。`taskData.ts` 复用本机查询与证据投影，模型不能执行 SQL 或直接写库。`taskHistory.ts` 使用当前会话中的结果顺序、原件复验和分组选择承接追问。
+- **MCP 能力与重试**　`mcpCatalog.ts` 根据已核验的本机目录回答能力问题，不请求模型或服务。`taskPresentation.ts` 整理结构化明细。`taskSummary.ts` 仅用本页已同意的结果重新总结，发送前重新核对。部分结果、授权和重试入口不写入会话或备份，无需变更数据库。
 - **个人资产**　技能、服务与工具绑定在 `life.extensions`，经 `extensionRepo.ts` 保存。只读 HTTPS MCP 客户端支持服务发现、分页、定义复核、独立凭据和用户逐次授权。迁移规则详见[数据备份](data-backup.md)，接入边界见[工具说明](ASSISTANT_TOOLS.md)。
 - **核对与代办**　`ledgerRecheck.ts` 管理排除及恢复试算，按原账口径联动退款和报销。`actionProposal.ts` 仅解析可编辑候选，`assistantActionRepo.ts` 在本机复验、提交和撤销。安排保存在 `life.assistantPlans`。刷新或关掉聊天页会释放临时证据、试算和撤销凭据。
 - **生活洞察**　`lifeInsightRepo.ts` 和 `lifeInsights.ts` 从可见原件生成本机提示。支出变化仅比较可见片段关联的原支出，不能替代账本净支出报表。隐藏、忽略、关闭和展示偏好随备份迁移。

@@ -7,8 +7,11 @@ import type {TaskAnswer} from '../../core/repo/taskAgent';
 import {recordGroups} from '../../core/repo/lifeBrowse';
 import {recheckIntent} from '../../core/repo/ledgerRecheck';
 import {chooseTaskGroup} from './taskPanel';
+import {readableResult} from '../../core/taskPresentation';
 import {esc} from '../../core/esc';
 
+// 目录问答会切换话题。之后的“那帮我…”不应把更早的私人问题交给模型。
+export const catalogQuestions=new WeakSet<LifeChatMessage>();
 export const taskEvidence=new WeakMap<LifeChatMessage,TaskAnswer>();
 
 type PointerTarget = {previous:LifeReview;request:LifeRequest}|{previousGoal:string;verify:()=>Promise<void>};
@@ -69,6 +72,7 @@ export function previousGoal(history:LifeChatMessage[]){
   const text=history.at(-1)?.content.trim();
   if(!text||text.length>140||!/^(?:那|再|刚才|上面|之前|接着|继续|基于|按[刚这上]|换成|如果改|其中|这[些个几]|它们)/.test(text))return;
   for(let i=history.length-2;i>0;i--){
+    if(catalogQuestions.has(history[i]))return;
     if(taskEvidence.has(history[i])&&history[i-1].role==='user')return history[i-1].content;
   }
 }
@@ -99,10 +103,16 @@ export function receipt(message:LifeChatMessage,index:number,disabled:boolean){
   const task=taskEvidence.get(message);
   if(!task)return '';
   const off=disabled?'disabled':'';
-  const items=task.sources.map(s=>`<b>${esc(s.label)}</b><pre>${esc(s.text)}</pre>`).join('');
+  const source=(label:string,text:string)=>`<b>${esc(label)}</b><pre>${esc(text)}</pre>`;
+  const items=task.sources.map(s=>source(s.label,s.text)).join('');
+  const preview=task.showResults?task.sources.slice(0,3).map(s=>source(s.label,readableResult(s.text,220))).join(''):'';
+  const steps=task.steps.filter(step=>!step.startsWith('已查 · ')).join(' → ');
   return `<section class="task-receipt" data-task-receipt><details>
     <summary>${esc(task.skill??'综合任务')} · 查看过程与依据</summary>
-    <p>${esc(task.steps.join(' → ')||'没有取得工具结果')}</p>${items}</details>
+    ${steps?`<p>${esc(steps)}</p>`:''}${items}</details>
+    ${preview?`<div class="task-preview">${preview}${task.sources.length>3?'<small>展开查看其余结果</small>':''}</div>
+    <small>查询明细仅在本页保留，刷新前可复制答复和明细。</small>`:''}
+    ${task.retrySummary?`<button class="btn primary" ${off} data-task-retry="${index}">重新总结</button>`:''}
     ${task.place?`<button class="chip" ${off} data-task-nav="${index}">导航 · ${esc(task.place)}</button>`:''}
     <button class="chip" ${off} data-task-plan="${index}">${task.proposal?'核对代办':'存为安排'}</button>
     <button class="chip" ${off} data-task-recipe="${index}">存为技能</button>

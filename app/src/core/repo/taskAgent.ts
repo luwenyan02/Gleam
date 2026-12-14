@@ -2,7 +2,9 @@ import {parseActionProposal,proposalSchema,type ActionProposal} from '../actionP
 import type { ExtensionAssets,PersonalSkill,SkillBinding } from '../extensionAssets';
 import { noSend } from '../ledgerPlan';
 import { assertMcpArgs,callMcpTool,hasMcpKey,McpError } from '../mcpClient';
-import { runTaskLoop,type TaskTool,type TaskArgs } from '../taskLoop';
+import { summaryGuide,summaryRetry,taskFailure,type ApprovedResult } from './taskSummary';
+import { readableResult } from '../taskPresentation';
+import { isClarification,runTaskLoop,type TaskTool,type TaskArgs } from '../taskLoop';
 import type { ToolRequest } from '../agentHarness';
 import { requestAiChat,requestToolTurn,ToolSupportError } from './aiRepo';
 import { getExtensions } from './extensionRepo';
@@ -16,16 +18,18 @@ export interface ReviewRequest {
 interface Origin {place:string;lat?:number;lng?:number}
 interface Options {
   question:string;today:string;destination:Destination;signal:AbortSignal;assets:ExtensionAssets;
-  skillId?:string;previous?:string;verifyPrevious?:()=>Promise<void>;
+  stopSignal?:AbortSignal;skillId?:string;previous?:string;verifyPrevious?:()=>Promise<void>;
   check:()=>Promise<void>;onStep?:(step:string)=>void;
   confirm:(info:ReviewRequest,signal:AbortSignal)=>Promise<'yes'|'no'|false>;
   origin:(signal:AbortSignal)=>Promise<Origin|false>;
 }
 export interface TaskAnswer {
   reply:string;steps:string[];sources:{label:string;text:string}[];records:TaskData[];
+  showResults?:boolean;retrySummary?:(signal:AbortSignal)=>Promise<string|undefined>;
   skill?:string;place?:string;proposal?:ActionProposal;bindings?:SkillBinding[];cancelled?:boolean;
 }
 const guidance=[
+  summaryGuide,
   '你是拾光的个人助手。只为当前用户目标做事，根据已有结果选择下一步、比较并核对缺口。先用适用的个人技能，没有技能也能直接选工具。previous 是用户选择继续的旧问题或对象，只用于理解本次目标，重新核对记录。没有工具结果时不得声称已查到、无记录或没有权限。用户要求在拾光中保存时只可用 prepare_action 准备草稿。',
   '拾光工具查本机数据。query_life 按来源查日记、心愿、记忆，列清单用 browse，明确关联账单才用 linked 且 sources 加上 ledger。无指定时间 from 用 all、to 用今天，浏览时 terms 可为空。query_habits 查各项习惯打卡。query_records 用具体主题及近义词查活动、打卡、日期与开支。query_ledger 可多组查账，分组比较。按组使用 analysis=detail 核对逐笔信息或 audit 复核可能的误匹配，其他组用 summary。有 omitted 时解释缺口。先找出未知活动再查费用。',
   '金额字段 Fen 为整数分，展示元。优先采用本地核算值。明确关联与同日线索分开。账单笔数、提及和参与次数不能互相代替。隐去内部编号。说明覆盖范围，结果裁剪时不得推算总量。没有查到与没有发生不同。不得要求导出已有记录。',
@@ -57,11 +61,16 @@ function taskTransport(destination:Destination){
       catch(e){if(!(e instanceof ToolSupportError)) throw e;native=false;}
     }
     const system='严格输出一个 JSON 对象。调用工具时输出 {"name":"工具名","args":{}}，结束时输出 {"answer":"中文答复"}。无工具时必须结束。';
-    const raw=await requestAiChat({expectedDestination:destination,signal:input.signal,privateContent:true,
+    const raw=await requestAiChat({expectedDestination:destination,signal:input.signal,privateContent:true,requireComplete:true,
       messages:[{role:'system',content:system},{role:'user',content:JSON.stringify({messages:input.messages,tools:input.tools})}]});
     const text=raw.trim().replace(/^```(?:json)?\s*([\s\S]*?)\s*```$/i,'$1');
     let obj;
-    try{obj=JSON.parse(text);}catch{throw new Error('模型未按任务格式返回结果，未执行不明确的操作');}
+    try{obj=JSON.parse(text);}catch{
+      // 已有工具回合时兼容直接给出的文字总结。自由文字永远不能触发工具。
+      const last=input.messages.at(-1) as {role?:string}|undefined;
+      if(last?.role==='tool' && !/^[{\[]/.test(text))return {content:raw};
+      throw new Error('模型未按任务格式返回结果，未执行不明确的操作');
+    }
     if(obj && typeof obj.answer==='string' && Object.keys(obj).length===1)return {content:obj.answer};
     if(!obj || typeof obj.name!=='string'||!obj.args||Object.keys(obj).length!==2)throw new Error('模型未返回有效任务计划');
     return {tool_calls:[{id:'step'+ ++index,type:'function',function:{name:obj.name,arguments:JSON.stringify(obj.args)}}]};
@@ -72,17 +81,19 @@ export async function runPersonalTask(opts:Options):Promise<TaskAnswer> {
   const {assets,question,skillId,destination,today,signal}=opts;
   if(noSend.test(question.replace(/\s/g,''))) throw new Error('这次只在本机查看，未向模型发送任务。');
   const result:TaskAnswer={reply:'',steps:[],sources:[],records:[]};
+  const approved:ApprovedResult[]=[];
+  const gaps=new Set<string>();
   const target=destination.model+' · '+destination.baseUrl;
   const skills=assets.skills.filter(s=>s.enabled && (!skillId||s.id===skillId));
   if(skillId&&!skills.length)throw new Error('指定技能已停用或移除，请重新选择');
   const services=assets.services.flatMap(s=>s.verified&&s.enabled?s.tools.filter(t=>t.enabled).map(t=>({s,t})):[]);
   const lookup=JSON.stringify(assets);
-  const check=async()=>{
-    await guard(destination,signal,opts.check);
+  const check=async(active:AbortSignal=signal)=>{
+    await guard(destination,active,opts.check);
     if(JSON.stringify(await getExtensions())!==lookup)throw new Error('技能或服务配置已变化，任务已停止');
     await opts.verifyPrevious?.();
-    for(const item of result.records)await item.verify(signal);
-    signal.throwIfAborted();
+    for(const item of result.records)await item.verify(active);
+    active.throwIfAborted();
   };
   const confirm=async(info:ReviewRequest,s:AbortSignal)=>{
     s.throwIfAborted();
@@ -124,10 +135,12 @@ export async function runPersonalTask(opts:Options):Promise<TaskAnswer> {
       result.steps.push('已查 · '+record.label);
       result.sources.push({label:record.label,text:record.local});
       const content=JSON.stringify(record.payload);
-      if(content.length>28000)return {stop:'本机结果较多，先展示核对结果。请缩小范围后再分析。'};
+      if(content.length>28000){result.showResults=true;return {stop:'本机结果较多，先展示核对结果。请缩小范围后再分析。'};}
       if(!await confirm({title:record.label+' · 交给模型分析？',target,content,description:record.local.slice(0,280)+'\n本次只向模型发送下方结果。',accept:'同意并继续',decline:'只看本机'},s)){
+        result.showResults=true;
         return {stop:'已保留本机结果，没有发送这组数据。'};
       }
+      approved.push({source:record.label,content:record.payload});
       return {value:record.payload};
     }}));
   const declined=new Set<number>();
@@ -135,46 +148,57 @@ export async function runPersonalTask(opts:Options):Promise<TaskAnswer> {
     async run(args,active,reserveRetry){
       if(declined.has(i))return {value:{error:'该工具已被拒绝'}};
       if(!allowed(services[i]))throw new Error('该工具不在所选技能的范围内');
+      const label=s.name+' · '+t.name;
+      const missing=(reason:string)=>{
+        const gap=label+'（'+reason+'）';
+        gaps.add(gap);
+        result.steps.push('未完成 · '+gap);
+        return {value:{error:reason+'。本次没有取得结果。'}};
+      };
       let params:TaskArgs;
       try{
         params=replaceOrigin(args,origin) as TaskArgs;
         assertMcpArgs(t.inputSchema,params);
-      }catch{return {value:{error:'参数不合要求，请使用工具定义中的字段或改用手动输入'}};}
-      const label=s.name+' · '+t.name;
+      }catch{return missing('参数不合要求，请核对查询条件');}
       if(s.auth!=='none'&&!await hasMcpKey(s).catch(()=>false)){
-        result.steps.push('需要补齐密钥 · '+label);
-        return {value:{error:'缺少服务凭据，请在能力扩展中配置'}};
+        declined.add(i);
+        return missing('缺少密钥，请在能力扩展中配置');
       }
       if(!await confirm({title:'向外部服务查询？',description:'请确认这是只读查询。地址、位置等信息将离开设备，不要授权第三方执行写入、预约或付款。',target:label+'\n'+s.url,
         content:JSON.stringify(params,null,2),accept:'仅本次调用',decline:'跳过服务'},active)){
-        declined.add(i);result.steps.push('已跳过 · '+label);return {value:{error:'用户拒绝调用，不可再次尝试'}};
+        declined.add(i);return missing('已跳过，不再调用');
       }
       let text:string;
       for(let attempt=0;;attempt++){
         try{text=await callMcpTool(s,t.name,params,active,check);break;}
         catch(error){
           active.throwIfAborted();await check();
-          const reason=error instanceof McpError?error.message:'连接失败，未取得结果';
-          const retry=attempt===0 && !/定义已变化|认证失败|授权已变化/.test(reason) && reserveRetry() &&
+          const transient=error instanceof McpError && error.retryable;
+          const reason=error instanceof McpError?error.message:'服务查询异常';
+          const retry=attempt===0 && transient && reserveRetry() &&
             await confirm({title:'要单独重试这一步吗？',description:reason+'。重试仅限当前工具和以下参数。',
               target:label+'\n'+s.url,content:JSON.stringify(params,null,2),accept:'重试本步',decline:'跳过服务'},active);
           if(!retry){
             declined.add(i);
-            result.steps.push('未完成 · '+label+'（'+reason+'）');
-            return {value:{error:reason+'。本次跳过，不能假定已有结果。'}};
+            return missing(reason);
           }
         }
       }
       active.throwIfAborted();
       result.steps.push('已查 · '+label);
-      result.sources.push({label,text});
+      result.sources.push({label,text:readableResult(text)});
       const bindings=result.bindings??=[];
       if(!bindings.some(b=>b.serviceId===s.id&&b.toolName===t.name))
         bindings.push(skill?.bindings.find(b=>b.serviceId===s.id&&b.toolName===t.name)??{serviceId:s.id,toolName:t.name});
-      const snippet=text.slice(0,6000);
-      if(!await confirm({title:'使用这份服务结果？',target,description:label+' 返回了以下资料。'+(snippet.length<text.length?'仅发送开头的部分结果。':'')+'请核对个人信息。',content:snippet,accept:'交给模型',decline:'只看结果'},active))
-        return {stop:'已收到服务结果，仅保留在本机，未回传给模型。'};
-      return {value:{source:label,content:snippet,partial:text.length>snippet.length}};
+      const partial=text.length>6000;
+      const snippet=partial?readableResult(text,6000):text;
+      if(!await confirm({title:'使用这份服务结果？',target,description:label+' 返回了以下资料。'+(partial?'结果较长，仅发送以下节选。':'')+'请核对个人信息。',content:snippet,accept:'交给模型',decline:'只看结果'},active)){
+        result.showResults=true;
+        return {stop:'已收到服务结果，仅供本页查看，未回传给模型。'};
+      }
+      const value={source:label,content:snippet,partial};
+      approved.push(value);
+      return {value};
     }}));
   const originTool:TaskTool={schema:schema('get_origin','由用户决定是否提供本次出发地。返回位置代号。'),label:'选择出发地',
     async run(args,s){
@@ -206,23 +230,36 @@ export async function runPersonalTask(opts:Options):Promise<TaskAnswer> {
       return {stop:'代办草稿已准备好。请核对内容和关联原件，确认后才会保存。'};
     }};
   const request=taskTransport(destination);
+  const withGaps=(text:string)=>gaps.size?text+'\n\n未完成的查询 · '+[...gaps].join('、'):text;
   try{
-    result.reply=await runTaskLoop({signal,check,request,onStep:opts.onStep,requireEvidence:()=>!result.sources.length&&!result.steps.length&&!result.place,
+    result.reply=await runTaskLoop({signal,stopSignal:opts.stopSignal,check,request,onStep:opts.onStep,requireEvidence:()=>!result.sources.length&&!result.steps.length&&!result.place,
       messages:[{role:'system',content:guidance},{role:'user',content:JSON.stringify(details)}],
       tools:()=>[...locals,...(!skill&&skills.length?[skillTool]:[]),...external.filter((_,i)=>allowed(services[i])),originTool,navigation,prepareAction]});
   }catch(e){
     signal.throwIfAborted();
-    if(e instanceof DOMException && e.name==='AbortError')return {...result,cancelled:true};
-    if(!result.sources.length)throw e;
+    const stopped=opts.stopSignal?.aborted;
+    const cancelled=stopped||e instanceof DOMException && e.name==='AbortError';
+    if(cancelled&&!result.sources.length)return {...result,cancelled:true};
     await check();
-    result.reply='后续步骤未完成。已保留核对过的结果，可展开查看。';
+    const reason=cancelled?'已停止后续步骤。':taskFailure(e);
+    if(!result.sources.length&&!gaps.size)throw new Error(reason);
+    result.showResults=!!result.sources.length;
+    result.reply=withGaps(result.sources.length?'已取得 '+result.sources.length+' 份结果。'+reason:reason+'本次没有取得可核实的结果。');
+    if((stopped||!cancelled) && approved.length===result.sources.length){
+      const retry=summaryRetry({question,results:approved,destination,confirm:opts.confirm,check});
+      if(retry)result.retrySummary=async active=>{
+        const answer=await retry(active);
+        return answer?withGaps(answer):undefined;
+      };
+    }
+    return result;
   }
   await check();
   if(!result.sources.length && !result.place && !result.proposal){
-    const reason=result.steps.filter(s=>/^(已跳过|未完成|需要补齐)/.test(s)).join('、');
-    if(reason)result.reply=reason+'。本次没有取得可核实的查询结果。';
-    else if(!result.reply.includes('未使用此技能') && !/^[^。！？!?]{1,90}[？?]$/.test(result.reply))
+    if(gaps.size)result.reply='本次没有取得可核实的查询结果。';
+    else if(!result.reply.includes('未使用此技能') && !isClarification(result.reply))
       result.reply='这次没有取得可核实的结果。请指定想查的来源或时间范围，或在「任务」里选择技能。';
   }
+  result.reply=withGaps(result.reply);
   return result;
 }
