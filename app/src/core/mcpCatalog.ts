@@ -4,6 +4,25 @@ import { isObject } from './mcpSchema';
 const compact = (text: string) => text.normalize('NFKC').toLowerCase().replace(/[\s\u200b-\u200f\ufeff]/gu, '');
 const settings = '可在「AI 设置 → 能力扩展 → MCP 服务」查看完整目录和勾选状态。';
 
+// 用保存的服务名或明确的 MCP 指代判断配置问题。整句匹配，避免截走实际查询和添加请求。
+function setupIntent(text: string) {
+  if (!text.includes('mcp')) return;
+  const question = text.replace(/[?!.。]+$/, '');
+  if (/^(?:(?:did|have)i(?:already)?(?:add|added|connect|connected|configure|configured|setup)|doi(?:already)?have)(?:any|an?|the|my)?mcp(?:servers?|services?)?(?:configured|connected|setup)?$/.test(question)) return 'status';
+  const prompt = question.replace(/^(?:请问|麻烦|请)?(?:帮我|给我)?(?:看一?看|看下|看一下|查看|查一?查|查询|查下|查一下|确认一下|确认|检查一下|检查|核对一下|核对)/, '');
+  const body = prompt.replace(/^(?:请问)?(?:现在|目前|当前)?(?:我这边|我|本机|拾光)?(?:现在|目前|当前)?/, '')
+    .replace(/的?(?:这个|该|这项)?(?:mcp)+(?:服务(?:器)?|扩展|工具)?/, 'mcp')
+    .replace(/添加|加上|加|配置|设置|接入|接上|连接|连上|绑定|安装|开启|启用/g, '配');
+  if (/^mcp的?配?状态(?:如何|怎么样)?$/.test(body)) return 'status';
+  if (/^(?:已?配了?|有)?(?:几个|多少个?|几项)mcp了?$/.test(body)) return 'status';
+  if (prompt!==question && /^(?:已经?)?配(?:好|过|了)?mcp$/.test(body)) return 'status';
+  if (!/吗|么|没|呢|嘛|是否|是不是/.test(body) && !text.endsWith('?')) return;
+  const main = body.replace(/(?:吗|么|没有|没|呢|嘛)$/, '')
+    .replace(/是否|有没有|有没|已经|已|是不是|成功|好|过|了/g, '');
+  if (/^(?:有?配|有)?mcp(?:有?配|有|能用|可用)?$/.test(main)) return 'status';
+  if (/^有?配[\p{L}\p{N}_-]{1,48}mcp$/u.test(main) && !/哪些|什么|哪几|哪种/.test(main)) return 'unknown';
+}
+
 // 区分询问能力与要求实际查资料。目录只提供说明，不是授权入口。
 function asksAboutTools(text: string) {
   if (!/mcp|(?:这个|这项|该|接入的?|已连接的?|已添加的?|已配置的?|扩展)(?:服务|工具)/.test(text)) return false;
@@ -54,6 +73,19 @@ function serviceName(s: McpService) {
   return label(s.name,48) || '名称已隐藏的服务';
 }
 
+function setupStatus(services: McpService[], scoped: boolean) {
+  const lines = [scoped ? '你问到的 MCP 服务已添加。' : '本机已添加 '+services.length+' 项 MCP 服务。'];
+  for (const s of services.slice(0,8)) {
+    const selected = s.tools.filter(t=>t.enabled).length;
+    const state = !s.enabled ? '已暂停' : !s.verified ? '目录尚未核验，请先测试连接'
+      : !s.tools.length ? '没有已保存的兼容工具' : !selected ? '目录已核验，尚未勾选工具'
+      : '已启用，已勾选 '+selected+' 个工具';
+    lines.push('- **'+serviceName(s)+'**　'+state+'。');
+  }
+  if (services.length>8) lines.push('还有 '+(services.length-8)+' 项未展开。');
+  return lines.join('\n')+'\n\n本次只查看了本机配置，未测试实时连接。';
+}
+
 function overview(s: McpService, limit: number) {
   const title = '**'+serviceName(s)+'**';
   if (!s.enabled) return title+' 已暂停。';
@@ -87,12 +119,16 @@ export function describeMcpCatalog(question: string, assets: ExtensionAssets): s
     selected.add(key);
     subject = subject.replaceAll(key,'\0');
   }
-  if (!asksAboutTools(subject.replaceAll('\0','mcp'))) return;
+  const normalized = subject.replaceAll('\0','mcp');
+  const status = setupIntent(normalized);
+  if (!status && !asksAboutTools(normalized)) return;
   const matches = assets.services.filter(s => selected.has(compact(s.name)));
   const intro = '以下根据本机已保存的工具目录整理，未调用外部服务。';
   if (!assets.services.length) return '本机还没有添加 MCP 服务。请在「AI 设置 → 能力扩展 → MCP 服务」添加并核验。';
   const services = matches.length ? matches : assets.services;
   if (matches.length>selected.size) return '有同名服务，请先在「能力扩展」中改成不同的名称，再指定一项。';
+  if (status==='unknown' && !matches.length) return '本机没有找到同名 MCP 服务。'+settings;
+  if (status && (matches.length || services.length===1 || !/这个|这项|该服务|该工具/.test(text))) return setupStatus(services, matches.length>0);
   if (!matches.length) {
     const prefix = text.split('mcp')[0];
     const unknown = text.includes('mcp') && prefix && !/(?:这|这些|该|这个|这个新|当前|有|的|哪些|什么|工具|介绍|看看|介绍一下|列出|添加了?|接入了?|支持|服务|配置了?|连接了?|可用|全部|所有|this|my|these|the|a|list|show|can|available|connected|configured|installed)$/.test(prefix);
@@ -101,7 +137,7 @@ export function describeMcpCatalog(question: string, assets: ExtensionAssets): s
       return '请指定要了解的 MCP 服务。本机已添加'+options+(services.length>6 ? '等' : '')+'。';
     }
   }
-  const limit = services.length===1 ? 6 : 2;
+  const limit = services.length===1 ? 8 : 2;
   const lines = [intro,...services.slice(0,4).map(s=>overview(s,limit))];
   if (services.length>4) lines.push('还有 '+(services.length-4)+' 项服务未展开。');
   lines.push(settings);

@@ -110,3 +110,51 @@ it('中文用途足够明确时示例可以直接按自然语言填写，不要�
   expect(example).toContain('〈港口〉');
   expect(example).not.toContain('tide_lookup');
 });
+
+it('核对是否已添加服务时直接给出本机状态和实际勾选数，无需任何模型',()=>{
+  const seven={...station,tools:[...Array.from({length:7},(_,i)=>({...tool,name:'lookup_'+i})),station.tools[1]]};
+  for(const q of ['帮我看看我添加了mcp服务吗？','我添加 MCP 服务了吗','帮我查一下我有没有接入 MCP？',
+    '我已经配置了ＭＣＰ吗？','我有添加过MCP服务吗？','查查我的 MCP 配置状态','MCP 服务加上了没？',
+    '我的MCP配好了吗','我是否已经添加了 MCP 服务？','我有 MCP 吗？','看看我接入了几个 MCP 服务',
+    '我配置的 MCP 启用了吗','我的MCP服务连接成功了吗？','帮我看看我添加的 MCP 服务',
+    'Did I add an MCP server?', 'Do I have any MCP servers configured?']){
+    const answer=describe(q,seven);
+    expect(answer,q).toContain('已添加');
+    expect(answer,q).toContain('潮汐站');
+    expect(answer,q).toContain('7 个工具');
+    expect(answer,q).toContain('未测试');
+    expect(answer,q).not.toMatch(/PRIVATE|private.invalid|lookup_|已连接成功|在线可用|可以问/);
+  }
+});
+
+it('状态区分保存、暂停、待核验、未勾选，指名查询只回答对应服务',()=>{
+  expect(describe('帮我看看我添加了mcp服务吗？')).toContain('还没有添加');
+  const paused={...other,enabled:false};
+  const all=describe('我有没有配置 MCP 服务？',station,paused)!;
+  expect(all).toContain('2 项');
+  expect(all).toContain('潮汐站');
+  expect(all).toContain('已暂停');
+  expect(describe('我添加了潮汐站 MCP 吗？',station,paused)).not.toContain('Rain Watch');
+  expect(describe('Rain Watch MCP 启用了吗？',station,paused)).toContain('已暂停');
+  expect(describe('潮汐站接入了吗？',{...station,verified:false})).toContain('未核验');
+  expect(describe('MCP服务配置好了吗？',{...station,tools:[]})).toContain('没有');
+  expect(describe('我接入了 MCP 吗？',{...station,tools:[station.tools[1]]})).toContain('未勾选');
+  expect(describe('我添加了远山 MCP 服务吗？',station)).toContain('没有找到同名');
+});
+
+it('接入状态不会覆盖教程、执行请求或能力说明',()=>{
+  for(const q of ['帮我添加 MCP 服务','你能帮我添加 MCP 吗？','MCP服务怎么配置？','如何查看 MCP 服务是否已添加？',
+    '我添加了 MCP 服务，帮我查一下明天的天气','我接入的 MCP 有今天的潮汐表吗？',
+    '帮我用刚添加的 MCP 服务查航班','帮我看看潮汐站有船票吗？','帮我测试一下 MCP 服务的连接',
+    '翻译一下“我添加了 MCP 吗？”','我有没有添加日记？','我有 MCP 服务的 API 密钥吗？']){
+    expect(describe(q,station),q).toBeUndefined();
+  }
+  expect(describe('我加了潮汐站 MCP，它能给我干啥？',station)).toContain('查询港口潮汐');
+});
+
+it('一个服务的常用小目录可以直接看到七项用途，示例仍然限量',()=>{
+  const tools=Array.from({length:7},(_,i)=>({...tool,name:'info_'+i,description:'查阅第'+i+'类资料'}));
+  const answer=describe('帮我看看这个MCP能给我干啥',{...station,tools})!;
+  for (const item of tools) expect(answer).toContain(item.description);
+  expect(answer.match(/可以问/g)).toHaveLength(2);
+});

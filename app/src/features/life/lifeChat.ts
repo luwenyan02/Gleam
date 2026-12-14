@@ -819,7 +819,12 @@ function renderChat(host: HTMLElement, launch: Launch): void {
         if(queryReview)queryEvidence.set(answer,queryReview);
         if(lifeReview)lifeEvidence.set(answer,lifeReview);
         if(result.steps.length||result.sources.length||result.skill||result.place)taskEvidence.set(answer,result);
-        draft.chatReply=undefined;cancelledTurns.clear();status('');render();
+        // 重试旧草稿时，本机回答不经过流式回复订阅，须同时清理旧失败提示与中断片段。
+        draft.chatReply=undefined;
+        failedMessageIndex=undefined;
+        failedRegenerate=false;
+        streamedReply='';
+        cancelledTurns.clear();status('');render();
         try{await persist();}catch{status('回复暂存在本次运行中，未能保存。');}
       };
       // 能力问题只读本机目录，无需模型配置、联网或授权调用。先于历史回指和任务规划处理。
