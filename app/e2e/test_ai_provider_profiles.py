@@ -35,14 +35,17 @@ def run(page, width):
     errors, unexpected, requests = [], [], []
     page.on('pageerror', lambda error: errors.append(str(error)))
     origin = urlsplit(URL).netloc
-    reject = False
+    mock_error = None
 
     def network(route):
         if urlsplit(route.request.url).netloc == origin:
             route.continue_()
         elif route.request.url.startswith('https://fixture-'):
             requests.append((route.request.url, route.request.post_data_json, route.request.headers.get('authorization')))
-            route.fulfill(status=401 if reject else 200, json={'choices': [{'message': {'content': 'OK'}}]})
+            if mock_error:
+                route.fulfill(status=mock_error[0], json=mock_error[1])
+            else:
+                route.fulfill(status=200, json={'choices': [{'message': {'content': 'OK'}}]})
         else:
             unexpected.append(route.request.url); route.abort()
 
@@ -73,11 +76,30 @@ def run(page, width):
     configure(page, 'https://fixture-bailian-new.invalid/v1', 'fixture-bailian-new-model', 'fixture-bailian-new-private-key')
     page.locator('[data-act="ai-test"]').click()
     expect(page.locator('#ai-provider')).to_be_enabled()
-    reject = True
+    mock_error = (401, {'error': {'code': 'invalid_api_key', 'message': 'echoed fixture-rejected-private-key'}})
     configure(page, 'https://fixture-rejected.invalid/v1', 'fixture-rejected-model', 'fixture-rejected-private-key')
     page.locator('[data-act="ai-test"]').click()
-    expect(page.locator('#toast')).to_contain_text('配置不可用')
+    expect(page.locator('#toast')).to_contain_text('API Key 无效')
+    expect(page.locator('#toast')).to_contain_text('401')
+    expect(page.locator('#toast')).not_to_contain_text('fixture-rejected-private-key')
     expect(page.locator('#ai-provider')).to_be_enabled()
+    if width == 360:
+        for status, payload, expected_words in (
+            (403, {'error': {'code': 'AllocationQuota.FreeTierOnly', 'message': 'echoed fixture-rejected-private-key'}}, ('403', '免费额度', '用完即停')),
+            (403, {'error': {'code': 'Model.AccessDenied', 'message': 'echoed fixture-rejected-private-key'}}, ('403', '无权调用')),
+            (404, {'error': {'code': 'model_not_found', 'message': 'echoed fixture-rejected-private-key'}}, ('404', '模型')),
+            (400, {'error': {'code': 'unsupported_parameter', 'message': 'echoed fixture-rejected-private-key'}}, ('400', '参数')),
+            (429, {'error': {'code': 'rate_limit_exceeded', 'message': 'echoed fixture-rejected-private-key'}}, ('429', '限流')),
+        ):
+            mock_error = (status, payload)
+            page.locator('[data-act="ai-test"]').click()
+            for word in expected_words:
+                expect(page.locator('#toast')).to_contain_text(word)
+            expect(page.locator('#toast')).not_to_contain_text('fixture-rejected-private-key')
+            expect(page.locator('#ai-provider')).to_be_enabled()
+        toast_box = page.locator('#toast').bounding_box()
+        assert toast_box and toast_box['x'] >= 0 and toast_box['x'] + toast_box['width'] <= width, toast_box
+    mock_error = None
     choose(page, 'openai', 'OpenAI'); choose(page, 'dashscope', '阿里百炼')
     expect(page.locator('#ai-base')).to_have_value('https://fixture-bailian-new.invalid/v1')
     expect(page.locator('#ai-model-pick')).to_have_text('fixture-bailian-new-model')

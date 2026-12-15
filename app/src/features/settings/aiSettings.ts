@@ -37,7 +37,7 @@ async function aiAction(el: HTMLElement, operation: () => Promise<void>, forgett
     if (failedSettingWrites.size) throw new Error('AI 配置保存失败，请重新填写后重试');
     await waitForAiKeyWrites(); await operation();
   }
-  catch (error) { showToast(error instanceof Error ? error.message : 'AI 配置操作失败，请重试'); }
+  catch (error) { showToast(error instanceof Error ? error.message : 'AI 配置操作失败，请重试', 3600); }
   finally { aiActionPending = false; void refresh(); }
 }
 
