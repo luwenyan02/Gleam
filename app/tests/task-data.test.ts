@@ -1,5 +1,5 @@
 import 'fake-indexeddb/auto';
-import {it,expect,beforeEach,vi} from 'vitest';
+import {it,expect,beforeEach,afterEach,vi} from 'vitest';
 import {db} from '../src/core/db';
 import {setSetting} from '../src/core/repo/settingsRepo';
 import {readTaskData} from '../src/core/repo/taskData';
@@ -11,11 +11,14 @@ const dest={model:'m',baseUrl:'https://example.invalid'};
 const q={today,question:'想看看我的心愿清单和生活数据',context:[]};
 const read=(name:string,args:object)=>readTaskData(name,args,q,dest,new AbortController().signal);
 beforeEach(async()=>{
+  // 记录创建时间取系统时钟；固定到 today 当天中午，避免跨日后新记录落在查询截止日之外。
+  vi.useFakeTimers({toFake:['Date']});vi.setSystemTime(+new Date(today+'T12:00:00'));
   await db.delete();await db.open();await setSetting('ai.baseUrl',dest.baseUrl);await setSetting('ai.model',dest.model);
   const stamp={createdAt:1,updatedAt:1};
   await db.habits.add({name:'金缮',id:1,sortOrder:0,...stamp});
   await db.habitChecks.add({id:1,habitId:1,day,checkAt:+new Date(day+'T14:00:00'),...stamp});
 });
+afterEach(()=>{vi.useRealTimers();});
 it('未知活动按本地日去重，后改动的依据不复用',async()=>{
  const r=await read('query_habits',{from:day,to:today,terms:[]});
  expect(r.local).toContain('金缮');expect(r.local).toContain('1 天');
