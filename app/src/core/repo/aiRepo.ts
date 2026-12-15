@@ -15,6 +15,7 @@ import { getSetting, setSetting } from './settingsRepo';
 import { listCategories } from './categoryRepo';
 import { listAccounts } from './accountRepo';
 import { assertImageModel, chatOptions } from '../aiChatOptions';
+import { ConnectionTestError, formatConnectionTestHttpError } from '../aiConnectionError';
 import { collectUnreferencedAttachments } from './entryAttachmentRepo';
 import { requestWebSearchChat, searchInstructions, webSearchEndpoint } from '../chatWebSearch';
 import { fetchAiStream } from '../aiStreamTransport';
@@ -143,8 +144,8 @@ export async function requestAiChat(request: AiChatRequest): Promise<string> {
 }
 
 async function requestConfiguredChat({ baseUrl, model, apiKey }: { baseUrl: string; model: string; apiKey: string }, {
-  messages, signal, requireImageModel = false, privateContent = false, expectedDestination, onDelta, onSearch, searchRequired,
-}: AiChatRequest): Promise<string> {
+  messages, signal, requireImageModel = false, privateContent = false, connectionTest = false, expectedDestination, onDelta, onSearch, searchRequired,
+}: AiChatRequest & { connectionTest?: boolean }): Promise<string> {
   if (expectedDestination && (baseUrl.trim() !== expectedDestination.baseUrl || model.trim() !== expectedDestination.model)) {
     throw new Error('AI 配置已变化，请重新确认发送目的地');
   }
@@ -191,6 +192,8 @@ async function requestConfiguredChat({ baseUrl, model, apiKey }: { baseUrl: stri
     if (ctrl.signal.aborted) throw new Error(`AI 请求超时（${timeout / 1000} 秒）`);
     if (!res.ok) {
       if (forceSearch) throw new Error(res.status === 401 || res.status === 403 ? '联网搜索配置不可用，请检查 AI 设置' : '本次联网请求失败，请重试');
+      // 仅无隐私数据的连接测试使用白名单错误码诊断，不打印、不回显原始响应正文。
+      if (connectionTest) throw new ConnectionTestError(await formatConnectionTestHttpError(res));
       // 记账收件箱保留原诊断行为；生活记录等私密调用绝不读取远端正文。
       if (!privateContent) {
         const detail = (await res.text().catch(() => '')).slice(0, 200);
@@ -254,12 +257,14 @@ async function requestConfiguredChat({ baseUrl, model, apiKey }: { baseUrl: stri
     try {
       data = await res.json() as typeof data;
     } catch {
+      if (connectionTest) throw new ConnectionTestError('AI 接口返回格式无效，请检查 API 地址');
       throw new Error(privateContent ? '生活 AI 暂时不可用，请稍后重试' : 'AI 接口返回格式无效');
     }
     if (signal?.aborted) throw cancelledError();
     if (ctrl.signal.aborted) throw new Error(`AI 请求超时（${timeout / 1000} 秒）`);
     const content = data.choices?.[0]?.message?.content;
     if (typeof content !== 'string' || !content.trim()) {
+      if (connectionTest) throw new ConnectionTestError('AI 接口未返回可用内容，请检查模型设置');
       throw new Error(privateContent ? '生活 AI 未返回可用内容' : 'AI 接口未返回内容');
     }
     if (forceSearch) usage(data);
@@ -273,6 +278,11 @@ async function requestConfiguredChat({ baseUrl, model, apiKey }: { baseUrl: stri
     }
     if ((err instanceof DOMException && err.name === 'AbortError') || ctrl.signal.aborted) {
       throw new Error(`AI 请求超时（${timeout / 1000} 秒）`);
+    }
+    if (connectionTest) {
+      if (err instanceof ConnectionTestError) throw err;
+      if (err instanceof TypeError) throw new ConnectionTestError('AI 接口网络连接失败，请检查网络与 API 地址');
+      throw new ConnectionTestError('AI 接口连接失败，请检查网络与设置后重试');
     }
     if (privateContent && err instanceof TypeError) throw new Error('生活 AI 暂时不可用，请稍后重试');
     throw err;
@@ -293,9 +303,9 @@ export async function testAiConnection(config?: AiProviderConfig): Promise<void>
   const candidate = config ?? await loadConfig();
   if (!candidate.baseUrl.trim() || !candidate.model.trim() || !candidate.apiKey.trim()) throw new AiConfigError();
   try {
-    await requestConfiguredChat(candidate, { messages: [{ role: 'user', content: '只回复两个字符：OK' }], privateContent: true });
+    await requestConfiguredChat(candidate, { messages: [{ role: 'user', content: '只回复两个字符：OK' }], connectionTest: true });
   } catch (error) {
-    if (error instanceof Error) throw new Error(error.message.replace(/^生活 AI/, 'AI 接口'));
+    if (error instanceof Error) throw error;
     throw new Error('AI 接口连接失败，请重试');
   }
 }
