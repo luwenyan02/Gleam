@@ -1,5 +1,6 @@
 import 'fake-indexeddb/auto';
 import { beforeEach, expect, it } from 'vitest';
+import {buildSkbak,parseSkbak} from '../src/features/backup/skbak';
 import { db } from '../src/core/db';
 import { exportAll, restoreAll, sanitizeDumpForBackup } from '../src/core/repo/backupRepo';
 import { getLifeDraft, migrateLifeDraft, putLifeDraft } from '../src/core/repo/lifeDraftRepo';
@@ -44,4 +45,21 @@ it('超限历史标签迁移后备份往返不截断', async () => {
 
   await restoreAll(await exportAll());
   expect((await getLifeDraft('legacy-chat'))?.summaryProposal?.tags).toEqual(legacyTags);
+});
+
+it.each([undefined,'合成口令'])('旧消息和新轮次同时往返备份，恢复后不带授权 %s',async password=>{
+  const agent={v:1,id:'turn-2',parent:'turn-1',state:'partial'} as const;
+  const messages=[
+    {role:'user' as const,content:'旧问题'},{role:'assistant' as const,content:'旧回答'},
+    {role:'user' as const,content:'继续',agent},{role:'assistant' as const,content:'部分完成',agent},
+  ];
+  await putLifeDraft({key:'chat:new',title:'',body:'',occurredAt:1,photos:[],existingPhotoRefs:[],messages,aiExcluded:false});
+  const id=await addLifeNote({kind:'diary',title:'往返',body:'经核对',conversation:messages,occurredAt:1});
+  await setSetting('life.aiEnabled',true);
+  const blob=await buildSkbak(await exportAll(),password);
+  const {dump}=await parseSkbak(await blob.arrayBuffer(),password);
+  await restoreAll(dump);
+  expect((await getLifeDraft('chat:new'))?.messages).toEqual(messages);
+  expect((await getLifeNote(id))?.conversation).toEqual(messages);
+  expect(await getSetting('life.aiEnabled')).toBe(false);
 });

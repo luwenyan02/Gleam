@@ -8,8 +8,12 @@ it('隔轮引用顺序与来源，不按话题词路由',()=>{
  expect(lifePointer('今年第一次见到')).toBeUndefined();
  expect(lifePointer('第三项怎么写代码')).toBeUndefined();
 });
-import {actionRequest} from '../src/core/taskIntent';
-it('代办识别不拦截查询未完成心愿',()=>{
-  for(const text of ['看看我有多少未完成心愿','已完成心愿的支出','哪些账单关联到了心愿','这个月我完成心愿了吗？'])expect(actionRequest.test(text)).toBe(false);
-  for(const text of ['把这本书加入心愿清单','把这件事记为完成','帮我把午餐关联到心愿'])expect(actionRequest.test(text)).toBe(true);
+import {assertAgentTurn,turnScope} from '../src/core/agentTurn';
+it('历史只保留最小元数据，不能恢复授权或向模型传入决定',()=>{
+ const turn={id:'test-1',v:1,state:'partial',scope:'report'};
+ expect(()=>assertAgentTurn(turn)).not.toThrow();
+ for(const bad of [{grant:true},{state:'approved'},{scope:'commit'},{records:[]},{id:1}]){
+   expect(()=>assertAgentTurn({...turn,...bad})).toThrow();
+ }
+ for(const text of ['看看我有多少未完成心愿','把这本书加入心愿清单','把这件事记为完成'])expect(turnScope(text)).toBe('agent');
 });

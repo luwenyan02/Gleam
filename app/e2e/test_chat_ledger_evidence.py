@@ -3,6 +3,7 @@ import json
 from datetime import datetime, timezone
 from pathlib import Path
 from playwright.sync_api import sync_playwright, expect
+from agent_scope import answer_chat, choose_scope
 from test_life_ai import open_life, read_rows, configure
 
 OUT=Path(__file__).parents[2]/'.tmp/tests/e2e/chat-ledger-evidence'
@@ -25,13 +26,12 @@ def run(browser,width,theme):
         calls.append(data)
         payload=json.dumps(data,ensure_ascii=False)
         assert 'PRIVATE' not in payload and '18800001234' not in payload
-        if route.request.url.endswith('/responses'):
-            assert '虾馆' not in payload and '理发' not in payload and '误匹配' not in payload
-            reply='明白，我们换个话题。'
-            events=[{'type':'response.output_text.delta','delta':reply},
-                    {'type':'response.completed','response':{'status':'completed','output':[
-                        {'type':'message','role':'assistant','content':[{'type':'output_text','text':reply}]}]}}]
-            return route.fulfill(content_type='text/event-stream',body=''.join('data: '+json.dumps(e)+'\n\n' for e in events))
+        if len(calls) == 5:
+            assert '换个话题，聊聊运动' in data['messages'][-1]['content']
+            # 工具定义会描述“误匹配”复核，历史问答和实际核对结果仍须隔离。
+            assert '误匹配' not in json.dumps(data['messages'], ensure_ascii=False)
+            assert not any(item in payload for item in ('虾馆', '理发', '2,538.00', '疑似餐费', '餐饮店名跨词命中'))
+            return answer_chat(route, '明白，我们换个话题。')
         assert route.request.url.endswith('/chat/completions')
         assert 'enable_search' not in payload and 'web_search' not in payload
         content=json.loads(data['messages'][-1]['content'])
@@ -87,7 +87,9 @@ def run(browser,width,theme):
     before=read_rows(p,'entries')
     p.locator('[data-life-chat]').click()
 
-    def send(text):
+    def send(text, scope='ledger'):
+        if scope:
+            choose_scope(p, scope)
         p.locator('#life-chat-input').fill(text)
         p.locator('[data-life-chat-send]').click()
 
@@ -159,7 +161,7 @@ def run(browser,width,theme):
         p.locator('[data-life-chat-stop]').wait_for(state='hidden')
         expect(p.locator('#life-chat-input')).to_have_value('未发送草稿 PRIVATE')
         assert len(calls)==4
-        send('换个话题，聊聊运动')
+        send('换个话题，聊聊运动', scope=None)
         expect(done(4)).to_contain_text('换个话题')
         assert len(calls)==5 and read_rows(p,'entries')==before
         assert not errors,errors

@@ -4,6 +4,7 @@ import json
 import os
 import struct
 from pathlib import Path
+from agent_scope import choose_scope
 from urllib.parse import urlsplit
 
 from playwright.sync_api import expect, sync_playwright
@@ -427,6 +428,7 @@ def confirmed_ledger_chart(browser, width):
         seed_ledger(page)
         snapshot=ledger_snapshot(page)
         notes=read_rows(page,'lifeNotes')
+        choose_scope(page,'report')
         page.locator('#life-chat-input').fill('把我最近六个月收支画成柱状图')
         page.locator('[data-life-chat-send]').click()
         ready(page,'trend')

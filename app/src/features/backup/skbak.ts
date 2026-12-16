@@ -1,3 +1,4 @@
+import {assertAgentTurn} from '../../core/agentTurn';
 /**
  * 拾光 · .skbak 备份包格式（features/backup/skbak）
  * 包结构（明文）：zip（JSZip）内含
@@ -338,7 +339,9 @@ export async function parseSkbak(
   for (const note of dump.lifeNotes) {
     if (!isRecord(note) || !Array.isArray(note.conversation)) continue;
     for (const message of note.conversation) {
-      if (!isRecord(message) || message.chart == null) continue;
+      if (!isRecord(message)) continue;
+      assertAgentTurn(message.agent);
+      if (message.chart == null) continue;
       try {
         if (message.role !== 'assistant') throw new Error('非助手图表');
         validateChatChart(message.chart);

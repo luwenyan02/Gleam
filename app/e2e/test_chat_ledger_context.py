@@ -2,6 +2,7 @@
 import json
 from pathlib import Path
 from playwright.sync_api import expect, sync_playwright
+from agent_scope import choose_scope
 from test_life_ai import configure, open_life, read_rows
 
 OUT = Path(__file__).parents[2] / '.tmp/tests/e2e/chat-ledger-context'
@@ -58,6 +59,9 @@ def run(page, width):
         payloads.append(route.request.post_data_json)
         if hold[0]:
             held.append(route)
+        elif 3 <= len(payloads) <= 4:
+            assert not fail[0]
+            route.fulfill(json={'choices': [{'finish_reason': 'stop', 'message': {'content': '先列一个小目标。'}}]})
         elif fail[0]:
             fail[0] = False
             route.fulfill(status=500, body='private provider body must not appear')
@@ -139,7 +143,7 @@ def run(page, width):
     page.locator('[data-life-chat-stop]').wait_for(state='hidden')
     assert len(payloads) == 2 and page.locator('.assistant').count() == 1
 
-    # 普通续聊直接发送现有上下文，不重新读取账本或弹出逐轮内容确认。
+    # 普通续聊与刷新后续聊都隔离前一轮财务问答，不重复弹窗。
     page.locator('#life-chat-input').fill('给我一个简短建议。')
     page.locator('[data-life-chat-send]').click()
     expect(page.locator('.assistant')).to_have_count(2)
@@ -147,6 +151,8 @@ def run(page, width):
     expect(page.locator('#dialog-scrim.show')).to_have_count(0)
     expect(page.locator('#sheet.open [data-ledger-preview]')).to_have_count(0)
     assert len(payloads) == 3
+    assert '本期净支出 120 元' not in json.dumps(payloads[-1], ensure_ascii=False)
+    assert '帮我分析一下我这个月的消费情况' not in json.dumps(payloads[-1], ensure_ascii=False)
     page.reload()
     page.locator('#fab').wait_for()
     page.locator('[data-page="page-life"]').click()
@@ -158,11 +164,14 @@ def run(page, width):
     expect(page.locator('#dialog-scrim.show')).to_have_count(0)
     expect(page.locator('#sheet.open [data-ledger-preview]')).to_have_count(0)
     assert len(payloads) == 4
+    assert '本期净支出 120 元' not in json.dumps(payloads[-1], ensure_ascii=False)
+    assert '帮我分析一下我这个月的消费情况' not in json.dumps(payloads[-1], ensure_ascii=False)
 
     # Failure and stop do not reuse a grant; an empty month is answered locally.
     page.locator('[data-chat-start]').click()
     page.locator('.chat-welcome').wait_for()
     expect(page.locator('#life-chat-input')).to_have_value('')
+    choose_scope(page, 'report')
     page.locator('#life-chat-input').fill('帮我分析这个月的消费')
     fail[0] = True
     page.locator('[data-life-chat-send]').click()

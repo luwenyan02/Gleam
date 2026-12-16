@@ -16,6 +16,9 @@
 .task-review summary,.task-receipt summary{font-weight:600;min-height:44px;line-height:1.5;padding:11px 0;cursor:pointer}
 .task-receipt{margin-top:10px;padding:0 14px;background:var(--surface);border:1px solid var(--border);border-radius:var(--r);font-size:14px}
 .task-receipt summary{color:var(--primary)}
+.task-receipt details[open]+.task-preview{display:none}
+.task-receipt [data-task-retry]{width:100%;min-height:44px;margin:2px 0 6px}
+.task-receipt b{display:block;margin:2px 0 5px}
 .task-receipt .chip{min-height:44px;margin:4px 6px 8px 0}
 .task-receipt pre{margin-bottom:10px;max-height:32dvh;overflow:auto}
 .chat-compose-tools>[data-chat-task]{color:var(--primary)}
@@ -28,3 +31,8 @@
   .life-chat .chat-compose-tools>button:not(.btn) svg{display:block}
   .life-chat .chat-compose-tools .btn{margin-left:0}
 }
+.agent-scopes{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}
+.agent-scopes button,.task-review [data-catalog-kind]{min-height:44px}
+.task-review [data-catalog-kind]{width:100%;background:var(--bg);color:var(--fg);border:1px solid var(--border);border-radius:var(--r-s);padding:8px}
+.task-review [data-local-catalog]{max-height:45dvh}
+.agent-dest{align-self:stretch;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0;color:var(--muted);font-size:12px;line-height:1.45;padding-inline:5px}

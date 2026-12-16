@@ -97,11 +97,11 @@
 
 ### 文字聊天联网搜索（2026-12-13）
 
-百炼官方端点新增 [Qwen4-Max](https://help.aliyun.com/zh/model-studio/qwen4-max)（`qwen4-max`，图片与文本），保留已有默认模型和用户配置。普通提问走 Responses，思考强度为 `reasoning.effort = low`。明确的独立实时查询使用同一业务空间的 Chat Completions，发送 `reasoning_effort: "low"`、`enable_search: true` 和 `search_options.forced_search: true`。不先请求一次模型再决定是否重发。
+百炼官方端点新增 [Qwen4-Max](https://help.aliyun.com/zh/model-studio/qwen4-max)（`qwen4-max`，图片与文本），保留已有默认模型和用户配置。仅挂载搜索工具时走 Responses，思考强度为 `reasoning.effort = low`。用户点选公开搜索或确认智能体的检索请求后使用同一业务空间的 Chat Completions，发送 `reasoning_effort: "low"`、`enable_search: true` 和 `search_options.forced_search: true`。不先请求一次模型再决定是否重发。
 
-天气问题未给城市时在本机追问。独立查询不自动引用个人记忆，不附带旧账本或其他对话。用户明确说「不要联网」时不提供搜索工具。Chat Completions 请求 `include_tool_usage`，流式请求另设 `stream_options.include_usage`。读取正文结束后的计量帧，`usage.x_tools.search.count` 为零时提示未执行搜索，缺少计量时保留未知状态。Responses 也识别 `tool_usage.web_search.num_requests`。计数只反映工具使用，不能证明结论正确。
+自由提问由模型判断是否缺少必要条件，地点不能靠猜测。独立查询不自动引用个人记忆，不附带旧账本或其他对话。禁止联网时留在本机，单独禁止搜索时不提供搜索工具。Chat Completions 请求 `include_tool_usage`，流式请求另设 `stream_options.include_usage`。读取正文结束后的计量帧，`usage.x_tools.search.count` 为零时提示未执行搜索，缺少计量时保留未知状态。Responses 也识别 `tool_usage.web_search.num_requests`。计数只反映工具使用，不能证明结论正确。
 
-按[联网搜索](https://help.aliyun.com/zh/model-studio/web-search)及[Responses API](https://help.aliyun.com/zh/model-studio/compatibility-with-openai-responses-api)文档，普通聊天对已确认支持的百炼模型调用原地域／业务空间下的 `/compatible-mode/v1/responses`，携带 `tools: [{ type: 'web_search' }]`，由模型按问题判断是否搜索。该协议从 `web_search_call.action.sources` 返回来源，不能把 Chat Completions 的 `enable_search` 与仅 DashScope 原生协议支持的 `enable_source`／`enable_citation` 混用。
+按[联网搜索](https://help.aliyun.com/zh/model-studio/web-search)及[Responses API](https://help.aliyun.com/zh/model-studio/compatibility-with-openai-responses-api)文档，独立搜索对已确认支持的其他百炼模型调用原地域／业务空间下的 `/compatible-mode/v1/responses`，携带 `tools: [{ type: 'web_search' }]`，由模型按问题判断是否搜索。该协议从 `web_search_call.action.sources` 返回来源，不能把 Chat Completions 的 `enable_search` 与仅 DashScope 原生协议支持的 `enable_source`／`enable_citation` 混用。
 
 2026-10-21 性能排查补充：按[千问 Responses 参数表](https://help.aliyun.com/zh/model-studio/qwen-api-via-openai-responses)，Qwen3.8 Max／Flash 在此接口默认最高 `xhigh` 思考强度；发送 `reasoning: { effort: 'none' }` 延续普通聊天原先关闭思考的响应策略，不套用 Chat Completions 参数。Qwen3.7 支持开关的版本使用 `enable_thinking: false`，排除仅思考的 Max preview／2026-05-17；其余模型不新增思考字段。流式响应仍以整个 `response.completed` 为成功边界，文字完成事件不冒充整轮完成；清理流的异步取消不阻塞已确认的完成或失败。
 
@@ -117,5 +117,6 @@ Responses 普通聊天使用本机显式构建的最近上下文，发送 `store
 - DeepSeek官方当前Flash、Pro及两个兼容旧名显式使用`thinking: { type: 'disabled' }`和`temperature: 0`，使普通同步任务的低随机性设置实际生效；思考模式下温度会被服务忽略。见[思考模式](https://api-docs.deepseek.com/zh-cn/guides/thinking_mode)。不将这个原厂字段搬到百炼或硅基接口。
 - 智谱GLM-5.3／Flash／FlashX使用服务默认参数，避免继承统一固定温度；Flash／FlashX仅支持开启思考，不发送关闭指令，依据上述官方模型文档。硅基其他模型保留其兼容接口已有参数，不因模型同名就套用原厂字段，见[硅基Chat Completions](https://docs.siliconflow.cn/cn/api-reference/chat-completions/chat-completions)。
 - 百炼 Qwen3.7/3.8 记账请求显式关闭思考，降低同步等待，见[深度思考文档](https://help.aliyun.com/zh/model-studio/deep-thinking)。
-- 已知仅文本模型在发送截图前给出明确提示；不凭自定义模型名称猜测能力。
-- 自动测试拦截模拟 AI 响应，验证分组、当前值保留、完整列表搜索、能力提示与真实出站请求参数。本轮未读取真实 Key、调用付费模型或验证所有供应商实际连通性。
+- 已知仅文本模型在发送截图前给出明确提示。自定义模型的图片能力需要单独核验。
+- 兼容决策通道在支持的 DeepSeek 系列上请求 JSON 对象输出。旧接口的纯文本仍能作为普通答复，不能执行文字里提到的动作。格式修复占用原有轮次，需要单独同意。端点或协议错误不会导致静默切换模型或重发。
+- 自动测试拦截模拟 AI 响应，验证分组、当前值保留、完整列表搜索、能力提示与真实出站请求参数。通用智能体另用获准的百炼 DeepSeek 接口和虚构资料进行原生工具、兼容 JSON 两种路径的独立评测，不能据此推断所有供应商都兼容。

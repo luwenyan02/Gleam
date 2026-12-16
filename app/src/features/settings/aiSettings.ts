@@ -2,7 +2,8 @@ import './settings.css';
 import { esc } from '../../core/esc';
 import { emit, on } from '../../core/store';
 import { getSetting } from '../../core/repo/settingsRepo';
-import { testAiConnection, listAiModels } from '../../core/repo/aiRepo';
+import { testAiConnection, listAiModels, verifyNativeTools } from '../../core/repo/aiRepo';
+import { nativeToolEndpoint, rememberToolMode, restoreToolMode, toolProbeEndpoint } from '../../core/aiChatOptions';
 import { AI_PROVIDERS, buildModelChoices, matchProviderId, modelPreset } from './providers';
 import { registerSubpage, openSubpage, SUBPAGE_CLOSE_EVENT } from '../shell/router';
 import { showToast } from '../shell/toast';
@@ -79,6 +80,7 @@ async function refresh(): Promise<void> {
   if (!el.isConnected) return;
 
   // [AI] 平台回显（按 baseUrl 前缀匹配，匹配不上=自定义）
+  await restoreToolMode({baseUrl:aiBase,model:aiModel});
   const providerLabel = providerId !== 'custom'
     ? (AI_PROVIDERS.find((p) => p.id === providerId)?.name ?? '自定义')
     : '自定义';
@@ -93,6 +95,9 @@ async function refresh(): Promise<void> {
   const restoreAiKeyDraft = el.dataset.aiProvider === providerId && el.dataset.aiBase === aiBase ? preserveAiKeyDraft(el) : () => {};
   el.dataset.aiProvider = providerId;
   el.dataset.aiBase = aiBase;
+  el.dataset.aiModel = aiModel;
+  const nativeTools = !!nativeToolEndpoint(aiBase,aiModel);
+  const probeEndpoint = toolProbeEndpoint(aiBase);
   const voiceWorkspaceInput = el.querySelector<HTMLInputElement>('#voice-bailian-workspace');
   const voiceWorkspaceDraft = voiceWorkspaceInput?.dataset.voiceDirty ? voiceWorkspaceInput.value : undefined;
   const voiceKeyDraft = isVoiceKeyWritePending() ? '' : el.querySelector<HTMLInputElement>('#voice-bailian-key')?.value ?? '';
@@ -131,6 +136,17 @@ async function refresh(): Promise<void> {
           <button class="chip" data-act="ai-test">测试连接</button>
         </div>
       </div>
+      <details class="settings-details" data-settings-detail="agent-tools">
+        <summary>工具调用 · ${nativeTools ? '原生模式' : '兼容模式'}</summary>
+        <p class="settings-status">${nativeTools ? '优先使用原生工具。当前标签页记住协议，执行仍需授权。' : '兼容模式下多步任务可能中断。核验通过后，当前标签页优先使用原生工具。'}</p>
+        ${probeEndpoint && aiModel.trim() ? `
+          <p class="settings-status">当前已保存的模型 · ${esc(aiModel)}<br>${esc(probeEndpoint)}</p>
+          <p class="settings-status">将发送一道测试题，可能产生费用。不会发送聊天、记录或工具目录，也不会调用外部工具。</p>
+          <div class="ai-actions">
+            ${nativeTools ? '<button class="chip" data-act="ai-tools-off">改用兼容模式</button>' : ''}
+            <button class="chip" data-act="ai-test-tools">${nativeTools ? '重新核验' : '核验原生工具'}</button>
+          </div>` : '<p class="settings-status">请先配置 HTTPS 地址和模型。</p>'}
+      </details>
     </section>
 
     ${voiceSettings}`;
@@ -166,7 +182,9 @@ export function initAiSettings(): void {
       body = el;
       customModel = false;
       mountVoiceConnectionTest(el);
+      let probe: AbortController | undefined;
       el.closest('.subpage')?.addEventListener(SUBPAGE_CLOSE_EVENT, () => {
+        probe?.abort();
         if (body === el) { body = undefined; settingsRefreshToken++; }
       }, { once: true });
       el.addEventListener('click', (e) => {
@@ -175,6 +193,30 @@ export function initAiSettings(): void {
         const act = t.closest<HTMLElement>('[data-act]')?.dataset.act;
         if (act === 'ai-reload') { void refresh(); }
         else if (act === 'ai-forget') { rememberAi(el, false); }
+        else if (act === 'ai-test-tools' || act === 'ai-tools-off') {
+          if (probe) { probe.abort(); return; }
+          if (aiActionPending) return;
+          const destination = { baseUrl: el.dataset.aiBase!.trim(), model: el.dataset.aiModel!.trim() };
+          if (act === 'ai-tools-off') {
+            void rememberToolMode(destination,false).then(()=>{
+              if(body===el){showToast('已改用兼容模式');void refresh();}
+            });
+            return;
+          }
+          // 使用已展示的地址与型号，等待输入保存后再次核对，防止在旧表单上误测其他目的地。
+          const controller = new AbortController();
+          probe = controller;
+          const button = t.closest<HTMLButtonElement>('[data-act]')!;
+          void aiAction(el, async () => {
+            if (controller.signal.aborted || body !== el) return;
+            await verifyNativeTools(destination,controller.signal).catch(error=>{
+              if (!controller.signal.aborted) throw error;
+            });
+            if (body === el) showToast(controller.signal.aborted ? '已停止核验' : '已通过核验，当前标签页启用原生工具');
+          }).finally(()=>{ probe = undefined; });
+          button.disabled = false;
+          button.textContent = '停止核验';
+        }
         else if (act === 'ai-test') {
           // [AI] 发一次最小请求验证 baseUrl/model/apiKey 可用
           const btn = t.closest<HTMLButtonElement>('[data-act]')!;

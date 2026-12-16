@@ -1,16 +1,30 @@
 import { db, now } from '../db';
 import {
-  EXTENSION_KEY, SKILL_HISTORY_LIMIT, validateExtensions,
+  EXTENSION_KEY, SKILL_HISTORY_LIMIT, storedExtensions, storedService, validateExtensions,
   type ExtensionAssets, type McpService, type PersonalSkill, type SkillDraft, type SkillRevision,
 } from '../extensionAssets';
 import { emitAfterCommit } from './transactionEvents';
 
 const STALE = '技能或服务已变化，请重新打开后再试';
 
+// 只给同一页面、同一服务快照补回声明。换设备、恢复或重载一律按未知风险核对。
+const declarations=new Map<string,{definition:string; names:Set<string>}>();
+
 export async function getExtensions(): Promise<ExtensionAssets> {
   const row = await db.settings.get(EXTENSION_KEY);
-  if (!row) return {skills:[],services:[]};
+  if (!row) {
+    declarations.clear();
+    return {skills:[],services:[]};
+  }
   validateExtensions(row.value);
+  for(const [id,entry] of declarations) {
+    const service = row.value.services.find(s=>s.id===id);
+    if (!service?.verified || JSON.stringify(service)!==entry.definition) {
+      declarations.delete(id);
+      continue;
+    }
+    for(const tool of service.tools) if(entry.names.has(tool.name)) tool.readOnlyHint=true;
+  }
   return row.value;
 }
 
@@ -18,9 +32,10 @@ async function edit<T>(change: (assets: ExtensionAssets) => T): Promise<T> {
   return db.transaction('rw', db.settings, async () => {
     const assets = await getExtensions();
     const result = change(assets);
-    validateExtensions(assets);
+    const stored=storedExtensions(assets);
+    validateExtensions(stored);
     if (assets.skills.length || assets.services.length) {
-      await db.settings.put({key:EXTENSION_KEY,value:assets,updatedAt:now()});
+      await db.settings.put({key:EXTENSION_KEY,value:stored,updatedAt:now()});
     } else await db.settings.delete(EXTENSION_KEY);
     emitAfterCommit('settings-changed',{key:EXTENSION_KEY});
     return result;
@@ -34,7 +49,7 @@ function checkCurrent<T>(current: T | undefined, expected?: T | null) {
 export async function saveService(input: McpService, expected?: McpService | null): Promise<McpService> {
   const service = structuredClone(input);
   const previous = structuredClone(expected);
-  return edit(assets => {
+  await edit(assets => {
     const index = assets.services.findIndex(s => s.id === service.id);
     const current = assets.services[index];
     checkCurrent(current, previous);
@@ -45,8 +60,11 @@ export async function saveService(input: McpService, expected?: McpService | nul
       }
       assets.services[index] = service;
     } else assets.services.push(service);
-    return service;
   });
+  const names=new Set(service.tools.filter(t=>t.readOnlyHint===true).map(t=>t.name));
+  if(service.verified && names.size) declarations.set(service.id,{definition:JSON.stringify(storedService(service)),names});
+  else declarations.delete(service.id);
+  return service;
 }
 
 export async function deleteService(id: string, expected?: McpService): Promise<void> {
@@ -57,6 +75,7 @@ export async function deleteService(id: string, expected?: McpService): Promise<
     checkCurrent(assets.services[index], previous);
     assets.services.splice(index,1);
   });
+  declarations.delete(id);
 }
 
 function nextRevision(input: SkillDraft, current?: PersonalSkill): PersonalSkill {

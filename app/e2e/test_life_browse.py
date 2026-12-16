@@ -7,6 +7,7 @@ from urllib.parse import urlsplit
 from playwright.sync_api import expect, sync_playwright
 
 from test_chat_resume import wait_for_draft
+from agent_scope import choose_scope
 from test_life_ai import URL, open_life, read_rows
 
 OUT = Path(__file__).parents[2] / '.tmp/tests/e2e/life-browse'
@@ -95,6 +96,7 @@ def run(browser, width, theme, configured):
     sheet = page.locator('#sheet.open')
 
     def send(text):
+        choose_scope(page, 'life')
         chat.locator('#life-chat-input').fill(text)
         chat.locator('[data-life-chat-send]').click()
 

@@ -1,6 +1,7 @@
 """搜索能力与数据继续工作，聊天不展示搜索状态和来源；使用合成 SSE。"""
 import json
 from pathlib import Path
+from agent_scope import choose_scope
 from playwright.sync_api import sync_playwright, expect
 from test_life_ai import URL, configure, read_rows
 from test_browser_usability import assert_usable
@@ -65,6 +66,7 @@ def run(browser, width, height, theme, scale):
         page.reload(); page.locator('#fab').wait_for()
         page.evaluate('scale=>document.documentElement.style.setProperty("--seed-type",scale)', str(scale))
         page.locator('[data-page="page-life"]').click(); page.locator('[data-life-chat]').click()
+        choose_scope(page,'search')
         page.locator('#life-chat-input').fill('今天贵阳天气怎么样？')
         page.locator('[data-life-chat-send]').click()
         page.wait_for_function('window.__searchRequests.length===1')
@@ -117,6 +119,7 @@ def run(browser, width, height, theme, scale):
         assert reply['search'] == {'status': 'not-used', 'sources': []}
         # 失败不回显服务端正文、不静默回退重发，原问题可重试。
         page.evaluate('window.__searchFailure=true')
+        choose_scope(page,'search')
         page.locator('#life-chat-input').fill('再查一下明天天气。'); page.locator('[data-life-chat-send]').click()
         expect(page.locator('#life-chat-status')).to_contain_text('联网请求失败')
         assert page.evaluate('window.__searchRequests.length') == 2

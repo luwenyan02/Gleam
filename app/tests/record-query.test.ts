@@ -94,9 +94,12 @@ it('相同工具支持另一种活动和新造的项目名称，只看本机不�
   expect(mock).toHaveBeenCalledTimes(3);
 });
 
-it('应用来源纠正先前拒答，兼容接口使用同一受限计划，切换主题不带入之前数据',async()=>{
+it('来源纠正不自动重发拒答，用户重新发起后仅使用同一受限计划',async()=>{
   const prior=[user(first),{role:'assistant' as const,content:'只有联网搜索 PRIVATE'}];
   mock.mockResolvedValueOnce(response({content:'PRIVATE 我无法查询'})).mockResolvedValueOnce(response({content:JSON.stringify(plan)}));
+  const refused=await start(correction,prior);
+  expect(refused.plans).toEqual([]);
+  expect(mock).toHaveBeenCalledOnce();
   const review=await start(correction,prior);
   expect(review.request.context).toEqual([first]);
   expect(review.plans[0].from).toBe('2026-07-01');

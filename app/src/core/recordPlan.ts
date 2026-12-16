@@ -46,7 +46,7 @@ export function recordWindow(request:LedgerRequest,previous?:LedgerPlan[]){
   return {from,to};
 }
 
-export function parseRecordPlan(raw:string,request:LedgerRequest,window=recordWindow(request)):LedgerPlan[]{
+export function parseRecordPlan(raw:string,request:LedgerRequest,window:ReturnType<typeof recordWindow>|null=recordWindow(request)):LedgerPlan[]{
   const invalid=():never=>{throw new QueryPlanError();};
   if(typeof raw!=='string'||raw.length>4096) invalid();
   let data;

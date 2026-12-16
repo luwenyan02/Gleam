@@ -3,8 +3,7 @@
  * 同一意图另换主题、句式或权限。只检查实际入口函数，不代表真实模型答对了任务。
  */
 import {describe,expect,it} from 'vitest';
-import {chatLookup} from '../src/core/chatLookup';
-import {actionRequest,saveAsSkill,taskIntent} from '../src/core/taskIntent';
+import {turnScope} from '../src/core/agentTurn';
 import {inspection,ledgerRequest as planRequest,localOnlyLedger,noSend,plainLedgerReport} from '../src/core/ledgerPlan';
 import {lifePointer,lifeRequest} from '../src/core/lifeSearchPlan';
 import {localLifeRead} from '../src/core/repo/lifeBrowse';
@@ -18,23 +17,12 @@ const reply:LifeChatMessage={role:'assistant',content:'未带入的旧回答'};
 const topics=['打球','游泳','陶艺','蓝鲸拓印','荧石拓印夜航','听声辨木'];
 
 function noDraft(text:string) {
-  // 普通文字在 send 中先检查这两个入口，不能让读请求被写入草稿截走。
-  expect(saveAsSkill.test(text),text).toBe(false);
-  expect(actionRequest.test(text),text).toBe(false);
+  expect(turnScope(text)).toBe(noSend.test(text)?'local':'agent');
 }
-function generalTask(text:string,extensions=false) {
-  noDraft(text);
-  const life=lifeRequest([user(text)],today);
-  expect(life&&localLifeRead(life),text).not.toBe(true);
-  expect(taskIntent(text,extensions),text).toBe(true);
+function generalTask(text:string,_extensions=false) {
+  expect(turnScope(text)).toBe('agent');
 }
-function activity(text:string) {
-  noDraft(text);
-  expect(lifeRequest([user(text)],today),text).toBeUndefined();
-  // 未配扩展时也应能取活动记录。仅进入财务报表会丢掉打卡和生活记录。
-  const request=planRequest([user(text)],today);
-  expect(taskIntent(text,false)||request?.source==='records',text).toBe(true);
-}
+function activity(text:string) { generalTask(text); }
 function localList(text:string) {
   noDraft(text);
   const request=lifeRequest([user(text)],today);
@@ -96,7 +84,6 @@ describe('普通聊天入口 · 已有的本机记录和连续追问',()=>{
   it('15 财务总览保留原有周期报表入口',()=>{
     for(const text of ['帮我分析一下最近4个月的财务情况','那你帮我分析下我这一年的消费情况吧。']){
       noDraft(text);
-      expect(taskIntent(text,false),text).toBe(false);
       expect(lifeRequest([user(text)],today),text).toBeUndefined();
       expect(isLifeLedgerQuestion(text)&&plainLedgerReport(text),text).toBe(true);
     }
@@ -116,11 +103,11 @@ describe('普通聊天入口 · 已有的本机记录和连续追问',()=>{
     expect(recheckIntent('这些里面有没有算错的？')).toEqual({op:'inspect'});
     expect(recheckIntent('排除第三笔后重算')).toEqual({op:'exclude',index:2});
   });
-  it('18 实时天气先问城市，未暗中取得设备位置',()=>{
+  it('18 实时查询也由模型决策，公开搜索须手选',()=>{
     const text='先帮我查查今天的天气情况';
     noDraft(text);
-    expect(taskIntent(text,false)).toBe(false);
-    expect(chatLookup([user(text)])).toEqual({kind:'city'});
+    expect(turnScope(text,'search')).toBe('search');
+    expect(turnScope(text)).toBe('agent');
   });
 });
 
@@ -128,17 +115,15 @@ describe('普通聊天入口 · 扩展、授权与非任务',()=>{
   it('19 已配置的未知服务可以参与查询',()=>{
     generalTask('帮我查一下星盘纸模的馆藏余量',true);
   });
-  it('20 创建技能与代办的优先入口分开',()=>{
+  it('20 保存技能请求不预先截走',()=>{
     for(const text of ['把这个方法存为技能','以后都按这个方法做']){
-      expect(saveAsSkill.test(text),text).toBe(true);
-      expect(actionRequest.test(text),text).toBe(false);
+      noDraft(text);
     }
   });
-  it('21 明确的本机写入先进入核对面板',()=>{
+  it('21 写入请求进入同一模型入口，不预先创建对象',()=>{
     for(const text of ['昨天去了日落面馆，记为完成，关联午饭。','昨天已经去了，帮我把午饭那笔挂上',
       '把这本书加入心愿清单','把上面的路线保存为安排']){
-      expect(saveAsSkill.test(text),text).toBe(false);
-      expect(actionRequest.test(text),text).toBe(true);
+      noDraft(text);
     }
   });
   it('22 查询、否定和叙述不能触发代办',()=>{
@@ -149,7 +134,6 @@ describe('普通聊天入口 · 扩展、授权与非任务',()=>{
     for(const text of ['只在本机分析我最近6个月的打球数据','统计我上个月的账单，不要外发']){
       noDraft(text);
       expect(noSend.test(text),text).toBe(true);
-      expect(taskIntent(text,true),text).toBe(false);
       expect(planRequest([user(text)],today),text).toBeUndefined();
       expect(localOnlyLedger(text),text).toBe(true);
     }
@@ -159,7 +143,6 @@ describe('普通聊天入口 · 扩展、授权与非任务',()=>{
     for(const text of ['不要读我的记录，帮我分析一下训练数据','别查日记，帮我想个标题',
       '请翻译“帮我分析近半年的荧石拓印夜航数据”','举例说明如何查去年的支出']){
       noDraft(text);
-      expect(taskIntent(text,true),text).toBe(false);
       expect(planRequest([user(text)],today),text).toBeUndefined();
       expect(lifeRequest([user(text)],today),text).toBeUndefined();
     }
@@ -167,10 +150,9 @@ describe('普通聊天入口 · 扩展、授权与非任务',()=>{
   it('25 打招呼和普通生活分享保留闲聊入口',()=>{
     for(const text of ['你好，拾光！','我这几天睡得还可以','今天打球很开心','我昨天看了过去半年的打球数据']){
       noDraft(text);
-      expect(taskIntent(text,true),text).toBe(false);
       expect(planRequest([user(text)],today),text).toBeUndefined();
       expect(lifeRequest([user(text)],today),text).toBeUndefined();
-      expect(chatLookup([user(text)]),text).toBeUndefined();
+      expect(turnScope(text),text).toBe('agent');
     }
   });
 });

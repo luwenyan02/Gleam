@@ -320,6 +320,7 @@ export interface ChatWebSearch {
 }
 
 export interface LifeChatMessage {
+  agent?: import('./agentTurn').AgentTurn;
   role: 'user' | 'assistant';
   content: string;
   /** 有限数据图表；原文保留，绘制与PNG导出均在本机完成。 */

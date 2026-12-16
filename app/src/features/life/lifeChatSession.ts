@@ -1,4 +1,10 @@
-import { chatLookup } from '../../core/chatLookup';
+import {getLifeNote} from '../../core/repo/lifeRepo';
+import {runPersonalTask,type AgentOptions,type TaskAnswer} from '../../core/repo/taskAgent';
+import {getExtensions} from '../../core/repo/extensionRepo';
+import {isolated,canReviewText,newTurn,waitingForInput} from '../../core/agentTurn';
+import {localOnly} from '../../core/outbound';
+import type {PriorTurn} from '../../core/repo/agentContext';
+import {consumeMemoryTurn,assertTurnFresh} from '../../core/repo/memoryTurn';
 import { automaticMemoryTurn } from '../../core/repo/memoryTurn';
 import { captureLifeTurn } from '../../core/repo/lifeCaptureRepo';
 import type { LifeDraft, LifeChatMessage } from '../../core/types';
@@ -15,6 +21,42 @@ import { isChatChartQuestion, ledgerChatChart } from '../../core/lifeChatChart';
 import { copyLifeDraft, lifeDraftPhotos } from '../../core/lifeDraftPhotos';
 
 // 只标记当前页面中已完成的本机读取，无原始参数或模型思考内容，刷新后随核对卡一起释放。
+export const taskEvidence=new WeakMap<LifeChatMessage,TaskAnswer>();
+const owners=new WeakMap<TaskAnswer,string>();
+const hasMaterial=(m:LifeChatMessage)=>!!(m.photos?.length||m.photoRefs?.length||m.memoryContext||m.ledgerAnalysis||
+  m.plannedLedger||m.plannedLife||m.localLedger||m.agent?.scope);
+// 刷新后只能重新确认已显示的任务文字。不能重建原件、工具、权限、证据或位置。
+function canRetainHistoryText(task:TaskAnswer){
+  return !task.records.length&&!task.cited?.length&&!task.references?.length&&!task.usedOrigin&&
+    !task.localAppendix&&!task.place&&!task.proposal&&!task.skillDraft&&!task.skill&&!task.cancelled;
+}
+function agentHistory(messages:LifeChatMessage[],owner:string) {
+  const history:PriorTurn[]=[];
+  for(let i=messages.length-1;i>=0&&history.length<15;){
+    const message=messages[i--];
+    if(message.role==='user'){
+      if(!message.unanswered||message.agent?.state!=='pending'||!canReviewText(message.agent)||
+         hasMaterial(message)||localOnly(message.content))break;
+      history.unshift({question:message.content,answer:{reply:'',sources:[],records:[],steps:[]},
+        private:true,historical:true,unanswered:true});
+      continue;
+    }
+    const user=messages[i--];
+    if(user?.role!=='user'||user.unanswered||localOnly(user.content)||user.agent?.id!==message.agent?.id)break;
+    const saved=taskEvidence.get(message);
+    if(saved&&(owners.get(saved)!==owner||saved.reply!==message.content||saved.usedOrigin))break;
+    if(message.memoryContext||user.memoryContext)break;
+    const protectedText=hasMaterial(message)||hasMaterial(user);
+    const sensitive=protectedText||isolated(message)||isolated(user);
+    if(!saved&&sensitive&&(protectedText||!canReviewText(message.agent)||!canReviewText(user.agent)||
+       user.agent?.state==='pending'&&!waitingForInput(user.agent)||message.agent?.state==='pending'&&!waitingForInput(message.agent)))break;
+    const answer=saved??{reply:message.content,clarify:waitingForInput(message.agent),
+      partial:message.agent?.state==='partial',sources:[],records:[],steps:[]};
+    history.unshift({question:user.content,answer,private:sensitive,historical:sensitive&&!saved});
+  }
+  return history;
+}
+
 export const lifeEvidence = new WeakMap<LifeChatMessage,LifeReview>();
 export const queryEvidence = new WeakMap<LifeChatMessage,QueryReview>();
 export const localEvidence = new WeakMap<LifeChatMessage,LedgerLookupResult>();
@@ -92,6 +134,7 @@ export interface ChatReply {
   saveFailed: boolean;
   captureFeedback?: string;
   agentStep?: string;
+  cancelled?: boolean;
   ledgerReview?: LifeLedgerReview;
   done: Promise<void>;
   stop(): void;
@@ -103,7 +146,7 @@ export function getActiveChatReply(key: string): ChatReply | undefined { return 
 /** 仅在本次素材/目的地已获确认后启动。持有请求的是会话，而非聊天页面。 */
 export function startChatReply(
   draft: LifeDraft, messageIndex: number, regenerate: boolean,
-  options: Pick<LifeAiInput, 'photos' | 'localLookup' | 'lifeGrant' | 'queryGrant' | 'ledgerGrant' | 'memoryGrant' | 'expectedDestination'> & { captureAt?: number; skipRecall?: boolean; ledgerAnalysis?: boolean; ledgerReview?: LifeLedgerReview },
+  options: {agent?:Pick<AgentOptions,'auto'|'today'|'origin'|'confirm'|'stopSignal'|'skillId'>} & Pick<LifeAiInput, 'photos' | 'localLookup' | 'lifeGrant' | 'queryGrant' | 'ledgerGrant' | 'memoryGrant' | 'expectedDestination'> & { captureAt?: number; skipRecall?: boolean; ledgerAnalysis?: boolean; ledgerReview?: LifeLedgerReview },
 ): ChatReply {
   const running = active.get(draft.key);
   if (running) return running;
@@ -143,16 +186,16 @@ export function startChatReply(
   reply.done = (async () => {
     // 先保存用户消息和请求状态，再发送；保存失败时仍在内存中保留完整草稿。
     await persist();
+    let failedQuestion:LifeChatMessage|undefined;
     try {
       if (signal.aborted) throw new Error('已停止');
       const question = draft.messages[messageIndex].content;
       const capture = !regenerate && options.captureAt != null && !options.ledgerAnalysis
         && !options.ledgerGrant && !options.queryGrant && !options.lifeGrant && !options.localLookup && !draft.aiExcluded && !draft.messages[messageIndex].ledgerAnalysis;
-      const lookup = !options.photos?.length && chatLookup(draft.messages.slice(Math.max(0, messageIndex - 2), messageIndex + 1));
-      const directQuery = lookup && lookup.kind !== 'offline';
-      const memoryGrant = options.memoryGrant ?? (capture && !directQuery && !options.skipRecall && options.expectedDestination && !options.photos?.length
+      const directQuery = draft.messages[messageIndex].agent?.scope==='search';
+      const memoryGrant = options.memoryGrant ?? (capture && !directQuery && (!options.agent||options.agent.auto) && !options.skipRecall && options.expectedDestination && !options.photos?.length
         ? await automaticMemoryTurn(question, options.expectedDestination, draft.messages.slice(0,messageIndex)).catch(() => undefined) : undefined);
-      const turn = await continueLifeChat({
+      const input: LifeAiInput = {
         memoryGrant,
         body: '', messages: structuredClone(draft.messages.slice(0, messageIndex + 1)
           .filter((message, index) => index === messageIndex || !message.unanswered)),
@@ -182,13 +225,47 @@ export function startChatReply(
           scheduleSave();
           notify();
         },
-      });
+      };
+      const destination=options.expectedDestination;
+      const owner=JSON.stringify([draft.key,destination]);
+      const agent=options.agent;
+      const runAgent=async()=>{
+        if(!destination||!agent)throw new Error('请先配置模型');
+        const memory=memoryGrant?await consumeMemoryTurn(memoryGrant,question,destination):undefined;
+        const before=draft.messages.slice(0,messageIndex);
+        const history=agentHistory(before,owner);
+        const saved=before.slice(-30).map(m=>({m,text:m.content,agent:JSON.stringify(m.agent)}));
+        const check=async()=>{
+          if(draft.aiExcluded||draft.messages[messageIndex]?.content!==question||
+             saved.some(({m,text,agent},i)=>draft.messages[messageIndex-saved.length+i]!==m||
+              m.content!==text||JSON.stringify(m.agent)!==agent))throw new Error('会话已变化');
+          if(draft.noteId!=null){
+            const note=await getLifeNote(draft.noteId);
+            if(!note||note.deletedAt||note.aiExcluded||note.updatedAt!==draft.sourceUpdatedAt)throw new Error('原件已变化');
+          }
+          if(memory)await assertTurnFresh(memory);
+        };
+        const assets=await getExtensions();
+        const user=draft.messages[messageIndex];
+        if(user.unanswered&&!regenerate&&!memory&&!hasMaterial(user)&&!options.ledgerAnalysis&&!options.photos?.length&&
+          !localOnly(question)&&!draft.aiExcluded)failedQuestion=user;
+        return runPersonalTask({...agent,question,signal,destination,check,assets,history,memory:memory?.item.text,
+          onDelta:input.onDelta,onStep:input.onAgentStep});
+      };
+      const task=agent?await runAgent():undefined;
+      failedQuestion=undefined;
+      if(task?.cancelled){
+        reply.cancelled=!signal.aborted&&!agent?.stopSignal?.aborted;
+        throw new DOMException('已取消本次任务','AbortError');
+      }
+      const turn=task?{...task,lifeResult:[...task.records].reverse().find(r=>r.life)?.life,
+        queryResult:[...task.records].reverse().find(r=>r.ledger)?.ledger,lookupResult:undefined}:await continueLifeChat(input);
       if (signal.aborted) throw new Error('已停止');
       if (regenerate) draft.messages.splice(messageIndex + 1);
       const answered = draft.messages[messageIndex];
       delete answered.unanswered;
-      if (options.ledgerAnalysis) answered.ledgerAnalysis = true;
-      if (turn.lifeResult) answered.plannedLife = true;
+      if (options.ledgerAnalysis||turn.lifeResult||turn.queryResult) answered.ledgerAnalysis = true;
+      if (turn.lifeResult&&!turn.queryResult) answered.plannedLife = true;
       if (turn.queryResult) answered.plannedLedger = true;
       if (turn.lookupResult) answered.localLedger = true;
       // 多条取消后若仅重试较早的问题，让它和本次回答成对，不把后续未发送内容当作已获回复。
@@ -196,6 +273,18 @@ export function startChatReply(
         draft.messages.splice(messageIndex, 1);
         draft.messages.push(answered);
       }
+      if(task){
+        const phase=task.state?.phase;
+        const sensitive=!!(task.steps.length||task.sources.length||task.catalog||task.skill||task.place||
+          task.localAppendix||task.references?.length||task.usedOrigin||task.state?.pending);
+        const state=phase==='waiting'||!phase&&task.clarify?'clarify':
+          phase==='partial'||!phase&&task.partial?'partial':task.proposal||task.skillDraft?'proposal':
+          task.sources.length||task.bindings?.length?'task':task.catalog?'catalog':sensitive?'task':'chat';
+        const historical=state!=='chat'&&(state!=='clarify'||sensitive)&&canRetainHistoryText(task)&&
+          !memoryGrant&&!options.ledgerAnalysis&&!hasMaterial(answered)&&!options.photos?.length;
+        const parent=draft.messages.at(-2)?.agent;
+        answered.agent=newTurn(state,waitingForInput(parent)?parent?.id:undefined,historical,sensitive);
+      }else if(answered.agent)answered.agent={...answered.agent,state:'task'};
       const parsed = parseChatChartResponse(turn.reply);
       const chart = options.ledgerAnalysis ? options.ledgerReview && ledgerChatChart(options.ledgerReview) : parsed.chart;
       const chartUnavailable = options.ledgerReview && isChatChartQuestion(options.ledgerReview.question) && !chart;
@@ -204,10 +293,15 @@ export function startChatReply(
         ...(chart ? { chart } : {}),
         ...(memoryGrant ? { memoryContext: true } : {}),
         ...(turn.search ? { search: structuredClone(turn.search) } : {}),
-        ...(turn.lifeResult ? {plannedLife:true} : {}),
+        ...(answered.agent?{agent:{...answered.agent}}:{}),
+        ...(turn.lifeResult&&!turn.queryResult ? {plannedLife:true} : {}),
         ...(turn.queryResult ? {plannedLedger:true} : {}),
         ...(turn.lookupResult ? {localLedger:true} : {}),
-        ...(options.ledgerAnalysis ? { ledgerAnalysis: true } : {}) });
+        ...(answered.ledgerAnalysis ? { ledgerAnalysis: true } : {}) });
+      if(task){
+        taskEvidence.set(draft.messages.at(-1)!,task);
+        owners.set(task,owner);
+      }
       if (options.ledgerReview && options.expectedDestination) reportEvidence.set(draft.messages.at(-1)!,{
         review:options.ledgerReview,destination:{...options.expectedDestination},
       });
@@ -215,14 +309,20 @@ export function startChatReply(
       if (turn.queryResult) queryEvidence.set(draft.messages.at(-1)!,turn.queryResult);
       if (turn.lookupResult) localEvidence.set(draft.messages.at(-1)!,turn.lookupResult);
       draft.chatReply = undefined;
-      if (capture && !directQuery) {
+      if (capture && !directQuery && (!task||answered.agent?.state==='chat')) {
         // 附加保存失败也必须保留已收到的正常回复。
         reply.captureFeedback = await captureLifeTurn(draft, question, options.captureAt!, signal)
           .catch(() => signal.aborted ? '已停止自动保存' : '自动保存未完成，原话仍在聊天中');
       }
     } catch (error) {
       reply.error = error;
-      draft.chatReply!.status = signal.aborted ? 'stopped' : 'failed';
+      const stopped=signal.aborted||options.agent?.stopSignal?.aborted||error instanceof DOMException&&error.name==='AbortError';
+      draft.chatReply!.status = stopped ? 'stopped' : 'failed';
+      // 只保留用户发起且确实中断的任务。检查点和失败原因均不参与后续回读。
+      if(failedQuestion&&failedQuestion===draft.messages[messageIndex]&&!draft.aiExcluded){
+        if(!stopped)failedQuestion.agent=newTurn('pending',undefined,true);
+        else if(canReviewText(failedQuestion.agent))delete failedQuestion.agent;
+      }
       if (['enabled', 'searching'].includes(draft.chatReply!.search?.status ?? '')) {
         draft.chatReply!.search = { status: 'failed', sources: [] };
       }

@@ -7,7 +7,8 @@ const ledgerSource = /查账|账本|账单|账目|账簿|账务|流水|记账(?:
 const money = /财务|消费|开销|支出|收入|收支|花了|花费|花过|我.{0,20}多少钱|开支|付过|支付|付款|扣款|缴费|商家|转账|借贷|退款|报销|余额|账上|交易/;
 const ask = /增长|涨幅|降幅|同比|环比|波动|变化|异常|比.{0,24}[多高低少贵]|趋势|图表|画成|画图|折线图|柱状图|占比|付没付|交没交|付了没|交了没|过吗|查|搜|找|翻翻|看看|看下|看一下|统计|算|对比|分析|比较|列出|按.{1,12}(?:排|分|看|汇总)|有哪些|有没有|几笔|多少|多久|哪[里天家次笔]|最[贵多高低大少后]|什么时候|上次|是否|几次|[?？]/;
 // 入口只识别数据来源、意图和隐私边界，不在此处提取商户、品类和时间。
-export const noSend = /离线|仅(?:用)?本地|只在本机|只用本地|不要外发|不外发|不出设备|不发给|不上传|(?:别|先不|不(?:要|用|允许|想|必)?|禁止|无需|请勿)(?:再|去|帮我|给我|向|把|看|读取)*(?:联网|上网|发送|外发|发给|上传|调用)/;
+export {noSend} from './outbound';
+import {noSend} from './outbound';
 const avoid = [
   noSend,
   /(?:不(?:要|用|准|必|允许|想)|先不|请勿|别|禁止|无需)(?:再|去|帮我|给我|向|把|看|读取)*(?:查|看|翻|找|读|用|访问|分析)|不要把|别把/,
@@ -99,6 +100,7 @@ export const queryTypes=['expense','income','transfer','loan','refund','reimburs
 export const queryFields=['any','note','category','merchant','account','fromAccount','toAccount','tag','loanKind','reimburseStatus'] as const;
 const ops=['contains','equals','excludes'] as const;
 const groups=['none','day','month','year','weekday','category','type','merchant','account'] as const;
+const taskGroups=[...groups,'note'] as const;
 const orders=['newest','oldest','largest','smallest'] as const;
 type Filter={field:typeof queryFields[number];op:typeof ops[number];values:string[]};
 export interface LedgerPlan {
@@ -107,7 +109,7 @@ export interface LedgerPlan {
   from:string; to:string; types:(typeof queryTypes[number])[]; where:Filter[];
   analysis?:AnalysisMode;
   offset?:number; weekdays?:number[]; startHour?:number; endHour?:number;
-  minFen?:number; maxFen?:number; groupBy:typeof groups[number]; order:typeof orders[number]; limit?:number;
+  minFen?:number; maxFen?:number; groupBy:typeof taskGroups[number]; order:typeof orders[number]; limit?:number;
 }
 
 const strings=(values:readonly string[])=>({type:'string',enum:values});
@@ -144,6 +146,18 @@ export const queryTool={type:'function',function:{name:'query_ledger',descriptio
     queries:{type:'array',minItems:1,maxItems:3,items:{type:'object',additionalProperties:false,properties,required:['from','to','types','where']}},
   }},
 }};
+
+// 仅在支持本机分组别名还原的任务通道发布备注分组。旧查询协议继续使用原白名单。
+const taskQueries=queryTool.function.parameters.properties.queries;
+export const taskQueryTool={...queryTool,function:{...queryTool.function,parameters:{...queryTool.function.parameters,
+  properties:{
+    statistics:{type:'array',maxItems:3,uniqueItems:true,items:strings(['extremes','mean','timing']),
+      description:'额外指标，默认省略。仅在用户明确要求时选择，extremes 最大最小，mean 平均单笔，timing 首次、最近时间和平均间隔。'},
+    queries:{...taskQueries,items:{...taskQueries.items,properties:{...properties,
+    groupBy:{...strings(taskGroups),description:'按同一字段汇总用分组。note 按备注分组，返回代号，本机将代号替换成组名。'},
+    order:{...strings(orders),description:'按金额从低到高用 smallest，从高到低用 largest。备注分组时按合计排序。'},
+  }}}},
+}}};
 
 export const planningPrompt=[
   '你是拾光账本的查询规划器。根据当前问题和相邻的用户查账问题编制只读查询，一次提交完整计划。只查询个人账单。不要回答金额、模拟结果、联网或写代码。',
@@ -203,7 +217,7 @@ function expandQuery(item:unknown,previous?:LedgerPlan[]){
   return merged;
 }
 
-export function parseQueries(raw:string,today:string,previous?:LedgerPlan[]):LedgerPlan[] {
+export function parseQueries(raw:string,today:string,previous?:LedgerPlan[],mode?:'task'):LedgerPlan[] {
   if (typeof raw!=='string'||raw.length>12000) invalid();
   let value:unknown;
   try { value=JSON.parse(raw.trim().replace(/^```(?:json)?\s*([\s\S]*?)\s*```$/i,'$1')); } catch { invalid(); }
@@ -232,7 +246,7 @@ export function parseQueries(raw:string,today:string,previous?:LedgerPlan[]):Led
     const limit=q.limit===undefined?undefined:integer(q.limit,50,1);
     if (from==='all'&&!where.length&&!limit&&!weekdays&&startHour==null&&endHour==null&&minFen==null&&maxFen==null) invalid();
     const analysis=q.analysis===undefined?undefined:choose(q.analysis,modes);
-    return {from,to,types,where,analysis,minFen,maxFen,limit,offset,weekdays,startHour,endHour,groupBy:choose(q.groupBy===undefined?'none':q.groupBy,groups),
+    return {from,to,types,where,analysis,minFen,maxFen,limit,offset,weekdays,startHour,endHour,groupBy:choose(q.groupBy===undefined?'none':q.groupBy,mode==='task'?taskGroups:groups),
       order:choose(q.order===undefined?'newest':q.order,orders)};
   });
 }

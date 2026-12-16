@@ -16,7 +16,7 @@ import { queryEvidence } from './lifeChatSession';
 const fields={any:'关键词',category:'分类',merchant:'商家',account:'账户',tag:'标签',note:'备注',
   fromAccount:'转出账户',toAccount:'转入账户',loanKind:'借贷类型',reimburseStatus:'报销状态'};
 const kinds={expense:'支出',income:'收入',loan:'借贷',transfer:'转账',refund:'退款',reimbursement:'报销到账'};
-const groups={none:'',month:'月份',year:'年份',day:'日期',weekday:'星期',type:'类型',category:'分类',account:'账户',merchant:'商家'};
+const groups={none:'',month:'月份',year:'年份',day:'日期',weekday:'星期',type:'类型',category:'分类',account:'账户',merchant:'商家',note:'备注'};
 const orders={newest:'从新到旧',oldest:'从早到晚',largest:'从高到低',smallest:'从低到高'};
 function scope(q:LedgerPlan){
   const dates=q.from==='all'?'全部记录至 '+q.to:q.from+' 至 '+q.to;

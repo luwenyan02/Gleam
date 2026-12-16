@@ -86,8 +86,7 @@ def run(browser, width):
     click('undo')
     expect(s).to_be_hidden()
     assert wish()['planned'] and not wish()['visits']
-    p.locator('#life-chat-input').fill('把日落面馆标记为完成，关联昨天那笔午饭')
-    p.locator('[data-life-chat-send]').click()
+    start('把日落面馆标记为完成，关联昨天那笔午饭')
     click('bill="1"')
     p.evaluate("""() => new Promise(ok=>{
       const req=indexedDB.open('GleamDB'); req.onsuccess=()=>{

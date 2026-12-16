@@ -1,4 +1,6 @@
-import { requestAiChat, requestToolTurn, ToolSupportError } from './aiRepo';
+import {restoreToolMode} from '../aiChatOptions';
+import {assertModelSend} from '../outbound';
+import { requestAiChat, requestToolTurn } from './aiRepo';
 import { allowsLedgerTools } from './ledgerAgent';
 import { getSetting } from './settingsRepo';
 import { QueryPlanError } from '../ledgerPlan';
@@ -20,35 +22,32 @@ export async function requestPlans<T>(options:{
   parse:(raw:string)=>T[];maxPlans:number;destination:Destination;signal:AbortSignal;check?:Guard;
 }):Promise<T[]>{
   const {tool,prompt,input,parse,maxPlans,destination,signal,check}=options;
+  const scope=input as {question?:string;context?:string[]};
+  if(scope.question)assertModelSend(scope.question);
+  for(const item of scope.context??[])assertModelSend(item);
   const user={role:'user',content:JSON.stringify(input)};
   const read=(raw:string)=>/^\s*\{\s*"clarify"\s*:\s*true\s*\}\s*$/.test(raw)?[]:parse(raw);
+  await restoreToolMode(destination);
   if(allowsLedgerTools(destination)){
-    try{
-      const reply=await requestToolTurn(destination,{signal,tools:[tool],
-        messages:[{role:'system',content:prompt},user]}) as {tool_calls?:unknown;content?:unknown};
-      if(reply.tool_calls!=null && !(Array.isArray(reply.tool_calls) && !reply.tool_calls.length)){
-        if(!Array.isArray(reply.tool_calls)||reply.tool_calls.length>maxPlans) throw new QueryPlanError();
-        const ids=new Set<string>();
-        const plans=reply.tool_calls.flatMap(call=>{
-          if(call?.type!=='function'||call.function?.name!==tool.function.name || typeof call.id!=='string'
-            || !/^[a-zA-Z0-9_.:-]{1,128}$/.test(call.id) || ids.has(call.id)) throw new QueryPlanError();
-          ids.add(call.id);
-          return parse(call.function.arguments);
-        });
-        if(plans.length>maxPlans) throw new QueryPlanError();
-        return plans;
-      }
-      // 有些兼容接口忽略工具而直接回答。仅对这种情况再请求一次受限 JSON，
-      // 不把拒答原文交回模型。显式的非法工具和越界参数直接拒绝。
-      if(typeof reply.content==='string' && /^\s*(?:[\[{]|```)/.test(reply.content)) {
-        return read(reply.content);
-      }
-    } catch(e){
-      if(!(e instanceof ToolSupportError)) throw e;
+    const reply=await requestToolTurn(destination,{signal,check:()=>guard(destination,signal,check),tools:[tool],
+      messages:[{role:'system',content:prompt},user]}) as {tool_calls?:unknown;content?:unknown};
+    if(reply.tool_calls!=null && !(Array.isArray(reply.tool_calls) && !reply.tool_calls.length)){
+      if(!Array.isArray(reply.tool_calls)||reply.tool_calls.length>maxPlans) throw new QueryPlanError();
+      const ids=new Set<string>();
+      const plans=reply.tool_calls.flatMap(call=>{
+        if(call?.type!=='function'||call.function?.name!==tool.function.name || typeof call.id!=='string'
+          || !/^[a-zA-Z0-9_.:-]{1,128}$/.test(call.id) || ids.has(call.id)) throw new QueryPlanError();
+        ids.add(call.id);
+        return parse(call.function.arguments);
+      });
+      if(plans.length>maxPlans) throw new QueryPlanError();
+      return plans;
     }
-    await guard(destination,signal,check);
+    // 只有当前响应本身包含完整计划时才读取。协议失败不触发第二次请求。
+    if(typeof reply.content==='string' && /^\s*(?:[\[{]|```)/.test(reply.content))return read(reply.content);
+    return [];
   }
-  const raw=await requestAiChat({privateContent:true,expectedDestination:destination,signal,messages:[
+  const raw=await requestAiChat({privateContent:true,beforeSend:()=>guard(destination,signal,check),expectedDestination:destination,signal,messages:[
     {role:'system',content:prompt+'\n只输出符合以下 JSON Schema 的一个 JSON 对象。\n'+JSON.stringify(tool.function.parameters)},user,
   ]});
   if(!/^\s*(?:[\[{]|```)/.test(raw)) return [];

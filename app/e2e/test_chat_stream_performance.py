@@ -1,6 +1,7 @@
 """流式绘制、历史节点与终态刷新回归；合成 SSE，不调用真实服务。"""
 import time
 from pathlib import Path
+from agent_scope import choose_scope
 from playwright.sync_api import sync_playwright, expect
 from test_life_ai import configure, open_life, read_rows, set_life_ai_enabled
 from chat_seed import index_chat_seed
@@ -140,7 +141,9 @@ def search_only(browser):
     page=context.new_page();page.add_init_script(BRIDGE);page.add_init_script(RAF_CONTROL)
     open_life(page);configure(page);seed(page)
     page.evaluate('''async()=>{const db=await new Promise(r=>{const q=indexedDB.open('GleamDB');q.onsuccess=()=>r(q.result)});const tx=db.transaction('settings','readwrite');for(const [key,value] of [['ai.baseUrl','https://dashscope.aliyuncs.com/compatible-mode/v1'],['ai.model','qwen3.8-max']])tx.objectStore('settings').put({key,value});await new Promise(r=>tx.oncomplete=r);db.close();}''')
-    enter(page);page.locator('#life-chat-input').fill('虚构问题：现在天气怎么样？');page.locator('[data-life-chat-send]').click()
+    enter(page)
+    choose_scope(page,'search')
+    page.locator('#life-chat-input').fill('虚构问题：现在天气怎么样？');page.locator('[data-life-chat-send]').click()
     page.wait_for_function('window.__searchRequests.length===1');observe(page)
     emit(page,[{'type':'response.web_search_call.searching'}])
     deadline=time.monotonic()+6
@@ -211,6 +214,7 @@ def foreground_priority(browser, kind):
     page.locator('[data-voice-end]').click();expect(page.locator('.chat-voice-overlay')).to_have_count(0)
     if kind=='regenerate':page.locator('[data-chat-regenerate]').click()
     else:
+        if kind=='ledger': choose_scope(page,'report')
         page.locator('#life-chat-input').fill('分析我这个月的消费。' if kind=='ledger' else '再说一个周末建议。')
         page.locator('[data-life-chat-send]').click()
     if kind=='ledger':

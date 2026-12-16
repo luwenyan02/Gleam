@@ -40,10 +40,35 @@ function resolve(root:Obj,ref:unknown) {
   return value;
 }
 
+const unsupported=['$dynamicRef','patternProperties','unevaluatedProperties','dependentSchemas','dependentRequired',
+  'propertyNames','if','prefixItems','contains','unevaluatedItems','pattern'];
+
+/** 只检查会被解析为约束的节点。示例、标题和字段名本身不参与 JSON Schema 解释。 */
+export function supportsMcpSchema(root:unknown):boolean {
+  if(!isObject(root) || root.type!=='object' || !safeJson(root))return false;
+  try {paramHeaders(root);}catch{return false;}
+  let budget=8192;
+  function accepts(shape:unknown,depth:number):boolean {
+    if(--budget<0 || depth>24)return false;
+    if(typeof shape==='boolean')return true;
+    if(!isObject(shape) || unsupported.some(k=>Object.hasOwn(shape,k)))return false;
+    const next=(rule:unknown)=>accepts(rule,depth+1);
+    if(shape.$ref!==undefined && !next(resolve(root as Obj,shape.$ref)))return false;
+    if(shape.properties!==undefined && (!isObject(shape.properties)||!Object.values(shape.properties).every(next)))return false;
+    if(shape.required!==undefined && (!Array.isArray(shape.required)||!shape.required.every(k=>typeof k==='string')))return false;
+    for(const k of ['oneOf','anyOf','allOf']) {
+      const alternatives=shape[k];
+      if(alternatives!==undefined && (!Array.isArray(alternatives)||!alternatives.length||!alternatives.every(next)))return false;
+    }
+    return ['not','items','additionalProperties'].every(k=>shape[k]===undefined||next(shape[k]));
+  }
+  return accepts(root,0);
+}
+
 /** Only inert JSON Schema constraints. Never fetch a reference, evaluate code, or run a server-supplied regexp. */
 export function assertMcpArgs(schema:unknown,args:unknown):void {
   const invalid = new Error('工具参数不符合定义，或服务使用了暂不支持的约束');
-  if (!isObject(schema) || schema.type!=='object' || !isObject(args) || !safeJson(schema) ||
+  if (!isObject(schema) || !supportsMcpSchema(schema) || !isObject(args) ||
     !safeJson(args) || JSON.stringify(args).length>16_384) throw invalid;
   let remaining=8192;
   const accept=(shape:unknown,v:unknown,depth:number):boolean=>{
@@ -51,8 +76,6 @@ export function assertMcpArgs(schema:unknown,args:unknown):void {
     if(typeof shape==='boolean')return shape;
     if(!isObject(shape))return false;
     const check=(rule:unknown)=>accept(rule,v,depth+1);
-    if (['$dynamicRef','patternProperties','unevaluatedProperties','dependentSchemas','dependentRequired',
-      'propertyNames','if','prefixItems','contains','unevaluatedItems','pattern'].some(k=>Object.hasOwn(shape,k)))throw invalid;
     if(shape.$ref!==undefined && !check(resolve(schema,shape.$ref))) return false;
     if(shape.type!==undefined && !(Array.isArray(shape.type)?shape.type:[shape.type]).some(t=>validType(t,v)))return false;
     if(shape.enum!==undefined && (!Array.isArray(shape.enum)||!shape.enum.some(a=>JSON.stringify(a)===JSON.stringify(v))))return false;

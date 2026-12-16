@@ -3,6 +3,7 @@ import json
 from datetime import datetime, timezone
 from pathlib import Path
 from playwright.sync_api import sync_playwright, expect
+from agent_scope import answer_chat, choose_scope
 from test_life_ai import open_life, read_rows, configure
 
 OUT = Path(__file__).parents[2]/'.tmp/tests/e2e/chat-record-query'
@@ -25,13 +26,10 @@ def run(browser,width,theme):
         calls.append(data)
         payload=json.dumps(data,ensure_ascii=False)
         assert 'PRIVATE' not in payload
-        if route.request.url.endswith('/responses'):
+        if len(calls) == 7:
+            assert '换个话题，一起聊聊旅行' in data['messages'][-1]['content']
             assert '一起聊聊' in payload and '羽毛球' not in payload and '打球' not in payload
-            reply='可以，聊点新鲜事。'
-            events=[{'type':'response.output_text.delta','delta':reply},
-                    {'type':'response.completed','response':{'status':'completed','output':[
-                        {'type':'message','role':'assistant','content':[{'type':'output_text','text':reply}]}]}}]
-            return route.fulfill(content_type='text/event-stream',body=''.join('data: '+json.dumps(e)+'\n\n' for e in events))
+            return answer_chat(route, '可以，聊点新鲜事。')
         assert route.request.url.endswith('/chat/completions')
         assert 'enable_search' not in payload and 'web_search' not in payload
         req=json.loads(data['messages'][-1]['content'])
@@ -87,7 +85,9 @@ def run(browser,width,theme):
     before={name:read_rows(p,name) for name in ['entries','habits','habitChecks','lifeNotes']}
     p.locator('[data-life-chat]').click()
 
-    def send(text):
+    def send(text, scope='records'):
+        if scope:
+            choose_scope(p, scope)
         p.locator('#life-chat-input').fill(text)
         p.locator('[data-life-chat-send]').click()
 
@@ -147,7 +147,7 @@ def run(browser,width,theme):
         send('查拾光，最近6个月未命中项目')
         expect(done(5)).to_contain_text('没有找到')
         assert len(calls)==6
-        send('换个话题，一起聊聊旅行')
+        send('换个话题，一起聊聊旅行', scope=None)
         expect(done(6)).to_contain_text('新鲜事')
         assert len(calls)==7 and not errors,errors
         assert all(read_rows(p,k)==v for k,v in before.items())

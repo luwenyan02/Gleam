@@ -7,6 +7,7 @@ from pathlib import Path
 from playwright.sync_api import expect, sync_playwright
 from test_chat_ledger_context import setting
 from test_entry_receipts import image
+from agent_scope import choose_scope
 from test_life_ai import configure, open_life, read_rows
 
 OUT = Path(__file__).parents[2] / '.tmp/tests/e2e/chat-ledger-analysis'
@@ -234,6 +235,7 @@ def run(page, width):
     expect(page.locator('[data-ledger-result]')).to_have_count(0)
     page.locator('[data-life-chat-photo]').click()
     page.locator('#lchat-file').set_input_files(image(page, 'PRIVATE_LEDGER_PHOTO.png', '#607d8b'))
+    choose_scope(page, 'report')
     page.locator('#life-chat-input').fill('帮我分析 2026-06 的消费情况。')
     page.locator('[data-life-chat-send]').click()
     assert_scope(page, '2026-06', 'month')
@@ -494,6 +496,7 @@ def run(page, width):
     # 新会话中失败、取消与停止请求均无成功卡；空月可本地换到非空趋势范围。
     page.locator('[data-chat-start]').click()
     page.locator('.chat-welcome').wait_for()
+    choose_scope(page, 'report')
     page.locator('#life-chat-input').fill('帮我分析 2026-06 的消费情况。')
     page.locator('[data-life-chat-send]').click()
     ready(page, 'month')

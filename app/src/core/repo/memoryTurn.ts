@@ -1,4 +1,3 @@
-import { chatLookup } from '../chatLookup';
 import { db } from '../db';
 import { recentChatContext } from '../lifeChatContext';
 import { alreadyInContext, selectMemory } from '../memoryRecall';
@@ -29,9 +28,9 @@ export function recallTopic(question: string): string | undefined {
 
 async function currentMatch(question: string) {
   const topic = recallTopic(question);
-  if (!topic) return;
-  const lookup = chatLookup([{ role: 'user', content: question }]);
-  if (lookup && lookup.kind !== 'offline') return;
+  // 仅收紧自动记忆授权。涉及公开检索或外部来源时，不隐式带入记忆，也不据此选择工具。
+  if (!topic || /联网|上网|网上|网页|搜索|检索|网搜|外部|互联网/.test(
+    topic.normalize('NFKC').replace(/[\s\u200b-\u200f\ufeff]/gu,''))) return;
   const items = await db.transaction('r', db.settings, async () => {
     if (await getSetting('life.aiEnabled') !== true || await getSetting('life.autoRecall') !== true) return;
     return listPersonalMemories();

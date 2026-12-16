@@ -170,12 +170,14 @@ export const lifePrompt=[
   '个人回忆中可能只有细节或场景，优先提取具体、能区分条目的线索。用分开的短词，不要把形容词和地点拼成必须逐字出现的长短语。用户未限定来源时请在本轮允许的所有来源里查找，便于核对关联。',
   '从 today 推算日期。多个自然月含本月至今，完整月不含本月。无时间而有主题时 from 填 all。追问参考 previousPlan 及 context，保留没变的范围与过滤，换主题要替换旧词。没有明确查询意图或歧义过大时仅输出 {"clarify":true}。',
 ].join('\n');
-export function lifeTool(sources:LifeSource[]){
+export function lifeTool(sources:LifeSource[],allowLinked=true){
   const words={type:'array',maxItems:12,items:{type:'string',minLength:1,maxLength:32}};
   return {type:'function',function:{name:'query_life',description:'检索本机生活记录和关联证据。只读。',
     parameters:{type:'object',additionalProperties:false,required:['from','to','terms','sources'],properties:{
       from:{type:'string',description:'YYYY-MM-DD 或 all'},to:{type:'string',description:'YYYY-MM-DD，含截止日'},
-      mode:{type:'string',enum:['browse','linked'],description:'点名来源的记录列表或仅其明确关联的账单。主题搜索可省略。'},
+      mode:allowLinked
+        ?{type:'string',enum:['browse','linked'],description:'点名来源的记录列表或仅其明确关联的账单。主题搜索可省略。'}
+        :{type:'string',enum:['browse'],description:'浏览已选来源的记录。按主题搜索时可省略。'},
       terms:words,exclude:words,sources:{type:'array',minItems:1,maxItems:sources.length,items:{type:'string',enum:sources}},
     }},
   }};
@@ -216,7 +218,7 @@ export function parseLifePlan(raw:string,request:LifeRequest,explicitSources?:re
       || !sources.some(s=>s==='diary'||s==='wish')) invalid();
     if(!sources.includes('ledger')) sources.push('ledger');
   }else if(sources.includes('ledger')) invalid();
-  return {...plan,mode,...(sources.includes('diary')?noteFilter(text):{})};
+  return {...plan,mode,...(!explicitSources&&sources.includes('diary')?noteFilter(text):{})};
 }
 
 /** 显式回指可以跨过无关对话。这里只产生选择条件，调用方还要在当前页面找回并核对原件。 */

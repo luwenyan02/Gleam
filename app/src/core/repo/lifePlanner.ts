@@ -1,3 +1,4 @@
+import {assertModelSend} from '../outbound';
 import { browseSummary, localLifeRead, readHabitCounts, recordGroups } from './lifeBrowse';
 import type { KeepsakeQuery } from './keepsakeQuery';
 import { noSend } from '../ledgerPlan';
@@ -152,6 +153,7 @@ export async function finishLife(grant:LifeGrant,question:string,target:Destinat
   const {review,send}=entry;
   const {result,destination}=review;
   const verify=async()=>{
+    if(send)assertModelSend(question);
     await guard(destination,signal,check);
     if(result && !await isLifeResultCurrent(result)) throw new Error(stale);
     await guard(destination,signal,check);
@@ -164,7 +166,7 @@ export async function finishLife(grant:LifeGrant,question:string,target:Destinat
   let analyzed=false;
   if(send){
     try{
-      const response=await requestAiChat({signal,expectedDestination:destination,privateContent:true,messages:[
+      const response=await requestAiChat({signal,beforeSend:verify,requireComplete:true,expectedDestination:destination,privateContent:true,messages:[
         {role:'system',content:instructions},{role:'user',content:JSON.stringify({question:review.request.question,...result.model})},
       ]});
       if(!response.trim()||response.length>12000) throw new Error('分析结果无效');

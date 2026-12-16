@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { McpService } from '../src/core/extensionAssets';
 import {
-  assertMcpArgs, callMcpTool, discoverMcp, sameMcpDefinition, forgetMcpKey, hasMcpKey, normalizeMcpUrl, saveMcpKey
+  assertMcpArgs, callMcpTool, discoverMcp, sameMcpDefinition, forgetMcpKey, hasMcpKey, McpError, normalizeMcpUrl, saveMcpKey
 } from '../src/core/mcpClient';
 
 const schema = {
@@ -137,10 +137,74 @@ it('超时和取消不等待晚到的服务响应',async()=>{
   vi.useFakeTimers();
   stub(()=>new Promise(()=>{}));
   const a=new AbortController();
-  const stopped=expect(discoverMcp(service,undefined,a.signal)).rejects.toThrow();
+  const stopped=expect(discoverMcp(service,undefined,a.signal)).rejects.toMatchObject({name:'AbortError'});
   await vi.advanceTimersByTimeAsync(1);a.abort();await stopped;
-  const expired=expect(discoverMcp(service)).rejects.toThrow(/超时/);
-  await vi.advanceTimersByTimeAsync(60_000);await expired;
+  const expired=expect(discoverMcp(service)).rejects.toMatchObject({kind:'timeout',retryable:true,message:expect.stringContaining('超时')});
+  await Promise.all([expired,vi.advanceTimersByTimeAsync(60_000)]);
+});
+
+it('默认按协议错误处理，仅网络中断、超时和服务繁忙允许重试',async()=>{
+  expect(new McpError('响应异常')).toMatchObject({kind:'protocol',retryable:false});
+  stub(()=>{throw new TypeError(secret);});
+  await expect(discoverMcp(service)).rejects.toMatchObject({
+    kind:'network',retryable:true,message:expect.not.stringContaining(secret),
+  });
+  stub(()=>new Response(new ReadableStream({start(c){c.error(new Error(secret));}}),{headers:{'content-type':'application/json'}}));
+  await expect(discoverMcp(service)).rejects.toMatchObject({
+    kind:'network',retryable:true,message:expect.not.stringContaining(secret),
+  });
+  stub(()=>{throw new DOMException(secret,'TimeoutError');});
+  await expect(discoverMcp(service)).rejects.toMatchObject({
+    kind:'timeout',retryable:true,message:expect.not.stringContaining(secret),
+  });
+  for(const [status,kind] of [
+    [408,'busy'],[429,'busy'],[500,'busy'],[503,'busy'],[401,'auth'],[403,'auth'],[413,'limit'],[415,'protocol'],[307,'config'],
+  ] as const){
+    stub(()=>new Response(secret,{status,statusText:secret}));
+    await expect(discoverMcp(service)).rejects.toMatchObject({
+      kind,retryable:kind==='busy',message:expect.not.stringContaining(secret),
+    });
+  }
+});
+
+it('配置、凭据与参数问题在发出请求前分类，不触发重试',async()=>{
+  const config={kind:'config',retryable:false};
+  const auth={kind:'auth',retryable:false};
+  expect(()=>normalizeMcpUrl('http://example.invalid')).toThrow(expect.objectContaining(config));
+  expect(()=>assertMcpArgs(schema,{})).toThrow(expect.objectContaining({kind:'arguments',retryable:false}));
+  await expect(discoverMcp({...service,url:'http://example.invalid'})).rejects.toMatchObject(config);
+  await expect(discoverMcp(bearer,'\r\n'+secret)).rejects.toMatchObject(auth);
+  await expect(discoverMcp(bearer)).rejects.toMatchObject(auth);
+  await expect(callMcpTool({...service,enabled:false},tool.name,{})).rejects.toMatchObject(config);
+  await expect(callMcpTool(service,tool.name,{})).rejects.toMatchObject({kind:'arguments',retryable:false});
+  expect(post).not.toHaveBeenCalled();
+});
+
+it('区分远端参数问题、协议拒绝、空结果及超限，不回显错误正文或重放调用',async()=>{
+  for(const [kind,message] of [
+    ['arguments',{error:{code:-32602,message:secret}}],
+    ['protocol',{error:{code:-32000,message:secret}}],
+    ['execution',{result:{isError:true,content:[{type:'text',text:secret}]}}],
+    ['empty',{result:{content:[]}}],
+    ['limit',{result:{content:[{type:'text',text:secret.repeat(1000)}]}}],
+  ] as const){
+    requests.length=0;
+    stub(({id,method})=>method==='tools/call'?Response.json({jsonrpc:'2.0',id,...message}):rpc(id,reply(method)));
+    await expect(callMcpTool(service,tool.name,{name:'大地'})).rejects.toMatchObject({
+      kind,retryable:false,message:expect.not.stringContaining(secret),
+    });
+    expect(requests.filter(r=>r.body.method==='tools/call')).toHaveLength(1);
+  }
+});
+
+it('非法编码与超大响应不误报为网络故障',async()=>{
+  const headers={'content-type':'application/json'};
+  stub(()=>new Response(Uint8Array.of(0xff),{headers}));
+  await expect(discoverMcp(service)).rejects.toMatchObject({kind:'protocol',retryable:false});
+  stub(()=>new Response('{}',{headers:{...headers,'content-length':'1048577'}}));
+  await expect(discoverMcp(service)).rejects.toMatchObject({kind:'limit',retryable:false});
+  stub(()=>new Response('x'.repeat(1048577),{headers}));
+  await expect(discoverMcp(service)).rejects.toMatchObject({kind:'limit',retryable:false});
 });
 
 it('同一工具的参数显示顺序变化不影响核验，类型或含义变化时拒绝',async()=>{
@@ -194,4 +258,48 @@ it('阻止外部服务额外发起请求，忽略领用凭据的远端错误正�
     await expect(callMcpTool(service,tool.name,{name:'大地'})).rejects.toThrow(expect.not.stringContaining(secret));
   }
   expect(requests.filter(r=>r.body.method==='tools/call')).toHaveLength(3);
+});
+
+it('保留声明只读与风险未知的区别，执行前声明消失则停止',async()=>{
+  const onlyRead={...tool,annotations:{readOnlyHint:true}};
+  stub(({id,method})=>rpc(id,method==='tools/list'?{tools:[onlyRead, {...tool,name:'uncertain'}]}:reply(method)));
+  const [read,unknown]=await discoverMcp(service);
+  expect(read.readOnlyHint).toBe(true);
+  expect(unknown.readOnlyHint).toBeUndefined();
+  expect(sameMcpDefinition(read,{...tool,enabled:false})).toBe(false);
+  stub(({id,method})=>rpc(id,reply(method)));
+  await expect(callMcpTool({...service,tools:[{...read,enabled:true}]},tool.name,{name:'大地'})).rejects.toMatchObject({kind:'config'});
+  expect(requests.map(r=>r.body.method)).not.toContain('tools/call');
+});
+
+it('不兼容的定义只可查看，执行前阻止不支持的约束和外部引用',async()=>{
+  for(const rule of [{pattern:'^.+'},{$ref:'https://private.invalid'},{oneOf:[{pattern:'.*'}]}]){
+    const item={...tool,enabled:true,inputSchema:{type:'object',properties:{field:rule},required:['field']}};
+    await expect(callMcpTool({...service,tools:[item]},item.name,{field:'fixture'})).rejects.toThrow();
+  }
+  expect(post).not.toHaveBeenCalled();
+});
+
+it('未知风险工具发出后未获结果时不重放，握手失败与明确只读保留单步重试',async()=>{
+  for (const declared of [true,false]) {
+    const raw=declared ? {...tool,annotations:{readOnlyHint:true}} : tool;
+    stub(({id,method})=>{
+      if(method==='tools/call')throw new TypeError('network');
+      return rpc(id,method==='tools/list' ? {tools:[raw]} : reply(method));
+    });
+    await expect(callMcpTool(service,tool.name,{name:'大地'})).rejects.toMatchObject({kind:'network',retryable:declared});
+  }
+  stub(()=>new Response(null,{status:503}));
+  await expect(callMcpTool(service,tool.name,{name:'大地'})).rejects.toMatchObject({kind:'busy',retryable:true});
+  expect(requests.filter(r=>r.body.method==='tools/call')).toHaveLength(2);
+});
+
+it('握手期间撤销密钥立即停止，不再发送下一项请求',async()=>{
+  await saveMcpKey(bearer,secret);
+  stub(async({id,method})=>{
+    if(method==='initialize')await forgetMcpKey(bearer);
+    return rpc(id,reply(method));
+  });
+  await expect(callMcpTool(bearer,tool.name,{name:'秋山'})).rejects.toThrow(/密钥|授权/);
+  expect(requests.map(r=>r.body.method)).toEqual(['initialize']);
 });

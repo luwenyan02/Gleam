@@ -1,3 +1,4 @@
+import {assertModelSend} from '../outbound';
 import { QueryPlanError, continuesRecords, inspection, refersToResult, type AnalysisMode, clarification, parseQueries, planningPrompt, ledgerTool, type LedgerPlan, type LedgerRequest } from '../ledgerPlan';
 import { auditPrompt, detailPrompt, evidencePreview, parseDecisions, type EvidencePreview, type QueryAudit } from '../ledgerEvidence';
 import { formatFenCny } from '../money';
@@ -217,7 +218,7 @@ async function auditCandidates(review:QueryReview,payload:EvidencePreview,verify
   for(const [i,batch] of payload.batches.entries()){
     if(i) await verify();
     onStep?.('复核匹配线索（'+(i+1)+'/'+payload.batches.length+'）');
-    const raw=await requestAiChat({signal,expectedDestination:review.destination,privateContent:true,
+    const raw=await requestAiChat({signal,beforeSend:verify,requireComplete:true,expectedDestination:review.destination,privateContent:true,
       messages:[{role:'system',content:auditPrompt},{role:'user',content:payload.bodies[i]}]});
     const byKey=parseDecisions(raw,batch.map(g=>g.key));
     for(const group of batch){
@@ -249,6 +250,7 @@ export async function finishQuery(grant:QueryGrant,question:string,target:Destin
   const {review,mode,payload}=entry;
   const {destination}=review;
   const verify=async()=>{
+    if(payload)assertModelSend(question);
     await guard(destination,signal,check);
     await fresh(review,signal);
     await guard(destination,signal,check);
@@ -266,7 +268,7 @@ export async function finishQuery(grant:QueryGrant,question:string,target:Destin
       }else{
         const prompt=(mode==='detail'?detailPrompt:instructions)
           +(review.plans.some(p=>p.records)?'\n'+recordInstructions:'');
-        const result=await requestAiChat({signal,expectedDestination:destination,privateContent:true,
+        const result=await requestAiChat({signal,beforeSend:verify,requireComplete:true,expectedDestination:destination,privateContent:true,
           messages:[{role:'system',content:prompt},{role:'user',content:payload.bodies[0]}]});
         if(!result.trim() || result.length>12000) throw new Error('分析结果无效');
         reply=result.trim();
@@ -287,7 +289,7 @@ export async function finishQuery(grant:QueryGrant,question:string,target:Destin
 /** 综合任务和单独查账共享计划校验、原件快照及复核能力。这里不产生任何对外发送许可。 */
 export async function readTaskLedger(source:LedgerRequest,raw:string,target:Destination,signal:AbortSignal) {
   await guard(target,signal);
-  const plans=source.source==='records'?parseRecordPlan(raw,source):parseQueries(raw,source.today);
+  const plans=source.source==='records'?parseRecordPlan(raw,source,null):parseQueries(raw,source.today,undefined,'task');
   if(!plans.length) throw new QueryPlanError();
   const results=await executeQueries(plans,signal);
   const projection=JSON.stringify({...source,queries:plans.map((plan,i)=>({plan,summary:results[i].summary}))});

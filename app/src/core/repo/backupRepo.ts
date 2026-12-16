@@ -13,7 +13,7 @@ import Dexie, { type EntityTable } from 'dexie';
 import { db, now } from '../db';
 import { emit, type AppEvent } from '../store';
 import type { BackupRecord } from '../types';
-import { EXTENSION_KEY, extensionRow, portableExtensions, type McpService, type ExtensionAssets } from '../extensionAssets';
+import { EXTENSION_KEY, extensionRow, portableExtensions, storedExtensions, type McpService, type ExtensionAssets } from '../extensionAssets';
 import { forgetMcpKey } from '../mcpCredentials';
 
 /** 主库全部表名（与 db.ts schema 一一对应，导出/恢复按此清单遍历） */
@@ -124,7 +124,7 @@ async function applyRestore(dump: Partial<TableDump>, onProgress?: (progress: Re
     const local = await db.settings.get(EXTENSION_KEY);
     if (replaceExtensions) {
       const previous = local ? extensionRow([local])!.value : {skills:[], services:[]};
-      if (expectedExtensions && JSON.stringify(previous) !== JSON.stringify(expectedExtensions)) {
+      if (expectedExtensions && JSON.stringify(previous) !== JSON.stringify(storedExtensions(expectedExtensions))) {
         throw new Error('本机技能或服务已变化，请重新核对恢复范围');
       }
       retired.push(...previous.services.filter(s => s.credentialId));
