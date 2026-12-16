@@ -1,20 +1,21 @@
 """百炼文字搜索回归。仅使用拦截的合成 SSE，不接触真实服务和本机账本。"""
 import json
 from pathlib import Path
+from agent_scope import choose_scope
 from urllib.parse import urlsplit
 
 from playwright.sync_api import expect, sync_playwright
 from test_browser_usability import assert_usable
-from test_chat_web_search import BRIDGE, assert_no_search_info, finish
+from test_chat_web_search import BRIDGE, assert_no_search_info
 from test_life_ai import URL, configure, open_life, read_rows
 
 OUT = Path(__file__).parents[2] / '.tmp/tests/e2e/qwen4-search'
 BASE = 'https://dashscope.aliyuncs.com/compatible-mode/v1'
-QUESTION = '先帮我查查今天的天气情况'
 PRIVATE = '我喜欢在北京的胡同散步，暗号是橙舟。'
 
 
 def send(page, question):
+    choose_scope(page,'search')
     page.locator('#life-chat-input').fill(question)
     page.locator('[data-life-chat-send]').click()
 
@@ -89,18 +90,7 @@ def run(browser, width):
         if width == 390:
             page.evaluate('document.documentElement.style.setProperty("--seed-type", "1.3")')
         page.locator('[data-life-chat]').click()
-        send(page, QUESTION)
-        page.wait_for_function("window.__searchRequests.length || document.querySelector('.assistant .chat-message-text')")
-        calls = page.evaluate('window.__searchRequests')
-        if calls:
-            payload = calls[0]
-            reason = '未接入联网搜索' if '未接入联网搜索' in json.dumps(payload['body'], ensure_ascii=False) else '提前发送'
-            raise AssertionError(f'缺少城市时应在本机追问，实际为 {payload["url"]} {reason}')
-        expect(page.locator('.assistant .chat-message-text')).to_have_text('你想查哪个城市的天气？')
-        expect(page.locator('[data-life-chat-stop]')).to_be_hidden()
-        assert_no_search_info(page)
-
-        send(page, '北京')
+        send(page, '今天北京的天气情况')
         payload = request(page, 1)
         assert payload['url'] == BASE + '/chat/completions'
         body = payload['body']
@@ -122,10 +112,10 @@ def run(browser, width):
 
         send(page, '云是怎样形成的？')
         regular = request(page, 3)
-        assert regular['url'] == BASE + '/responses'
-        assert regular['body']['reasoning']['effort'] == 'low'
-        assert regular['body']['tools'] == [{'type': 'web_search'}] and regular['body']['store'] is False
-        finish(page, '水蒸气冷凝成小水滴。', searched=False)
+        assert regular['url'] == BASE + '/chat/completions'
+        assert regular['body']['search_options']['forced_search'] is True
+        assert [m['content'] for m in regular['body']['messages'] if m['role'] == 'user'] == ['云是怎样形成的？']
+        finish_weather(page, '水蒸气冷凝成小水滴。')
         expect(page.locator('.assistant .chat-message-text').last).to_have_text('水蒸气冷凝成小水滴。')
         assert_no_search_info(page)
         assert page.evaluate('window.__searchRequests.length') == 3

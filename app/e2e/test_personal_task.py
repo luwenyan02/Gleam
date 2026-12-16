@@ -1,5 +1,6 @@
 """端到端验证任务、服务、连续追问。仅虚构资料，阻断实际外发。"""
 import json
+from agent_scope import choose_scope
 from datetime import datetime, timezone
 from urllib.parse import urlsplit
 from playwright.sync_api import expect, sync_playwright
@@ -42,21 +43,36 @@ def run(browser, width):
         model.append(data)
         index=len(model)
         if index==1:
-            reply={'tool_calls':[tool('use_skill',{'index':1},1)]}
+            assert '演示服务1' not in req.post_data and '选时间' not in str(data.get('tools'))
+            reply={'tool_calls':[tool('discover',{'mode':'plan','kind':'skill'},0)]}
         elif index==2:
-            reply={'tool_calls':[tool('query_life',{'from':'all','to':'2026-12-14','terms':[],'sources':['wish'],'mode':'browse'},2)]}
+            reply={'tool_calls':[tool('use_skill',{'index':1},1)]}
         elif index==3:
+            reply={'tool_calls':[tool('query_life',{'from':'all','to':'2026-12-14','terms':[],'sources':['wish'],'mode':'browse'},2)]}
+        elif index==4:
             assert WISH in json.dumps(data,ensure_ascii=False)
             reply={'tool_calls':[tool('mcp_1',{'title':WISH},3),tool('mcp_2',{'title':WISH},4)]}
-        elif index==4:
+        elif index==5:
             assert all(t in json.dumps(data,ensure_ascii=False) for t in ['周日下午','周日上午'])
             reply={'content':'两个时段不同，可以选周日上午。'}
-        elif index==5:
-            reply={'tool_calls':[tool('query_habits',{'from':'2026-11-01','to':'2026-11-30','terms':[]},5)]}
         elif index==6:
-            assert '拓印研习' in json.dumps(data,ensure_ascii=False)
-            reply={'tool_calls':[tool('query_ledger',{'queries':[{'from':'2026-11-01','to':'2026-11-30','types':['expense'],'where':[]}]},6)]}
+            reply={'tool_calls':[tool('discover',{'mode':'show','service':'演示服务2'},9)]}
         elif index==7:
+            assert all(item['function']['name']!='query_habits' for item in data['tools'])
+            reply={'tool_calls':[tool('open_records',{},11)]}
+        elif index==8:
+            assert any(item['function']['name']=='query_habits' for item in data['tools'])
+            reply={'tool_calls':[tool('query_habits',{'from':'2026-11-01','to':'2026-11-30','terms':[]},5)]}
+        elif index==9:
+            assert '拓印研习' not in json.dumps(data,ensure_ascii=False)
+            reply={'tool_calls':[tool('recall_previous',{'sources':['ledger'],'item':1},10)]}
+        elif index==10:
+            assert '拓印研习' in json.dumps(data,ensure_ascii=False)
+            assert all(t['function']['name']!='query_habits' for t in data['tools'])
+            ledger=next(t['function'] for t in data['tools'] if t['function']['name']=='query_ledger')
+            assert 'subject' in ledger['parameters']['properties']['queries']['items']['required']
+            reply={'tool_calls':[tool('query_ledger',{'queries':[{'from':'2026-11-01','to':'2026-11-30','types':['expense'],'subject':'拓印研习','where':[]}]},6)]}
+        elif index==11:
             reply={'tool_calls':[tool('prepare_action',{'kind':'create','title':'试学拓印'},7)]}
         else:
             errors.append('unexpected model turn');return route.abort()
@@ -93,10 +109,11 @@ def run(browser, width):
         p.locator('[data-life-chat]').click()
         capture('welcome')
         send('帮我结合心愿选时间，查查两个来源有哪些时段？')
-        approve('开始任务')
+        approve('把这些能力交给模型选择')
         approve('本次使用')
+        approve('仅本次读取')
         expect(bottom).to_contain_text('同意并继续')
-        assert not calls and len(model)==2
+        assert not calls and len(model)==3
         approve('同意并继续')
         expect(bottom).to_contain_text(SERVICES[0])
         capture('scope')
@@ -108,31 +125,38 @@ def run(browser, width):
         chat.locator('[data-task-receipt] summary').click()
         expect(chat.locator('[data-task-receipt]')).to_contain_text('演示服务2')
         capture('receipt')
+        choose_scope(p,'life')
         send('日记列表')
         expect(chat).to_contain_text(DIARY)
+        choose_scope(p,'life')
         send('刚才第一条心愿花了多少钱？')
         expect(chat.locator('.assistant').last).to_contain_text('52.99')
-        assert len(model)==4
+        assert len(model)==5
         send('演示服务2能做什么？')
         expect(chat.locator('.assistant').last).to_contain_text('查询时段')
+        chat.locator('[data-chat-task]').click()
+        bottom.locator('[data-task-general]').click()
         send('那帮我查询演示服务2的开放时段')
         expect(bottom).to_contain_text('开始任务')
         expect(bottom).not_to_contain_text('帮我结合心愿选时间')
         bottom.locator('[data-task-no]').click()
-        expect(chat).to_contain_text('已取消任务')
-        assert len(model)==4
+        expect(chat).to_contain_text('已取消')
+        assert len(model)==6
         send('上个月我坚持打卡的习惯有哪些？')
-        approve('开始任务')
+        approve('仅本次读取')
         expect(bottom).to_contain_text('习惯打卡')
         bottom.locator('[data-task-no]').click()
         expect(chat).to_contain_text('没有发送这组数据')
-        assert len(model)==5 and not errors,errors
+        assert len(model)==8 and not errors,errors
         send('刚才第一项花了多少钱？')
         expect(bottom).to_contain_text('拓印研习')
-        approve('开始任务')
+        approve('引用一次')
+        expect(bottom).to_contain_text('拓印研习')
+        approve('仅本次读取')
         expect(bottom).to_contain_text('同意并继续')
         bottom.locator('[data-task-no]').click()
         expect(chat.locator('.assistant').last).to_contain_text('没有发送这组数据')
+        choose_scope(p,'life')
         send('之前第一项花了多少钱？')
         expect(bottom).to_contain_text('哪组结果')
         capture('groups')
@@ -145,7 +169,7 @@ def run(browser, width):
         expect(chat.locator('.assistant').last).to_contain_text('核对代办')
         chat.locator('[data-task-plan]').last.click()
         expect(bottom.locator('[data-action-title]')).to_have_value('试学拓印')
-        assert len(model)==7 and not errors,errors
+        assert len(model)==11 and not errors,errors
         print('PASS 综合任务、同名跨服务、隔轮追问、拒绝外发',width,flush=True)
     except Exception:
         print(errors,chat.locator('#life-chat-status').all_text_contents(),bottom.all_inner_texts()[0:1].__str__()[:250],flush=True)

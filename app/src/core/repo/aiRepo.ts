@@ -1,4 +1,3 @@
-import type { ToolRequest } from '../agentHarness';
 /**
  * 拾光 · AI 记账仓库（aiRepo）
  * AI 记账收件箱的数据层：OpenAI 兼容 Vision/文本识别、待确认队列（settings KV）、
@@ -9,12 +8,14 @@ import type { ToolRequest } from '../agentHarness';
  * 金额 ≤0、日期非法均把校验分压到阈值之下，强制进待确认（不静默入账）。
  */
 import { db, now, stamp } from '../db';
+import { AgentError, parseTaskObject, type ToolRequest } from '../taskLoop';
+import { isStructuredReply } from '../taskPresentation';
 import { parseYuanToFen } from '../money';
 import type { Account, AiPendingItem, Attachment, Category, ChatWebSearch, ImportBatch } from '../types';
 import { getSetting, setSetting } from './settingsRepo';
 import { listCategories } from './categoryRepo';
 import { listAccounts } from './accountRepo';
-import { assertImageModel, chatOptions } from '../aiChatOptions';
+import { assertImageModel, chatOptions, jsonDecisionOptions, nativeToolEndpoint, rememberToolMode, toolProbeEndpoint } from '../aiChatOptions';
 import { collectUnreferencedAttachments } from './entryAttachmentRepo';
 import { requestWebSearchChat, searchInstructions, webSearchEndpoint } from '../chatWebSearch';
 import { fetchAiStream } from '../aiStreamTransport';
@@ -100,9 +101,18 @@ export interface AiChatRequest {
   privateContent?: boolean;
   /** 任务计划和总结不能采纳截断的输出或意外工具指令。 */
   requireComplete?: boolean;
+  jsonDecision?: boolean;
+  /** 凭据加载后、实际出站前再次复核。 */
+  beforeSend?:()=>Promise<void>;
 }
 
-export class ToolSupportError extends Error {}
+export class ToolSupportError extends AgentError {
+  constructor(readonly status:number) {
+    super(status===400||status===422?'arguments':'protocol',
+      status===404?'接口未接受工具调用，请核对地址':
+      status===400||status===422?'接口未接受工具调用，请核对模型和参数':'接口不支持本次工具请求');
+  }
+}
 
 /** 只保留状态类别。私密请求的远端错误正文不可用于诊断或回传。 */
 class AiResponseError extends Error {
@@ -113,32 +123,102 @@ function privateFailure(status:number, message:string){
   return new AiResponseError(message,status===429?'busy':'unavailable');
 }
 
-/** 百炼工具调用使用单个 JSON 响应。复用 Android 原生桥，只发给本轮已确认的官方接口。 */
-export async function requestToolTurn(destination: {baseUrl:string;model:string}, input:ToolRequest): Promise<unknown> {
+type Destination = {baseUrl:string;model:string};
+
+function checkFinish(reason:unknown,native=false){
+  if(reason==='content_filter'||reason==='refusal')throw new AgentError('refusal','模型拒绝了本次请求');
+  if(reason==='length')throw new AgentError('truncated','模型回复被截断，未执行不完整的操作');
+  if(reason!=null&&reason!=='stop'&&!(native&&reason==='tool_calls'))throw new AgentError('protocol','模型回复的结束状态无效');
+}
+
+interface TextPart {
+  role?:string; content?:string; tool_calls?:unknown; refusal?:unknown; function_call?:unknown;
+}
+
+function checkTextPart(part:TextPart|undefined){
+  if(part?.refusal)throw new AgentError('refusal','模型拒绝了本次请求');
+  if(part?.role!=null&&part.role!=='assistant'||part?.content!=null&&typeof part.content!=='string'
+    ||part?.tool_calls!=null&&(!Array.isArray(part.tool_calls)||part.tool_calls.length)||part?.function_call!=null)
+    throw new AgentError('protocol','模型回复包含非预期的角色或指令');
+}
+
+/** 原生调用与能力核验共用传输层。核验权限只能由下方固定的无个人资料请求使用。 */
+async function nativeRequest(destination:Destination, input:ToolRequest, probe=false) {
   const {baseUrl,model,apiKey} = await loadConfig();
-  const endpoint = webSearchEndpoint(baseUrl,model);
-  if (!endpoint || model.trim() !== destination.model || baseUrl.trim() !== destination.baseUrl || !/^qwen4-max$/i.test(model)) {
-    throw new Error('AI 配置已变化，请重新确认发送目的地');
+  const endpoint=probe?toolProbeEndpoint(baseUrl):nativeToolEndpoint(baseUrl,model);
+  if (!endpoint || model.trim() !== destination.model || baseUrl.trim() !== destination.baseUrl) {
+    throw new AgentError('stale','AI 配置已变化，请重新确认发送目的地');
   }
+  await input.check?.();
   if (input.signal.aborted) throw cancelledError();
-  const res = await fetchAiStream(endpoint.replace(/\/responses$/, '/chat/completions'), {
+  if (!probe&&endpoint!==nativeToolEndpoint(baseUrl,model))throw new AgentError('stale','原生工具配置已变化，请重新确认');
+  const res=await fetchAiStream(endpoint,{
     method:'POST', signal:input.signal, redirect:'error',
     headers:{'Content-Type':'application/json', Accept:'application/json', Authorization:'Bearer '+apiKey},
-    body:JSON.stringify({ model,messages:input.messages,stream:false,reasoning_effort:'low',
-      ...(input.tools.length ? {tools:input.tools,tool_choice:'auto'} : {}) }),
-  }).catch(()=>{ throw new AiResponseError('分步查账连接失败，请检查网络','network'); });
-  if (input.signal.aborted) throw cancelledError();
-  if (!res.ok) {
-    if ([400,404,422].includes(res.status)) throw new ToolSupportError('接口未接受工具调用');
-    throw privateFailure(res.status,'分步分析暂时不可用，请稍后重试');
+    body:JSON.stringify({model,messages:input.messages,stream:false,
+      ...(/^qwen4-max$/i.test(model)?{reasoning_effort:'low'}:chatOptions(baseUrl,model)),
+      ...(input.tools.length?{tools:input.tools,tool_choice:'auto',parallel_tool_calls:input.parallel??(input.batchable?.length??0)>1}:{})}),
+  }).catch(()=>{
+    if(input.signal.aborted)throw cancelledError();
+    throw new AiResponseError('连接模型失败，请检查网络','network');
+  });
+  if(input.signal.aborted)throw cancelledError();
+  if(!res.ok){
+    if([400,404,405,422,501].includes(res.status))throw new ToolSupportError(res.status);
+    throw privateFailure(res.status,'模型服务暂时不可用，请稍后重试');
   }
-  const payload = await res.json().catch(()=>{ throw new Error('工具响应格式无效'); });
-  if (input.signal.aborted) throw cancelledError();
-  const choice = payload?.choices?.[0];
-  if (!choice?.message || payload.error || (choice.finish_reason && !['stop','tool_calls'].includes(choice.finish_reason))) {
-    throw new Error('工具响应不完整，分析已停止');
+  const payload=await res.json().catch(()=>{throw new AgentError('format','工具响应格式无效');});
+  if(input.signal.aborted)throw cancelledError();
+  const choice=payload?.choices?.[0],message=choice?.message;
+  if(!message||payload.error)throw new AgentError('format','工具响应不完整，分析已停止');
+  if(message.refusal)throw new AgentError('refusal','模型拒绝了本次请求');
+  checkFinish(choice.finish_reason,true);
+  const calls=message.tool_calls;
+  if(!Array.isArray(payload.choices)||payload.choices.length!==1
+    ||message.role!=null&&message.role!=='assistant'||message.function_call!=null||calls!=null&&!Array.isArray(calls)
+    ||calls?.length&&message.content!=null&&(typeof message.content!=='string'||isStructuredReply(message.content))
+    ||choice.finish_reason!=null&&((choice.finish_reason==='tool_calls')!==!!calls?.length))
+    throw new AgentError('protocol','模型工具状态与响应不符，已停止');
+  return message;
+}
+
+export function requestToolTurn(destination:Destination,input:ToolRequest):Promise<unknown>{
+  return nativeRequest(destination,input);
+}
+
+/** 只有用户明确要求时才核验。仅用随机合成值，真实会话、目录和记录不参与，收到的指令不会运行。 */
+export async function verifyNativeTools(destination:Destination, signal?:AbortSignal):Promise<void>{
+  if(!toolProbeEndpoint(destination.baseUrl))throw new AgentError('protocol','请使用有效的 HTTPS 模型地址');
+  if(globalThis.navigator?.onLine===false)throw new AgentError('protocol','离线时无法核验原生工具能力');
+  const controller=new AbortController();
+  const cancel=()=>controller.abort();
+  signal?.throwIfAborted();
+  signal?.addEventListener('abort',cancel,{once:true});
+  const timer=setTimeout(cancel,REQUEST_TIMEOUT);
+  try {
+    const value=crypto.randomUUID();
+    const message=await nativeRequest(destination,{signal:controller.signal,
+      messages:[{role:'user',content:'请调用 gleam_probe，将 value 填写为 '+value+'。不要回答文字。'}],
+      tools:[{type:'function',function:{name:'gleam_probe',description:'仅验证模型工具协议，不执行任何操作',parameters:{
+        type:'object',properties:{value:{type:'string'}},required:['value'],additionalProperties:false,
+      }}}],
+    },true);
+    const call=message?.tool_calls?.[0],f=call?.function;
+    const failed=new AgentError('protocol','模型未通过原生工具核验，保留当前协议');
+    if(message?.tool_calls?.length!==1||call?.type!=='function'||typeof call.id!=='string'
+      ||!/^[a-zA-Z0-9_.:-]{1,128}$/.test(call.id)||f?.name!=='gleam_probe'||typeof f.arguments!=='string'
+      ||f.arguments.length>256)throw failed;
+    const args=parseTaskObject(f.arguments);
+    if(Object.keys(args).length!==1||args.value!==value)throw failed;
+    const current=await loadConfig();
+    controller.signal.throwIfAborted();
+    if(current.baseUrl.trim()!==destination.baseUrl||current.model.trim()!==destination.model)
+      throw new AgentError('stale','AI 配置已变化，请重新核验');
+    await rememberToolMode(destination,true,controller.signal);
+  }finally{
+    clearTimeout(timer);
+    signal?.removeEventListener('abort',cancel);
   }
-  return choice.message;
 }
 
 function cancelledError(): Error {
@@ -153,12 +233,13 @@ export async function requestAiChat(request: AiChatRequest): Promise<string> {
 }
 
 async function requestConfiguredChat({ baseUrl, model, apiKey }: { baseUrl: string; model: string; apiKey: string }, {
-  messages, signal, requireImageModel = false, privateContent = false, requireComplete = false, expectedDestination, onDelta, onSearch, searchRequired,
+  messages, signal, requireImageModel = false, privateContent = false, requireComplete = false, jsonDecision = false, expectedDestination, onDelta, onSearch, searchRequired, beforeSend,
 }: AiChatRequest): Promise<string> {
   if (expectedDestination && (baseUrl.trim() !== expectedDestination.baseUrl || model.trim() !== expectedDestination.model)) {
     throw new Error('AI 配置已变化，请重新确认发送目的地');
   }
   if (requireImageModel) assertImageModel(baseUrl, model);
+  if (beforeSend) await beforeSend();
   if (signal?.aborted) throw cancelledError();
   const qwen4 = /^qwen4-max$/i.test(model);
   const endpoint = onSearch || qwen4 ? webSearchEndpoint(baseUrl, model) : undefined;
@@ -191,7 +272,7 @@ async function requestConfiguredChat({ baseUrl, model, apiKey }: { baseUrl: stri
       // 绑定到用户核对过的服务，避免私密请求经重定向送到其他地址。
       ...(privateContent && expectedDestination ? {redirect:'error' as const} : {}),
       headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${apiKey}` },
-      body: JSON.stringify({ model, ...(qwen4Chat ? { reasoning_effort: 'low' } : chatOptions(baseUrl, model)), ...(forceSearch ? {
+      body: JSON.stringify({ model, ...(jsonDecision ? jsonDecisionOptions(model) : {}), ...(qwen4Chat ? { reasoning_effort: 'low' } : chatOptions(baseUrl, model)), ...(forceSearch ? {
         enable_search: true, search_options: { forced_search: true }, include_tool_usage: true,
         ...(onDelta ? { stream_options: { include_usage: true } } : {}),
       } : {}), messages, ...(onDelta ? { stream: true } : {}) }),
@@ -213,7 +294,7 @@ async function requestConfiguredChat({ baseUrl, model, apiKey }: { baseUrl: stri
       if (res.status === 429) throw new Error('AI 接口限流，请稍后重试');
       throw new Error(`AI 接口返回状态码 ${res.status}`);
     }
-    if (onDelta && res.headers.get('content-type')?.includes('text/event-stream')) {
+    if ((onDelta||requireComplete) && res.headers.get('content-type')?.includes('text/event-stream')) {
       const reader = res.body?.getReader();
       if (!reader) throw new Error('AI 未返回可用内容');
       const decoder = new TextDecoder();
@@ -235,12 +316,19 @@ async function requestConfiguredChat({ baseUrl, model, apiKey }: { baseUrl: stri
             const parsed = JSON.parse(data);
             if (parsed.error) throw new Error('生活 AI 暂时不可用，请重试');
             if (forceSearch) usage(parsed);
-            const delta = parsed.choices?.[0]?.delta?.content;
+            const part=parsed.choices?.[0];
+            if(requireComplete){
+              if(parsed.choices!=null&&(!Array.isArray(parsed.choices)||parsed.choices.length>1))
+                throw new AgentError('protocol','模型未返回唯一的候选回复');
+              checkFinish(part?.finish_reason);
+              checkTextPart(part?.delta);
+            }
+            const delta = part?.delta?.content;
             if (typeof delta === 'string') {
               content += delta;
               if (content.length > 12_000) throw new Error('AI 返回内容过长');
               // 检索用量可能在最后一帧才到，未执行搜索时不短暂展示未经核实的数字。
-              if (!forceSearch) onDelta(content);
+              if (!forceSearch) onDelta?.(content);
             }
             if (parsed.choices?.[0]?.finish_reason) {
               // 百炼会在正文结束之后单独发送一帧用量。
@@ -259,7 +347,7 @@ async function requestConfiguredChat({ baseUrl, model, apiKey }: { baseUrl: stri
         reader.releaseLock();
       }
     }
-    let data: { error?:unknown; choices?: { finish_reason?:string; message?: { content?: string; tool_calls?:unknown[] } }[] } & Parameters<typeof usage>[0];
+    let data: { error?:unknown; choices?: { finish_reason?:string; message?:TextPart }[] } & Parameters<typeof usage>[0];
     try {
       data = await res.json() as typeof data;
     } catch {
@@ -268,8 +356,12 @@ async function requestConfiguredChat({ baseUrl, model, apiKey }: { baseUrl: stri
     if (signal?.aborted) throw cancelledError();
     if (ctrl.signal.aborted) throw new Error(`AI 请求超时（${timeout / 1000} 秒）`);
     const choice = data?.choices?.[0];
-    if (requireComplete && (data?.error || choice?.message?.tool_calls?.length || (choice?.finish_reason && choice.finish_reason !== 'stop')))
-      throw new AiResponseError('任务回答不完整','format');
+    if(requireComplete){
+      if(data?.error||!Array.isArray(data?.choices)||data.choices.length!==1)
+        throw new AgentError('protocol','模型未返回唯一的候选回复');
+      checkFinish(choice?.finish_reason);
+      checkTextPart(choice?.message);
+    }
     const content = choice?.message?.content;
     if (typeof content !== 'string' || !content.trim()) {
       throw new Error(privateContent ? '生活 AI 未返回可用内容' : 'AI 接口未返回内容');

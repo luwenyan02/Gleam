@@ -5,6 +5,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from playwright.sync_api import expect, sync_playwright
+from agent_scope import choose_scope
 from test_life_ai import configure, open_life, read_rows
 
 
@@ -84,6 +85,7 @@ def run(browser, width, theme):
         route.fulfill(json={'choices': [{'message': message}]})
 
     def send(text):
+        choose_scope(page, 'ledger')
         page.locator('#life-chat-input').fill(text)
         page.locator('[data-life-chat-send]').click()
 

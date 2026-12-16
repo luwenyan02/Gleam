@@ -7,6 +7,7 @@ import { formatFenCny } from '../money';
 import { currentMemories } from '../memoryRecall';
 import type { Entry, LifeNote } from '../types';
 import { dayKey } from './entryRepo';
+import { quantityUnits } from './agentQuantities';
 import { listPersonalMemories } from './personalMemoryRepo';
 import { getSetting } from './settingsRepo';
 import { getWishBills, listWishes, wishTotals, type BillRef, type Visit } from './wishRepo';
@@ -122,25 +123,122 @@ function matcher(plan:LifePlan){
 }
 
 /** 短摘录只取一个命中字段。敏感文本、姓名字段、标识串与数字不用于外部分析。 */
-function masked(text:string,names:string[]){
+function diaryText(text:string){
+  return text.normalize('NFKC').replace(/\s+/gu,'').replace(/,/g,'，').replace(/;/g,'；').replace(/!/g,'！').replace(/\?/g,'？');
+}
+
+function masked(text:string,names:string[],diary=false){
   const normalized=compact(text);
   if(names.some(name=>normalized.includes(name))) return '';
   if(withoutPersonalContext(text) || /电话|邮箱|账号|账户|姓名|联系人|推荐人|收款人|付款人|地址|微信|订单|单号|编号|证件|车牌|银行卡|住址|病史|密码|我叫|我的名字|[〇零一二三四五六七八九]{5}/u.test(normalized)) return '';
-  return text.normalize('NFKC').replace(/\s+/gu,'').replace(/[^\p{Script=Han}。，、！？；]+/gu,'…').replace(/^…+|…+$/gu,'');
+  const normalizedText=diary?diaryText(text):text.normalize('NFKC').replace(/\s+/gu,'').replace(/,/g,'，');
+  const hide=diary?/[^\p{Script=Han}。，、！？；·《》“”「」『』]+/gu:/[^\p{Script=Han}。，、！？；]+/gu;
+  return normalizedText.replace(hide,'…').replace(/^…+|…+$/gu,'');
 }
 
-function excerpt(c:Candidate,names:string[]){
+function excerpt(c:Candidate,names:string[],limit=26){
   const [field,raw]=c.clue??['',''];
   const fallback=c.term?field+'命中检索词':'';
   if(!raw || field==='推荐人' || field==='商家') return fallback;
-  const text=masked(raw,names);
+  const text=masked(raw,names,c.row.source==='diary');
   const index=c.term?text.indexOf(c.term):0;
-  const size=Math.min(26,text.length-1);
+  const size=Math.min(limit,text.length-1);
   if(index<0 || size<Math.max(5,c.term?.length??0)) return fallback;
-  const start=Math.max(0,index-Math.min(8,size-(c.term?.length??0)));
+  let start=Math.max(0,index-Math.min(8,size-(c.term?.length??0)));
+  // 短文尾句只差几个字时，从前面的分句边界开始。长度、命中词和否定语义仍受原限制。
+  if(c.row.source==='diary'&&text.length>size&&text.length-size<=size/2){
+    const edge=[...text.matchAll(/[。，！？；]/gu)].find(m=>m.index!+1>=text.length-size&&m.index!+1<=size/2);
+    // 无检索词时保留完整首句。如果只能容下分句，再选择能保留更多完整内容的一侧。
+    const prefix=text.slice(0,size);
+    const head=Math.max(...[...prefix.matchAll(/[。，！？；]/gu)].map(m=>m.index!+1),0);
+    const keepHead=!c.term&&edge&&(/[。！？]/.test(text.slice(0,edge.index!+1))||head>=text.length-edge.index!-1);
+    if(edge&&!keepHead&&(!c.term||edge.index!<index)&&!(text.length-size===1&&text.slice(0,edge.index).includes('…')))start=edge.index!+1;
+  }
   // 截掉否定词会反转语义。不能保留上下文时，仅说明命中了哪一个字段。
   if(/不|没|未|无|否|别|非|取消|放弃/.test(text.slice(0,start)+text.slice(start+size))) return fallback;
-  return field+' · '+(start?'…':'')+text.slice(start,start+size)+(start+size<text.length?'…':'');
+  const tail=text.slice(start+size);
+  return field+' · '+(start?'…':'')+text.slice(start,start+size)+(tail&&!/^[。！？]$/.test(tail)?'…':'');
+}
+
+interface ConcealedNumber {value:number;position:number;offset:number}
+
+/** 仅定位已展示的正文。分句内有歧义、敏感内容、混合编码、过长或边界截断的数字均不绑定。
+ * position 是原脱敏正文中的位置，offset 是本次节选里的位置，均不交给模型。 */
+export function concealedNumbers(row:LifeRow,item:ModelItem,rows:LifeRow[]):ConcealedNumber[]{
+  if(row.source!=='diary'||item.source!==row.source||item.ref!==row.ref||
+    !item.excerpt.startsWith('正文 · ')||row.detail.length>=100)return [];
+  const raw=diaryText(row.detail);
+  if(!/^[\p{Script=Han}。，、！？；·《》“”「」『』\d]+$/u.test(raw)||/\d\s+\d/u.test(row.detail.normalize('NFKC'))||
+    /\d[。，、！？；·《》“”「」『』]+\d/u.test(raw))return [];
+  const values=raw.match(/\d+/g);
+  if(!values||values.some(n=>!/^[1-9]\d{0,2}$/.test(n)))return [];
+  const safe=masked(row.detail,recommenders(rows),true);
+  if(!safe||safe!==raw.replace(/\d+/g,'…'))return [];
+  const shown=item.excerpt.slice('正文 · '.length);
+  const left=shown.startsWith('…'),right=shown.endsWith('…');
+  const visible=shown.replace(/^…|…$/g,'');
+  const start=!left?0:!right?safe.length-visible.length:safe.indexOf(visible);
+  if(!visible||start<0||!safe.startsWith(visible,start)||left&&right&&start!==safe.lastIndexOf(visible))return [];
+
+  const result:ConcealedNumber[]=[];
+  let index=0;
+  for(const clause of safe.matchAll(/[^。，！？；]+/gu)){
+    const positions=[...clause[0].matchAll(/…/g)];
+    if(positions.length===1){
+      const position=clause.index!+positions[0].index!;
+      const local=position-start;
+      if(local>0&&local<visible.length-1)
+        result.push({value:Number(values[index]),position,offset:local+Number(left)});
+    }
+    index+=positions.length;
+  }
+  return result;
+}
+
+/** 只允许已脱敏且完整可见分句中的短字母数字标记。不得从命中提示、标题、被屏蔽的正文或截断的标记还原。 */
+export function concealedCodes(row:LifeRow,item:ModelItem,rows:LifeRow[]){
+  if(row.source!=='diary'||item.source!==row.source||item.ref!==row.ref||
+    !item.excerpt.startsWith('正文 · ')||row.detail.length>=100)return [];
+  const raw=diaryText(row.detail);
+  if(!/^[\p{Script=Han}。，、！？；·《》“”「」『』A-Za-z0-9]+$/u.test(raw)||
+    /[A-Za-z0-9]\s+[A-Za-z0-9]/u.test(row.detail.normalize('NFKC')))return [];
+  const safe=masked(row.detail,recommenders(rows),true);
+  if(!safe||safe!==raw.replace(/[A-Za-z0-9]+/g,'…'))return [];
+  const shown=item.excerpt.slice('正文 · '.length);
+  const left=Number(shown.startsWith('…')), visible=shown.slice(left).replace(/…$/,'');
+  const start=left?safe.indexOf(visible):0;
+  if(!visible||start<0||!safe.startsWith(visible,start)||left&&start!==safe.lastIndexOf(visible))return [];
+  const tokens=raw.match(/[A-Za-z0-9]+/g)??[];
+  let i=0;
+  return [...safe.matchAll(/[^。，！？；]+/gu)].flatMap(clause=>{
+    const marks=[...clause[0].matchAll(/…/g)],value=tokens[i];
+    i+=marks.length;
+    if(marks.length!==1||!/[A-Za-z]/.test(value)||!/[0-9]/.test(value)||value.length>10||
+      !/\p{Script=Han}/u.test(clause[0])||clause.index!<start)return [];
+    const position=clause.index!+marks[0].index!,offset=position-start+left;
+    if(shown[offset]!=='…'||!shown.slice(left).startsWith(clause[0],clause.index!-start))return [];
+    return [{value,position,offset}];
+  });
+}
+
+/** 单项心愿只产生一个可核验的本机操作数。多项、多个值、体验和带私人上下文的字段均不猜选。 */
+export function wishQuantity(result:LifeResult){
+  const [row]=result.rows;
+  if(result.rows.length!==1||row.source!=='wish'||row.visitId||row.recommender||row.relation!=='match'||
+    !result.plan.terms.length&&!result.focus||row.detail.length>=100||row.title.length>100)return;
+  const fields=[row.title,row.detail].filter(Boolean);
+  if(fields.some(text=>!masked(text,[])||/\d\s+\d/u.test(text.normalize('NFKC'))))return;
+  const raw=fields.map(diaryText).join('。');
+  if(!/^[\p{Script=Han}。，、！？；\d]+$/u.test(raw)||raw.match(/\d+/g)?.length!==1)return;
+  const match=raw.match(/\d+/)!;
+  if(!/^(?:0|[1-9]\d{0,2})$/.test(match[0])||/[第约近负半]$/u.test(raw.slice(0,match.index)))return;
+  const tail=raw.slice(match.index!+match[0].length);
+  const unit=quantityUnits.find(u=>tail.startsWith(u));
+  if(!unit)return;
+  // “个”可作为复合时间单位的前缀。无法分离完整单位、存在近似数或余数时不提供精确操作数。
+  const rest=tail.slice(unit.length);
+  if(unit==='个'&&rest&&!/^[。，、！？；]/u.test(rest)||/^(?:左右|上下|半|多|余)/u.test(rest))return;
+  return {value:Number(match[0]),unit};
 }
 
 const recommenders=(rows:LifeRow[])=>[...new Set(rows.map(row=>compact(row.recommender??'')).filter(Boolean))];
@@ -149,8 +247,20 @@ const recommenders=(rows:LifeRow[])=>[...new Set(rows.map(row=>compact(row.recom
 export function taskLifeProjection(result:LifeResult){
   const names=recommenders(result.rows);
   const items=result.model.items.map(item=>{
-    if(item.source!=='wish') return item;
     const row=result.rows[item.ref-1];
+    // 精确到一天、只有一条且没有关键词时，允许在结果核对页展示较长的脱敏分句。
+    // 只处理已可见的正文字段。不能补回被过滤、仅命中标题、或用户没有选中的内容。
+    const plan=result.plan;
+    if(item.source==='diary'&&row?.source==='diary'&&result.rows.length===1&&
+      plan.mode==='browse'&&!plan.terms.length&&plan.from===plan.to&&item.excerpt.startsWith('正文 · ')){
+      const text=masked(row.detail,names,true);
+      if(text.length>26&&text.length<=49){
+        const fragment=excerpt({row,clue:['正文',row.detail],matches:true,links:[]},names,48);
+        if(fragment.length>item.excerpt.length)return {...item,excerpt:fragment};
+      }
+    }
+    if(item.source!=='wish')return (item.source==='diary'||item.source==='memory')&&
+      (!item.excerpt||item.excerpt.endsWith('命中检索词'))?{...item,matchOnly:true}:item;
     const title=row?.source==='wish' && masked(row.title,names).slice(0,100);
     return title?{...item,title}:item;
   });

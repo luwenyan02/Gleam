@@ -6,6 +6,7 @@ from pathlib import Path
 
 from playwright.sync_api import expect, sync_playwright
 from test_chat_ledger_context import capture
+from agent_scope import choose_scope
 from test_life_ai import configure, open_life, read_rows
 from test_stats_safety import seed
 
@@ -66,6 +67,7 @@ def run(page, width):
     page.locator('.chat-welcome').wait_for()
     expect(page.locator('#life-chat-input')).to_have_value('')
 
+    choose_scope(page, 'report')
     page.locator('#life-chat-input').fill(QUESTION)
     page.locator('[data-life-chat-send]').click()
     expect(page.locator('[data-ledger-period="recent"]')).to_have_attribute('aria-pressed', 'true')
@@ -147,6 +149,7 @@ def run(page, width):
     page.locator('[data-ledger-cancel]').click()
 
     # A new query gets another review; mutation before approval invalidates the snapshot.
+    choose_scope(page, 'report')
     page.locator('#life-chat-input').fill(QUESTION)
     page.locator('[data-life-chat-send]').click()
     page.locator('[data-ledger-approve]:enabled').wait_for()
@@ -174,6 +177,7 @@ def run(page, width):
     page.locator('[data-chat-start]').click()
     page.locator('.chat-welcome').wait_for()
     expect(page.locator('#life-chat-input')).to_have_value('')
+    choose_scope(page, 'report')
     page.locator('#life-chat-input').fill(QUESTION)
     page.locator('[data-life-chat-send]').click()
     expect(page.locator('[data-ledger-error]')).to_contain_text('暂无账单')

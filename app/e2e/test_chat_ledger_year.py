@@ -4,6 +4,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 from playwright.sync_api import expect, sync_playwright
+from agent_scope import choose_scope
 from test_life_ai import URL, configure, open_life
 from test_chat_ledger_analysis import (
     MONTHS, NETS, assert_evidence, assert_read_only, assert_scope, close_evidence,
@@ -59,6 +60,7 @@ def run(page, width):
     if width == 390:
         page.evaluate("document.documentElement.style.setProperty('--seed-type', '1.3')")
     page.locator('[data-life-chat]').click()
+    choose_scope(page, 'report')
     page.locator('#life-chat-input').fill(QUESTION)
     page.locator('[data-life-chat-send]').click()
     page.locator('#sheet.open [data-ledger-preview], .life-chat-bubble.assistant').first.wait_for()

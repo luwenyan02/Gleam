@@ -2,17 +2,12 @@ import type {LifeReview} from '../../core/repo/lifePlanner';
 import type {TaskData} from '../../core/repo/taskData';
 import type {LifeChatMessage} from '../../core/types';
 import {lifePointer,type LifeRequest} from '../../core/lifeSearchPlan';
-import {localEvidence,lifeEvidence,queryEvidence,reportEvidence} from './lifeChatSession';
-import type {TaskAnswer} from '../../core/repo/taskAgent';
+import {taskEvidence,localEvidence,lifeEvidence,queryEvidence,reportEvidence} from './lifeChatSession';
 import {recordGroups} from '../../core/repo/lifeBrowse';
 import {recheckIntent} from '../../core/repo/ledgerRecheck';
 import {chooseTaskGroup} from './taskPanel';
 import {readableResult} from '../../core/taskPresentation';
 import {esc} from '../../core/esc';
-
-// 目录问答会切换话题。之后的“那帮我…”不应把更早的私人问题交给模型。
-export const catalogQuestions=new WeakSet<LifeChatMessage>();
-export const taskEvidence=new WeakMap<LifeChatMessage,TaskAnswer>();
 
 type PointerTarget = {previous:LifeReview;request:LifeRequest}|{previousGoal:string;verify:()=>Promise<void>};
 interface Candidate {
@@ -68,15 +63,6 @@ export async function referredLife(history:LifeChatMessage[],today:string,signal
   return {request,previous};
 }
 
-export function previousGoal(history:LifeChatMessage[]){
-  const text=history.at(-1)?.content.trim();
-  if(!text||text.length>140||!/^(?:那|再|刚才|上面|之前|接着|继续|基于|按[刚这上]|换成|如果改|其中|这[些个几]|它们)/.test(text))return;
-  for(let i=history.length-2;i>0;i--){
-    if(catalogQuestions.has(history[i]))return;
-    if(taskEvidence.has(history[i])&&history[i-1].role==='user')return history[i-1].content;
-  }
-}
-
 export async function recheckHistory(history:LifeChatMessage[],signal:AbortSignal){
   const question=history.at(-1)!;
   if(!recheckIntent(question.content))return history;
@@ -100,8 +86,11 @@ export async function recheckHistory(history:LifeChatMessage[],signal:AbortSigna
 }
 
 export function receipt(message:LifeChatMessage,index:number,disabled:boolean){
+  if(message.role==='assistant'&&message.agent?.scope==='local'){
+    return '<button class="chip" data-offline-catalog '+(disabled?'disabled':'')+'>查看本机能力目录</button>';
+  }
   const task=taskEvidence.get(message);
-  if(!task)return '';
+  if(!task||(!task.sources.length&&!task.steps.length&&!task.place&&!task.proposal&&!task.skillDraft))return '';
   const off=disabled?'disabled':'';
   const source=(label:string,text:string)=>`<b>${esc(label)}</b><pre>${esc(text)}</pre>`;
   const items=task.sources.map(s=>source(s.label,s.text)).join('');
@@ -115,6 +104,6 @@ export function receipt(message:LifeChatMessage,index:number,disabled:boolean){
     ${task.retrySummary?`<button class="btn primary" ${off} data-task-retry="${index}">重新总结</button>`:''}
     ${task.place?`<button class="chip" ${off} data-task-nav="${index}">导航 · ${esc(task.place)}</button>`:''}
     <button class="chip" ${off} data-task-plan="${index}">${task.proposal?'核对代办':'存为安排'}</button>
-    <button class="chip" ${off} data-task-recipe="${index}">存为技能</button>
+    <button class="chip" ${off} data-task-recipe="${index}">${task.skillDraft?'核对技能草稿':'存为技能'}</button>
     </section>`;
 }

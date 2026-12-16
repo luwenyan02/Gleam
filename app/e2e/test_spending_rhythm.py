@@ -78,6 +78,7 @@ def main():
             expect(toggle).to_have_attribute('aria-checked', 'false')
             page.locator('#sp-home-custom [data-act="back"]').click()
             expect(card).to_be_hidden()
+            expect(page.locator('#sp-home-custom')).to_have_count(0)
             page.locator('#btn-home-edit').click()
             page.locator('[data-sw="rhythm"]').click()
             expect(page.locator('[data-sw="rhythm"]')).to_have_attribute('aria-checked', 'true')

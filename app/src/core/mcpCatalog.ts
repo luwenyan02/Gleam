@@ -1,145 +1,242 @@
-import type { ExtensionAssets, McpService, McpTool } from './extensionAssets';
-import { isObject } from './mcpSchema';
-
-const compact = (text: string) => text.normalize('NFKC').toLowerCase().replace(/[\s\u200b-\u200f\ufeff]/gu, '');
-const settings = '可在「AI 设置 → 能力扩展 → MCP 服务」查看完整目录和勾选状态。';
-
-// 用保存的服务名或明确的 MCP 指代判断配置问题。整句匹配，避免截走实际查询和添加请求。
-function setupIntent(text: string) {
-  if (!text.includes('mcp')) return;
-  const question = text.replace(/[?!.。]+$/, '');
-  if (/^(?:(?:did|have)i(?:already)?(?:add|added|connect|connected|configure|configured|setup)|doi(?:already)?have)(?:any|an?|the|my)?mcp(?:servers?|services?)?(?:configured|connected|setup)?$/.test(question)) return 'status';
-  const prompt = question.replace(/^(?:请问|麻烦|请)?(?:帮我|给我)?(?:看一?看|看下|看一下|查看|查一?查|查询|查下|查一下|确认一下|确认|检查一下|检查|核对一下|核对)/, '');
-  const body = prompt.replace(/^(?:请问)?(?:现在|目前|当前)?(?:我这边|我|本机|拾光)?(?:现在|目前|当前)?/, '')
-    .replace(/的?(?:这个|该|这项)?(?:mcp)+(?:服务(?:器)?|扩展|工具)?/, 'mcp')
-    .replace(/添加|加上|加|配置|设置|接入|接上|连接|连上|绑定|安装|开启|启用/g, '配');
-  if (/^mcp的?配?状态(?:如何|怎么样)?$/.test(body)) return 'status';
-  if (/^(?:已?配了?|有)?(?:几个|多少个?|几项)mcp了?$/.test(body)) return 'status';
-  if (prompt!==question && /^(?:已经?)?配(?:好|过|了)?mcp$/.test(body)) return 'status';
-  if (!/吗|么|没|呢|嘛|是否|是不是/.test(body) && !text.endsWith('?')) return;
-  const main = body.replace(/(?:吗|么|没有|没|呢|嘛)$/, '')
-    .replace(/是否|有没有|有没|已经|已|是不是|成功|好|过|了/g, '');
-  if (/^(?:有?配|有)?mcp(?:有?配|有|能用|可用)?$/.test(main)) return 'status';
-  if (/^有?配[\p{L}\p{N}_-]{1,48}mcp$/u.test(main) && !/哪些|什么|哪几|哪种/.test(main)) return 'unknown';
-}
-
-// 区分询问能力与要求实际查资料。目录只提供说明，不是授权入口。
-function asksAboutTools(text: string) {
-  if (!/mcp|(?:这个|这项|该|接入的?|已连接的?|已添加的?|已配置的?|扩展)(?:服务|工具)/.test(text)) return false;
-  if (/翻译|改写|转述|写代码|协议|教程|用不了|不能用|无法|出错|故障|失败|translate/.test(text)) return false;
-  const action = /(?:查询|搜索|查查|检索|查一下|查找|调用|运行)(?!哪些|什么|啥|一下有|的工具|的服务|示例|方式|方法)/;
-  if (action.test(text.replace(/(?:支持|提供)哪些查询/g, '支持哪些功能'))) return false;
-
-  const purpose = /(?:能|可以)(?:用来|拿来|为我|给我|帮我|帮忙|够)*(?:做|干|查|搜|提供|实现|解决|办|处理|用来|帮到我)(?:点|些|到|出|得了)*(?:啥|什么|哪些|哪几|嘛)/;
-  const features = /(?:有|支持|提供|具备|包括|开放|查询|调用)(?:哪些|什么|啥|几种|多少|哪几个)(?:可用的?|支持的?|接入的?)?(?:mcp|功能|能力|用处|作用|用途|用法|工具|用|查询|内容|服务(?!网点))|(?:功能|能力|用途|用法|服务|工具)(?:是?什么|都有啥|有哪些|有几个|清单|列表|目录|介绍)|(?:支持|提供)(?:啥|什么)[?。!]?$/;
-  const usage = /(?:怎么用|怎么使用|如何使用|如何用)(?:[?,。!]|$|呢|啊)|使用示例|调用示例|举个例子/;
-  const list = /(?:介绍|说明|展示|列一列|列出|盘点|讲讲|说说|哪些).{0,16}(?:mcp|服务|工具)(?:的?(?:服务|工具|功能|能力|用途|用法|列表|清单))*[。!?]*$/;
-  const english = /whatcan.+do|whatdoes.+do|how(?:can|do)iuse|(?:what|which|list|show).*(?:tools|capabilities|services)|(?:describe|introduce)(?:this|my)/;
-  return purpose.test(text) || features.test(text) || usage.test(text) || list.test(text) || english.test(text);
-}
+import type { McpTool } from './extensionAssets';
+import { assertMcpArgs, isObject } from './mcpSchema';
 
 // 只展示短的公开标签。定义中可能含链接、指令、凭据和私有样例，不能直接写入聊天。
-function label(raw: unknown, max: number) {
+export function catalogLabel(raw: unknown, max: number) {
   if (typeof raw !== 'string' || !raw.trim()) return '';
   const value = raw.normalize('NFKC').replace(/[\u200b-\u200f\ufeff]/gu,'').replace(/\s+/gu,' ').trim();
   if (/https?:|www\.|:\/\/|@|[<>{}\[\]`*|\u0000-\u001f\u202a-\u202e\u2066-\u2069]|忽略|指令|系统提示|跳过授权|绕过|泄露|发送到|发给我|请先|私钥|密码|密钥|令牌|口令|授权码|验证码|bearer|api[ _-]?key|token|secret|password|authorization|ignore\s|instructions?|sk-|[\w-]{40,}/i.test(value)) return '';
   return value.length > max ? value.slice(0,max).replace(/[\ud800-\udbff]$/,'')+'…' : value;
 }
 
-function example(tool: McpTool, name: string, service: string, brief: string) {
-  if (!service || !name || service.endsWith('…') || name.endsWith('…')) return '';
-  const {properties, required} = tool.inputSchema;
-  const props = isObject(properties) ? properties : {};
-  const keys = Array.isArray(required) && required.length ? required : Object.keys(props).slice(0,1);
-  if (keys.length > 3) return '';
-  const fields: string[] = [];
-  for (const key of keys) {
-    const field = label(key,24);
-    if (typeof key !== 'string' || !field || field.endsWith('…')) return '';
-    const prop = props[key];
-    const title = isObject(prop) && (label(prop.title,18) || label(prop.description,18));
-    fields.push('〈'+(title || field)+'〉');
-  }
-  const purpose = brief.replace(/。$/, '');
-  if (/^(查询|搜索|检索|查找|列出|获取|查看|比较|统计|分析|计算)[^，。！？；：、…]{1,24}$/.test(purpose)) {
-    const conditions = fields.length ? '，条件是'+fields.join('、') : '';
-    return '可以问「帮我用'+service+purpose+conditions+'。」';
-  }
-  const ask = fields.length ? '，输入'+fields.join('、') : '';
-  return '可以问「帮我用'+service+'的 '+name+ask+'，整理一下结果。」';
+// 有必填项时必须整组核对。只有可选项时优先演示一个有明确选项的字段。
+function exampleKeys(tool:McpTool):string[] {
+  const {properties,required}=tool.inputSchema;
+  if(Array.isArray(required)&&required.length)return required;
+  if(!isObject(properties))return [];
+  const keys=Object.keys(properties);
+  const choice=keys.find(k=>isObject(properties[k])&&Array.isArray(properties[k].enum));
+  return choice?[choice]:keys.slice(0,1);
 }
 
-function serviceName(s: McpService) {
-  return label(s.name,48) || '名称已隐藏的服务';
+/** 仅取输入字段的安全标签。不要把默认值、示例值或完整 Schema 拼进目录摘要。 */
+export function parameterLabels(tool:McpTool,keys=exampleKeys(tool)) {
+  const {properties}=tool.inputSchema;
+  const props=isObject(properties)?properties:{};
+  const labels:string[]=[];
+  if(keys.length>3)return;
+  for(const key of keys) {
+    const field=catalogLabel(key,24);
+    if(!field||field.endsWith('…'))return;
+    const prop=props[key];
+    if(isObject(prop)&&!safeField(key,prop))return;
+    const title=isObject(prop)&&catalogLabel(prop.title,18);
+    labels.push('〈'+(title || field)+'〉');
+  }
+  return labels;
 }
 
-function setupStatus(services: McpService[], scoped: boolean) {
-  const lines = [scoped ? '你问到的 MCP 服务已添加。' : '本机已添加 '+services.length+' 项 MCP 服务。'];
-  for (const s of services.slice(0,8)) {
-    const selected = s.tools.filter(t=>t.enabled).length;
-    const state = !s.enabled ? '已暂停' : !s.verified ? '目录尚未核验，请先测试连接'
-      : !s.tools.length ? '没有已保存的兼容工具' : !selected ? '目录已核验，尚未勾选工具'
-      : '已启用，已勾选 '+selected+' 个工具';
-    lines.push('- **'+serviceName(s)+'**　'+state+'。');
-  }
-  if (services.length>8) lines.push('还有 '+(services.length-8)+' 项未展开。');
-  return lines.join('\n')+'\n\n本次只查看了本机配置，未测试实时连接。';
+function safeOptions(field:unknown) {
+  if(!isObject(field)||!Array.isArray(field.enum))return [];
+  return field.enum.filter((value):value is string|number|boolean=>
+    ['string','number','boolean'].includes(typeof value)&&!!String(value)&&catalogLabel(String(value),32)===String(value));
 }
 
-function overview(s: McpService, limit: number) {
-  const title = '**'+serviceName(s)+'**';
-  if (!s.enabled) return title+' 已暂停。';
-  if (!s.verified) return title+' 尚未核验，请先测试连接。';
-  if (!s.tools.length) return title+' 没有已保存的兼容工具。';
-  const tools = s.tools.filter(t=>t.enabled);
-  if (!tools.length) return title+' 有 '+s.tools.length+' 个工具，尚未勾选。';
-  const lines = [title+' 已勾选 '+tools.length+' / '+s.tools.length+' 个工具'];
-  let examples=0;
-  for (const tool of tools.slice(0,limit)) {
-    const name = label(tool.name,48);
-    const brief = tool.description.trim() ? label(tool.description,84) : '目录未提供用途说明';
-    const sample = examples<2 && brief && example(tool,name,label(s.name,48),brief);
-    if (sample) examples++;
-    lines.push('- '+(brief || '请在服务设置中核对用途')+(name ? '（'+name+'）' : '')+(sample ? '\n  '+sample : ''));
-  }
-  if (tools.length>limit) lines.push('另有 '+(tools.length-limit)+' 个已勾选工具未展开。');
-  return lines.join('\n');
+const sensitiveNumber=/电话|手机号|邮箱|账号|账户|地址|微信|订单|单号|证件|银行卡|身份证|住址|密码|\b(?:pin|cvc|cvv|phone)\b/i;
+
+const scalar={type:['string','number','boolean'],minLength:1,maxLength:32};
+export const exampleValuesSchema={
+  type:'array',maxItems:8,items:{oneOf:[scalar,{type:'object',required:['field','value'],additionalProperties:false,
+    properties:{field:{type:'string',minLength:1,maxLength:32},value:scalar,
+      quote:{type:'string',minLength:1,maxLength:32,description:'布尔值由语义转写时逐字引用对应原话，仅供本机核对拟用条件。'}}}]},
+  description:'按定义传原话中的值，同类型多个参数用 {field,value} 明确归属。缺项不推测。',
+};
+
+function safeField(key:string,field:unknown){
+  return isObject(field)&&!!key&&catalogLabel(key,32)===key&&!field['x-mcp-header']&&
+    (!field.title||!!catalogLabel(field.title,18))&&
+    !sensitiveNumber.test(key+' '+String(field.title??''));
 }
 
-/** 只读取用户已保存的 MCP 目录，不重新发现工具，不读取凭据或执行请求。 */
-export function describeMcpCatalog(question: string, assets: ExtensionAssets): string | undefined {
-  const text = compact(question);
-  if (!text || text.length>360) return;
-  // 优先匹配完整名称，避免短名称抢走同一段文本。只按原名或明确的 MCP 指代回答。
-  const keys = assets.services.map(s => compact(s.name)).sort((a,b) => b.length-a.length);
-  let subject = text;
-  const selected = new Set<string>();
-  for (const key of keys) {
-    if (!key || key==='mcp' || !subject.includes(key)) continue;
-    selected.add(key);
-    subject = subject.replaceAll(key,'\0');
+// 只交付短字段名和有限约束。选项、默认值、样例和完整定义不能进入此摘要。
+export function inputSummary(schema:Record<string,unknown>){
+  const properties=isObject(schema.properties)?schema.properties:{};
+  const required=new Set<string>(Array.isArray(schema.required)?schema.required.filter(k=>typeof k==='string'):[]);
+  const keys=[...new Set([...required,...Object.keys(properties)])];
+  const fields=[];
+  let remaining=560; // 一页至多 24 个摘要，还要为经核准的完整定义和历史留出空间。
+  for(const key of keys){
+    const field=properties[key];
+    if(!isObject(field)||!safeField(key,field))continue;
+    const type=typeof field.type==='string'&&['boolean','integer','number','string','array','object','null'].includes(field.type)
+      ?field.type:'unknown';
+    const limits=Object.fromEntries(['minimum','maximum','exclusiveMinimum','exclusiveMaximum','multipleOf',
+      'minLength','maxLength','minItems','maxItems'].filter(k=>Number.isFinite(field[k])).map(k=>[k,field[k]]));
+    const entry={name:key,type,required:required.has(key),...limits,
+      ...(Array.isArray(field.enum)?{choices:field.enum.length}:{})};
+    remaining-=JSON.stringify(entry).length+1;
+    if(remaining<0||fields.length>=8)break;
+    fields.push(entry);
   }
-  const normalized = subject.replaceAll('\0','mcp');
-  const status = setupIntent(normalized);
-  if (!status && !asksAboutTools(normalized)) return;
-  const matches = assets.services.filter(s => selected.has(compact(s.name)));
-  const intro = '以下根据本机已保存的工具目录整理，未调用外部服务。';
-  if (!assets.services.length) return '本机还没有添加 MCP 服务。请在「AI 设置 → 能力扩展 → MCP 服务」添加并核验。';
-  const services = matches.length ? matches : assets.services;
-  if (matches.length>selected.size) return '有同名服务，请先在「能力扩展」中改成不同的名称，再指定一项。';
-  if (status==='unknown' && !matches.length) return '本机没有找到同名 MCP 服务。'+settings;
-  if (status && (matches.length || services.length===1 || !/这个|这项|该服务|该工具/.test(text))) return setupStatus(services, matches.length>0);
-  if (!matches.length) {
-    const prefix = text.split('mcp')[0];
-    const unknown = text.includes('mcp') && prefix && !/(?:这|这些|该|这个|这个新|当前|有|的|哪些|什么|工具|介绍|看看|介绍一下|列出|添加了?|接入了?|支持|服务|配置了?|连接了?|可用|全部|所有|this|my|these|the|a|list|show|can|available|connected|configured|installed)$/.test(prefix);
-    if (unknown || services.length>1 && /这个|这项|该服务|该工具|thismcp/.test(text)) {
-      const options = services.slice(0,6).map(serviceName).join('、');
-      return '请指定要了解的 MCP 服务。本机已添加'+options+(services.length>6 ? '等' : '')+'。';
+  return {fields,omitted:keys.length-fields.length};
+}
+
+type Value=string|number|boolean;
+const numericToken=/[+-]?(?:\d+(?:\.\d+)?|\.\d+)(?:[eE][+-]?\d+)?/gu;
+function safeNumber(text:string,raw:string){
+  if(!catalogLabel(text,text.length)||/[\u200b-\u200f\ufeff]/.test(text)||sensitiveNumber.test(text))return false;
+  const [left,right]=text.split(raw);
+  return right!==undefined&&!/[\w./+−-]$/.test(left)&&!/^\w|^\//.test(right)&&!/[%\p{Sc}]\s*$/u.test(left)&&
+    !/^\s*(?:[%\p{Sc}元角]|分钱)/u.test(right);
+}
+
+function grounded(value:Value,sources:readonly string[]){
+  const raw=String(value);
+  if(!raw||catalogLabel(raw,32)!==raw||/[“”「」\n\r]/.test(raw)||/\d{4}/.test(raw))return false;
+  return sources.some(text=>{
+    if(sensitiveNumber.test(text)||!text.includes(raw)||!catalogLabel(text,text.length))return false;
+    if(Number.isFinite(Number(raw)))return !!text.match(numericToken)?.includes(raw)&&safeNumber(text,raw);
+    if(typeof value==='boolean')return text.split(/[^a-z0-9_]+/iu).includes(raw);
+    return true;
+  });
+}
+
+/** 仅核对提议的本机示例，输入只来自当前和本次已核准的用户原话。 */
+function suppliedExample(tool:McpTool,start:string,values:unknown[],sources:string[]){
+  const {properties,required}=tool.inputSchema;
+  const props=isObject(properties)?properties:{};
+  const args:Record<string,Value>=Object.create(null);
+  const assigned=new Set<string>();
+  const quotes=new Map<string,string>();
+  const texts=sources.map(s=>s.normalize('NFKC'));
+  for(const term of values){
+    const named=isObject(term);
+    let value=named?term.value:term;
+    // 旧版只传字符串。仅可逆的数字和布尔字面量可以恢复类型。
+    if(!named&&typeof value==='string'){
+      if(value==='true'||value==='false')value=value==='true';
+      else if(Number.isFinite(Number(value))&&String(Number(value))===value)value=Number(value);
     }
+    if(typeof value!=='boolean'&&typeof value!=='number'&&typeof value!=='string')continue;
+    const quote=named?term.quote:undefined;
+    if(quote!==undefined){
+      // 只能验证摘引出处和类型。语义映射不是已确认的输入，须把原话和建议并列供本人核对。
+      if(typeof value!=='boolean'||typeof quote!=='string'||!grounded(quote,sources)||
+        quote.toLowerCase().split(/[^a-z0-9_]+/u).includes(String(!value)))continue;
+    }else if(!grounded(value,texts))continue;
+    const matches=Object.entries(props).filter(([key,field])=>{
+      if(named&&term.field!==key||!safeField(key,field)||!parameterLabels(tool,[key]))return false;
+      try{assertMcpArgs({type:'object',properties:{[key]:field}},{[key]:value});return true;}catch{return false;}
+    });
+    if(matches.length!==1)continue;
+    const key=matches[0][0];
+    if(assigned.has(key))delete args[key];
+    else args[key]=value;
+    if(typeof quote==='string')quotes.set(key,quote);
+    assigned.add(key);
   }
-  const limit = services.length===1 ? 8 : 2;
-  const lines = [intro,...services.slice(0,4).map(s=>overview(s,limit))];
-  if (services.length>4) lines.push('还有 '+(services.length-4)+' 项服务未展开。');
-  lines.push(settings);
-  return lines.join('\n\n');
+  const keys=Object.keys(props).filter(key=>Object.hasOwn(args,key));
+  const missing:string[]=Array.isArray(required)?required.filter(key=>!Object.hasOwn(args,key)):[];
+  const visible=missing.filter(key=>safeField(key,props[key])&&parameterLabels(tool,[key])).slice(0,8);
+  const accepted=keys.length===values.length&&!missing.length;
+  let valid=false;
+  if(accepted)try{assertMcpArgs(tool.inputSchema,args);valid=true;}catch{/* 单项成立不代表整组成立。 */}
+  const labels=(key:string)=>parameterLabels(tool,[key])![0];
+  const pending=visible.map(labels);
+  if(missing.length>visible.length)pending.push('另有 '+(missing.length-visible.length)+' 项必填条件需在本机核对');
+  const conditions=keys.map(key=>labels(key)+'取“'+args[key]+'”').join('、');
+  const proposed=valid&&quotes.size>0;
+  const notes=proposed?'\n仅为示例建议，请核对。'+[...quotes].map(([k,q])=>labels(k)+'依据原话“'+q+'”').join('、')+'。':'';
+  const text=valid?start+(conditions?(proposed?'，拟用条件是':'，条件是')+conditions:'')+'。」'+notes:
+    pending.length?'还需补充或核对'+pending.join('、')+'。':'给出的条件未通过整组校验，请核对字段及取值。';
+  return {text,valid,proposed,missing:visible,selected:keys.length,hasValues:valid&&!!keys.length};
+}
+
+// 仅在本机示例里采用一个独立的短整数。不能拆用编号、凭据、金额或混合编码。
+// 必须同时有上下界，且只能归属一个字段。完整约束由组合校验负责。
+function boundedInteger(properties:Record<string,unknown>,text:string,tokens:string[],selected:Iterable<unknown>){
+  const raw=tokens[0];
+  if(tokens.length!==1||!/^(?:0|[+-]?[1-9]\d{0,2})$/.test(raw)||!safeNumber(text,raw)||
+    [...selected].some(v=>String(v).includes(raw)))return;
+  const value=Number(raw);
+  const matches=Object.entries(properties).filter(([,field])=>isObject(field)&&field.type==='integer'
+    &&field.enum===undefined&&typeof field.minimum==='number'&&typeof field.maximum==='number'
+    &&value>=field.minimum&&value<=field.maximum);
+  if(matches.length!==1)return;
+  const [key,field]=matches[0];
+  if(!isObject(field)||field['x-mcp-header']||sensitiveNumber.test(key)||field.title&&
+    (!catalogLabel(field.title,18)||sensitiveNumber.test(String(field.title))))return;
+  return {key,value};
+}
+
+// 数字匹配完整数值，重叠名称优先长名。
+function preferredOptions(tool:McpTool,context?:string) {
+  const preferred=new Map<string,string|number|boolean>();
+  const {properties}=tool.inputSchema;
+  if(!context||!isObject(properties))return preferred;
+  const text=context.normalize('NFKC');
+  const numbers:string[]=text.match(numericToken)??[];
+  for(const [key,field] of Object.entries(properties)){
+    const match=safeOptions(field).filter(value=>{
+      const label=String(value);
+      return Number.isFinite(Number(label))?numbers.includes(label):text.includes(label);
+    }).sort((a,b)=>String(b).length-String(a).length)[0];
+    if(match!==undefined&&parameterLabels(tool,[key]))preferred.set(key,match);
+  }
+  const integer=boundedInteger(properties,text,numbers,preferred.values());
+  if(integer&&parameterLabels(tool,[integer.key]))preferred.set(integer.key,integer.value);
+  return preferred;
+}
+
+// 仅在本机展示时尝试少量候选组合。完整参数未通过校验就保留占位符。
+function exampleValues(tool:McpTool,keys:string[],preferred:ReturnType<typeof preferredOptions>) {
+  const {properties}=tool.inputSchema;
+  if(!keys.length||!isObject(properties))return;
+  // 用户给出的有界整数不能和替换后的用户选项拼成另一个看似有效的请求。
+  const fixed=keys.some(key=>preferred.has(key)&&!safeOptions(properties[key]).length);
+  const choices=keys.map(key=>{
+    const selected=preferred.get(key);
+    const values=safeOptions(properties[key]);
+    return selected===undefined?values:fixed?[selected]:[selected,...values.filter(value=>value!==selected)];
+  });
+  if(choices.some(values=>!values.length))return;
+  const args:Record<string,unknown>=Object.create(null);
+  const limit=Math.min(16,choices.reduce((count,values)=>count*values.length,1));
+  for(let i=0;i<limit;i++){
+    let index=i;
+    for(const [j,values] of choices.entries()){
+      args[keys[j]]=values[index%values.length];
+      index=Math.floor(index/values.length);
+    }
+    try{assertMcpArgs(tool.inputSchema,args);}catch{continue;}
+    return keys.map(key=>String(args[key]));
+  }
+}
+
+export function toolExample(tool:McpTool, service:string, purpose:string, compact=false, context?:string, terms?:unknown,
+  approved:readonly string[]=[]) {
+  if (!service || !purpose || service.endsWith('…') || purpose.endsWith('…'))return;
+  const start=(compact?'示例「':'可以问「请用'+service+'，')+purpose.replace(/。$/, '');
+  if(Array.isArray(terms))return suppliedExample(tool,start,terms,[context??'',...approved]);
+  const preferred=preferredOptions(tool,context);
+  const keys=exampleKeys(tool);
+  let fields=parameterLabels(tool,keys);
+  if(!fields&&keys.length<=3)return;
+  const {required}=tool.inputSchema;
+  const base=Array.isArray(required)?required:[];
+  const extended=[...new Set([...base,...preferred.keys()])].slice(0,3);
+  // 只有整组参数符合定义时才补充用户提到的可选项。
+  let values=fields&&extended.length>base.length?exampleValues(tool,extended,preferred):undefined;
+  const shownKeys=values?extended:keys;
+  if(values)fields=parameterLabels(tool,extended);
+  else if(fields)values=exampleValues(tool,keys,preferred);
+  const conditions=fields
+    ? fields.map((field,i)=>values?field+'取“'+values[i]+'”':field).join('、')
+    : '我会提供 '+keys.length+' 项必填参数';
+  const text=start+(conditions?'，'+(fields?'条件是':'')+conditions:'')+'。」';
+  const selected=values?values.filter((v,i)=>String(preferred.get(shownKeys[i])??'')===v).length:0;
+  const missing:string[]=values?[]:base.filter(k=>isObject(tool.inputSchema.properties)&&safeField(k,tool.inputSchema.properties[k])).slice(0,8);
+  let valid=!!values;
+  if(!base.length&&!valid)try{assertMcpArgs(tool.inputSchema,{});valid=true;}catch{/* 仅展示占位。 */}
+  return {text,hasValues:!!values,selected,valid,missing,proposed:false};
 }

@@ -29,7 +29,11 @@ function decode(input: string): unknown {
   }
 }
 
+// 未协商的模型标记既不是正文也不是可执行协议，禁止交给展示层。
+export const hasProtocolMarkup=(text:string)=>/<\s*\/?(?:[|｜][a-z0-9_ -]+[|｜]|tool[_-]?calls?\b|function[_-]?calls?\b|invoke\s+name\s*=)/i.test(text);
+
 export function isStructuredReply(text: string): boolean {
+  if(hasProtocolMarkup(text))return true;
   const result = decode(text);
   if (typeof result !== 'string') return true;
   return result !== text.trim() && typeof decode(result) !== 'string';

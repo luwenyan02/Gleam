@@ -29,7 +29,7 @@ def run(browser, width):
     page = ctx.new_page()
     page.set_default_timeout(8000)
     errors, outgoing, methods, model = [], [], [], []
-    held = []
+    held, discovery = [], []
     page.on('pageerror', lambda e: errors.append(str(e)))
 
     def intercept(route):
@@ -62,6 +62,14 @@ def run(browser, width):
                 result = {'structuredContent': RESULT}
             return route.fulfill(headers=headers, json={'jsonrpc': '2.0', 'id': body['id'], 'result': result})
 
+        if len(discovery)<(1 if offline else 2):
+            assert not methods and not model and 'tide.invalid' not in req.post_data
+            assert 'tide_times' not in req.post_data
+            discovery.append(body)
+            mode='show' if not offline and len(discovery)==1 else 'plan'
+            args={'mode':mode,'service':'潮汐站'}
+            call={'id':'catalog-1','type':'function','function':{'name':'discover','arguments':json.dumps(args)}}
+            return route.fulfill(headers=headers,json={'choices':[{'message':{'tool_calls':[call]},'finish_reason':'tool_calls'}]})
         model.append(body)
         assert 'tide.invalid' not in req.post_data
         if len(model) == 1:
@@ -130,22 +138,29 @@ def run(browser, width):
         if offline:
             ctx.set_offline(True)
             assert page.evaluate("!navigator.onLine && !sessionStorage.getItem('gleam-secret:ai.apiKey')")
-        send('已经添加潮汐站mcp。帮我看看这个mcp能给我干啥')
-        page.wait_for_selector('#sp-life-chat .assistant .chat-message-text, #sheet.open')
-        expect(sheet).to_have_count(0)
-        expect(reply).to_contain_text(TOOL['description'])
-        expect(reply).to_contain_text('可以问')
-        expect(reply).to_contain_text('〈港口〉')
-        expect(reply).to_contain_text('未调用外部服务')
-        expect(reply).not_to_contain_text('tide.invalid')
+            send('仅在本机，浏览可用目录')
+            expect(reply).to_contain_text('没有联网')
+            chat.locator('[data-offline-catalog]').click()
+            sheet.locator('[data-catalog-kind]').select_option('tool')
+            catalog=sheet.locator('[data-local-catalog]')
+            expect(catalog).not_to_contain_text('**')
+        else:
+            send('已经添加潮汐站mcp。帮我看看这个mcp能给我干啥')
+            catalog=reply
+        expect(catalog).to_contain_text(TOOL['description'])
+        expect(catalog).to_contain_text('可以问')
+        expect(catalog).to_contain_text('〈港口〉')
+        expect(catalog).to_contain_text('未调用外部服务')
+        expect(catalog).not_to_contain_text('tide.invalid')
         capture('catalog')
-        assert not outgoing and not errors
+        assert not methods and not model and not errors
         if offline:
+            assert not outgoing
+            sheet.locator('[data-task-close]').click()
             ctx.set_offline(False)
             seed(page, True, 'light', 2)
-
         send(QUESTION)
-        approve('开始任务')
+        approve('把这些能力交给模型选择')
         approve('仅本次调用')
         check_consent()
         assert len(model) == 1

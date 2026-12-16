@@ -1,9 +1,8 @@
-import { describeMcpCatalog } from '../../core/mcpCatalog';
-import { getExtensions } from '../../core/repo/extensionRepo';
-import { runPersonalTask,type TaskAnswer } from '../../core/repo/taskAgent';
-import { actionRequest,saveAsSkill,taskIntent,declineTask } from '../../core/taskIntent';
-import { receipt,catalogQuestions,taskEvidence,referredLife,recheckHistory,previousGoal } from './taskHistory';
-import { reviewTask,chooseOrigin,showDirections } from './taskPanel';
+import {localOnly} from '../../core/outbound';
+import {turnScope,scopes} from '../../core/agentTurn';
+import {taskEvidence} from './lifeChatSession';
+import {receipt,referredLife,recheckHistory} from './taskHistory';
+import {browseCatalog,reviewTask,chooseOrigin,showDirections} from './taskPanel';
 import { openAssistantAction } from './assistantAction';
 import { openExtensions,openSkillDraft } from './extensionSettings';
 import { taskMenu,type TaskMode } from './taskPanel';
@@ -23,7 +22,7 @@ import { VoiceDraftCheckpoint } from '../../core/voiceTranscript';
 import type { LifeChatMessage, LifeDraft, LifeNote } from '../../core/types';
 import { getAttachment, getLifeNote } from '../../core/repo/lifeRepo';
 import { claimLegacyLifeChatDraft, getLifeDraft, listLifeChatSessions, migrateLifeDraft, saveLifeDraft, newLifeChatDraft, reconcileLifeChatDraft, recoverLifeChatDraft, type LifeChatSourceState, type LifeChatSession } from '../../core/repo/lifeDraftRepo';
-import { formatLifeVoiceReply, generateLifeSummary } from '../../core/repo/lifeAiRepo';
+import { formatLifeVoiceReply, generateLifeSummary, getLifeAiDestination } from '../../core/repo/lifeAiRepo';
 import { on } from '../../core/store';
 import { getSetting } from '../../core/repo/settingsRepo';
 import { prepareReceipt } from '../entry/receiptEditor';
@@ -41,16 +40,16 @@ import { chatIcon } from './chatIcons';
 import { formatChatReplyTime } from './chatReplyTime';
 import { openAiSettings } from '../settings/settings';
 import { AiConfigError } from '../../core/repo/aiRepo';
-import { isLifeLedgerQuestion, type LifeLedgerReview, type LifeLedgerScope } from '../../core/repo/lifeLedgerContextRepo';
+import { type LifeLedgerReview, type LifeLedgerScope } from '../../core/repo/lifeLedgerContextRepo';
 import { confirmLifeLedgerAi } from './lifeLedgerConsent';
 import { planLedgerLookup } from '../../core/ledgerLookupPlan';
 import { dayKey } from '../../core/repo/entryRepo';
-import { noSend, ledgerRequest as planRequest, localOnlyLedger, plainLedgerReport } from '../../core/ledgerPlan';
-import { lifeRequest, localOnlyLife } from '../../core/lifeSearchPlan';
+import { ledgerRequest as planRequest } from '../../core/ledgerPlan';
+import { lifeRequest } from '../../core/lifeSearchPlan';
 import { browseText, localLifeRead } from '../../core/repo/lifeBrowse';
 import { prepareLife, approveLife, type LifeGrant } from '../../core/repo/lifePlanner';
 import { bindLifeResults, chooseLifeFocus, confirmLifeSearch, lifeResultsHtml } from './lifeEvidenceView';
-import { prepareQuery, queryModelConfigured, type QueryGrant, type QueryReview } from '../../core/repo/ledgerPlanner';
+import { prepareQuery, queryModelConfigured, type QueryGrant } from '../../core/repo/ledgerPlanner';
 import { bindQueryResults, confirmQuery, queryResultsHtml } from './ledgerQueryView';
 import { bindLookupResults, lookupResultsHtml } from './ledgerLookupResults';
 import { getActiveChatReply, lifeEvidence, queryEvidence, reportEvidence, persistChatDraft, stageChatDraft, startChatReply, unsavedChatDrafts, type ChatReply } from './lifeChatSession';
@@ -241,7 +240,7 @@ function renderChat(host: HTMLElement, launch: Launch): void {
   observer.observe(document.body, { childList: true, subtree: true });
   const subpage = host.closest('.subpage');
   subpage?.addEventListener(SUBPAGE_CLOSE_EVENT, dispose, { once: true });
-  const off = on('settings-changed', () => { void getSetting('life.aiEnabled').then(enabled => { if (!enabled) { controller?.abort(); voiceLayouts.cancel(); stopVoice?.(); } }); });
+  const off = on('settings-changed', () => { void refreshRecipient(); void getSetting('life.aiEnabled').then(enabled => { if (!enabled) { controller?.abort(); voiceLayouts.cancel(); stopVoice?.(); } }); });
   const offSource = on('life-changed', () => { void refreshSource().catch(() => {}); });
 
   host.classList.add('life-chat-page');
@@ -257,6 +256,7 @@ function renderChat(host: HTMLElement, launch: Launch): void {
     <button class="chat-config-link" data-chat-config-error hidden>${chatIcon('settings')}<span>配置 AI 接口</span></button>
     <div class="life-chat-input-wrap">
       <div class="chat-compose-fields">
+      <small class="agent-dest" data-agent-dest></small>
       <div class="life-chat-photos" id="life-chat-photos"></div>
       <input id="lchat-file" type="file" accept="image/jpeg,image/png,image/webp" multiple hidden>
       <button type="button" class="chat-memory-pick" data-chat-unpick hidden aria-label="取消本次指定的记忆"><span></span><b aria-hidden="true">×</b></button>
@@ -278,8 +278,31 @@ function renderChat(host: HTMLElement, launch: Launch): void {
   const panelController=new AbortController();
   const turnModes=new WeakMap<LifeChatMessage,TaskMode>();
   let mode:TaskMode|undefined;
+  const recipient=host.querySelector<HTMLElement>('[data-agent-dest]')!;
+  let address='',requestVersion=0;
+  function paintRecipient(){
+    const local=['local','trial','lookup'].includes(mode?.scope??'')||localOnly(input.value)||navigator.onLine===false;
+    const text=local?'仅在本机处理':address;
+    recipient.textContent=text;
+    recipient.title=text;
+    recipient.hidden=!text;
+  }
+  async function refreshRecipient(){
+    const version=++requestVersion;
+    const dest=await getLifeAiDestination().catch(()=>undefined);
+    if(disposed||version!==requestVersion)return;
+    address='';
+    if(dest){
+      try{address=dest.model+' · '+new URL(dest.baseUrl).host;}catch{address='请检查 AI 接口地址';}
+    }
+    paintRecipient();
+  }
+  void refreshRecipient();
+  window.addEventListener('online',paintRecipient,{signal:panelController.signal});
+  window.addEventListener('offline',paintRecipient,{signal:panelController.signal});
   function selectMode(value?:TaskMode){
     mode=value;
+    paintRecipient();
     taskBadge.hidden=!value;
     taskBadge.querySelector('span')!.textContent=value?'本次 · '+value.name:'';
     input.focus();
@@ -298,6 +321,7 @@ function renderChat(host: HTMLElement, launch: Launch): void {
     try{
       const choice=await taskMenu(panelController.signal,!!mode);
       if(!choice||disposed||sending)return;
+      if(choice==='catalog'){await browseCatalog(panelController.signal);return;}
       if(choice==='settings')return await openExtensions();
       if(choice==='action')return await openAction(input.value.trim());
       if(choice==='draft')return await openSkillDraft({instructions:input.value.trim()||recentRecipe()});
@@ -406,7 +430,7 @@ function renderChat(host: HTMLElement, launch: Launch): void {
     cancelReplyPaint();
     const scrollTop = messagesEl.scrollTop;
     const nearBottom = messagesEl.scrollHeight - messagesEl.scrollTop - messagesEl.clientHeight < 100;
-    const welcome = !draft.messages.length && keepsake ? keepsakeWelcome(keepsake) : !draft.messages.length ? `<section class="chat-welcome"><div class="chat-welcome-heading"><div class="chat-emblem" aria-hidden="true">${chatIcon('spark')}</div><div><div class="chat-eyebrow">一处随时能坐坐的地方</div><h3>你好，我是拾光</h3></div></div><p>今天有什么小事，或突然冒出的想法？<br>可以一起琢磨，也可以只是聊聊。</p><div class="chat-starters"><button data-chat-prompt="今天有件小事，想和你聊聊。"><i>${chatIcon('chat')}</i>聊聊今天</button><button data-chat-prompt="我有一个想法，想请你帮我一起想想。"><i>${chatIcon('idea')}</i>帮我想想</button><button data-chat-prompt="我有个问题，想请你解释一下："><i>${chatIcon('question')}</i>解答问题</button><button data-chat-prompt="帮我分析一下我这个月的消费情况。"><i>${chatIcon('ledger')}</i>分析消费</button></div><p class="chat-auto-note">默认在本机记住偏好、写下经历。发送文字时可附一条相关记忆，在下方「记忆」中调整。</p></section>` : '';
+    const welcome = !draft.messages.length && keepsake ? keepsakeWelcome(keepsake) : !draft.messages.length ? `<section class="chat-welcome"><div class="chat-welcome-heading"><div class="chat-emblem" aria-hidden="true">${chatIcon('spark')}</div><div><div class="chat-eyebrow">一处随时能坐坐的地方</div><h3>你好，我是拾光</h3></div></div><p>今天有什么小事，或突然冒出的想法？<br>可以一起琢磨，也可以只是聊聊。</p><div class="chat-starters"><button data-chat-prompt="今天有件小事，想和你聊聊。"><i>${chatIcon('chat')}</i>聊聊今天</button><button data-chat-prompt="我有一个想法，想请你帮我一起想想。"><i>${chatIcon('idea')}</i>帮我想想</button><button data-chat-prompt="我有个问题，想请你解释一下："><i>${chatIcon('question')}</i>解答问题</button><button data-agent-report data-chat-prompt="帮我分析一下我这个月的消费情况。"><i>${chatIcon('ledger')}</i>分析消费</button></div><p class="chat-auto-note">默认在本机记住偏好、写下经历。发送文字时可附一条相关记忆，在下方「记忆」中调整。</p></section>` : '';
     const messages = draft.messages.map((message, index) => {
       const sources = [...(message.photos ?? []).map(photo => ({ src: photo.dataUrl || messagePhotoUrls.get(photo.attachmentId!), ref: photo.attachmentId })), ...(message.photoRefs ?? []).map(ref => ({ src: messagePhotoUrls.get(ref), ref }))];
       const chart = messageChart(message);
@@ -469,7 +493,7 @@ function renderChat(host: HTMLElement, launch: Launch): void {
       else (tail ?? text).append(slot);
       content.append(actions);
     });
-    messagesEl.querySelectorAll<HTMLButtonElement>('[data-chat-prompt]').forEach(button => button.onclick = () => { if (related && keepsake) related.checked=button.hasAttribute('data-include-related'); input.value = button.dataset.chatPrompt!; input.dispatchEvent(new Event('input')); input.focus(); });
+    messagesEl.querySelectorAll<HTMLButtonElement>('[data-chat-prompt]').forEach(button => button.onclick = () => { if (related && keepsake) related.checked=button.hasAttribute('data-include-related'); if(!keepsake)selectMode(button.hasAttribute('data-agent-report')?{scope:'report',name:scopes.report}:undefined); input.value = button.dataset.chatPrompt!; input.dispatchEvent(new Event('input')); input.focus(); });
     messagesEl.querySelectorAll<HTMLButtonElement>('[data-chat-copy]').forEach(button => button.onclick = () => {
       const message = draft.messages[Number(button.dataset.chatCopy)];
       let text = button.dataset.chatCopy === 'incomplete' ? streamedReply : message ? replyText(message) || `图表：${message.chart?.title ?? ''}` : undefined;
@@ -483,6 +507,9 @@ function renderChat(host: HTMLElement, launch: Launch): void {
     });
     bindChatCharts(messagesEl);
     bindArtifacts();
+    messagesEl.querySelectorAll<HTMLButtonElement>('[data-offline-catalog]').forEach(button=>{
+      button.onclick=()=>void browseCatalog(panelController.signal).catch(()=>showToast('目录暂不可用'));
+    });
     messagesEl.querySelectorAll<HTMLButtonElement>('[data-task-retry]').forEach(button=>{
       button.onclick=()=>void retryTaskSummary(Number(button.dataset.taskRetry));
     });
@@ -493,7 +520,7 @@ function renderChat(host: HTMLElement, launch: Launch): void {
       const text=draft.messages[i-1]?.content??'';
       if(b.dataset.taskNav&&task.place)return showDirections(task.place);
       if(b.dataset.taskPlan)return openAssistantAction({text,...(task.proposal??{kind:'plan',title:text.slice(0,150),note:task.reply}),sessionKey,signal:panelController.signal,onSaved:notice=>status(notice)});
-      await openSkillDraft({bindings:task.bindings,description:text.slice(0,500),instructions:[text,...task.steps].join('\n')});
+      await openSkillDraft({bindings:task.bindings,description:text.slice(0,500),instructions:task.skillDraft??[text,...task.steps].join('\n')});
     });
     bindLifeResults(messagesEl,index=>!disposed && !sending && !voiceOpen && sourceState==='ready'
       ? lifeEvidence.get(draft.messages[index])?.result : undefined);
@@ -698,22 +725,12 @@ function renderChat(host: HTMLElement, launch: Launch): void {
     if (sending || voiceOpen || disposed || sourceState !== 'ready' || (!input.value.trim() && !draft.photos.length)) return;
     if (draft.aiExcluded || existing?.aiExcluded) { status('这条记录已排除 AI，不能发送对话。'); return; }
     const text = input.value.trim() || '（一张照片）';
-    if(!keepsake && !mode && !draft.photos.length){
-      if(saveAsSkill.test(text)){
-        const actions=recentRecipe();
-        await openSkillDraft({instructions:(actions?actions+'\n\n':'')+text});
-        return;
-      }
-      if(actionRequest.test(text)){
-        await openAction(text);
-        return;
-      }
-    }
     const photos = draft.photos.map(photo => ({ ...photo }));
     const message:LifeChatMessage = { role: 'user', content: text, unanswered: true, photos: photos.length ? photos : undefined };
     if(mode){
-      if(photos.length){status('综合任务目前只支持文字，请移除照片或取消任务。');return;}
+      if(photos.length&&mode.scope!=='report'){status('综合任务目前只支持文字，请移除照片或取消任务。');return;}
       turnModes.set(message,mode);
+      if(mode.scope)message.agent={v:1,id:crypto.randomUUID(),scope:mode.scope,state:'pending'};
       selectMode();
     }
     if (keepsake) {
@@ -723,6 +740,7 @@ function renderChat(host: HTMLElement, launch: Launch): void {
     draft.messages.push(message);
     draft.photos = [];
     input.value = '';
+    paintRecipient();
     resizeInput();
     draft.pendingReply = undefined;
     readyToSummarize = false; summaryCardHidden = false;
@@ -738,7 +756,9 @@ function renderChat(host: HTMLElement, launch: Launch): void {
     if (sending || voiceOpen || disposed || draft.aiExcluded || existing?.aiExcluded) return;
     const messageIndex = draft.messages.length;
     draft.messages.push({ role: 'user', content: question, unanswered: true });
+    draft.messages[messageIndex].agent={v:1,id:crypto.randomUUID(),scope:scope?'report':'ledger',state:'pending'};
     if (scope) ledgerScopes.set(messageIndex, { ...scope });
+    else turnModes.set(draft.messages[messageIndex],{name:scopes.ledger,scope:'ledger'});
     failedMessageIndex = undefined;
     readyToSummarize = false; summaryCardHidden = false;
     render();
@@ -760,6 +780,7 @@ function renderChat(host: HTMLElement, launch: Launch): void {
       status('');
       if(!text)return;
       message.content=task.reply=text;
+      if(message.agent?.state==='partial'&&!task.partial)message.agent={...message.agent,state:'task'};
       message.repliedAt=Date.now();
       delete task.retrySummary;
       delete task.showResults;
@@ -775,6 +796,9 @@ function renderChat(host: HTMLElement, launch: Launch): void {
     if (sending || voiceOpen || disposed) return;
     if (draft.aiExcluded || existing?.aiExcluded) { status('这条记录已排除 AI，不能发送对话。'); return; }
     controller = new AbortController();
+    const pickedMemory=captureAt?selectedMemory:undefined;
+    const skipRecall = skipRecallOnce || !!selectedMemory || !captureAt;
+    if(captureAt){chooseMemory();skipRecallOnce=false;}
     failedRegenerate = regenerate;
     const signal = controller.signal;
     const photos: string[] = [];
@@ -795,118 +819,76 @@ function renderChat(host: HTMLElement, launch: Launch): void {
       const history = draft.messages.slice(0,messageIndex+1);
       // 移除后不延续带引用的查询条件或提问。
       if (!reference && lifeEvidence.get(history.at(-2)!)?.result?.keepsake) history.splice(0,messageIndex);
-      const report = isLifeLedgerQuestion(message.content);
-      const direct = !ledgerScopes.has(messageIndex) && !photos.length;
-      const offline = localOnlyLedger(message.content) || navigator.onLine === false;
-      const today = dayKey(Date.now());
       const forced=turnModes.get(message);
-      const finishTask=async(result:TaskAnswer,rechecked?:QueryReview)=>{
-        await checkTurn();
-        if(result.cancelled){
-          cancelledTurns.set(message,{question:message,regenerate,text:'已取消任务，不再执行后续步骤。'});
-          status('');render();return;
+      // 明示的来源范围只对本次有效。自由输入没有基于内容的业务路由。
+      const explicit=forced?.scope??message.agent?.scope??(ledgerScopes.has(messageIndex)?'report':undefined);
+      const scope=turnScope(message.content,explicit);
+      const offline=localOnly(message.content)||navigator.onLine===false;
+      const today=dayKey(Date.now());
+      const check = async()=>{
+        signal.throwIfAborted();
+        if (disposed || !isCurrentSession() || draft.aiExcluded || !await refreshSource()) {
+          throw new Error('当前会话已变化，查询已停止');
         }
-        const answer:LifeChatMessage={role:'assistant',content:result.reply,repliedAt:Date.now(),ledgerAnalysis:true};
-        const lifeReview=[...result.records].reverse().find(r=>r.life)?.life;
-        const queryReview=rechecked??[...result.records].reverse().find(r=>r.ledger)?.ledger;
-        message.ledgerAnalysis=true;
-        delete message.unanswered;delete message.plannedLedger;delete message.plannedLife;
-        if(lifeReview||!queryReview)message.plannedLife=answer.plannedLife=true;
-        else message.plannedLedger=answer.plannedLedger=true;
-        if(regenerate)draft.messages.splice(messageIndex+1);
-        if(messageIndex<draft.messages.length-1){draft.messages.splice(messageIndex,1);draft.messages.push(message);}
-        draft.messages.push(answer);
-        if(queryReview)queryEvidence.set(answer,queryReview);
-        if(lifeReview)lifeEvidence.set(answer,lifeReview);
-        if(result.steps.length||result.sources.length||result.skill||result.place)taskEvidence.set(answer,result);
-        // 重试旧草稿时，本机回答不经过流式回复订阅，须同时清理旧失败提示与中断片段。
-        draft.chatReply=undefined;
-        failedMessageIndex=undefined;
-        failedRegenerate=false;
-        streamedReply='';
-        cancelledTurns.clear();status('');render();
-        try{await persist();}catch{status('回复暂存在本次运行中，未能保存。');}
       };
-      // 能力问题只读本机目录，无需模型配置、联网或授权调用。先于历史回指和任务规划处理。
-      const assets=direct&&!reference?await getExtensions():undefined;
-      const overview=assets&&describeMcpCatalog(message.content,assets);
-      if(overview){
-        catalogQuestions.add(message);
-        await finishTask({reply:overview,steps:[],sources:[],records:[]});
-        return;
+      if(scope==='local'&&!reference){
+        if(!explicit)message.agent={v:1,id:crypto.randomUUID(),state:'pending',scope:'local'};
+        await check();
+        const answer:LifeChatMessage={role:'assistant',content:'这次没有联网。可在「任务」查看本机能力目录，或选择本机查账、生活检索和试算。',repliedAt:Date.now()};
+        message.agent={v:1,id:crypto.randomUUID(),state:'task',scope:'local'};
+        answer.agent={...message.agent};
+        if(regenerate)draft.messages.splice(messageIndex+1);
+        delete message.unanswered;
+        draft.messages.push(answer);
+        draft.chatReply=undefined; failedMessageIndex=undefined;streamedReply='';cancelledTurns.clear();
+        status('');render();await persist();return;
       }
-      if(direct && !reference && !forced){
+      if(scope==='trial'){
         const review=await recheckLedgerTurn(await recheckHistory(history,signal),signal);
-        if(review){
-          await finishTask({reply:review.reply,steps:[],sources:[],records:[]},review.queryResult);
-          return;
-        }
+        await check();
+        if(!review)throw new Error('请先在本机选取一组账单结果，再指定试算范围。');
+        const answer:LifeChatMessage={role:'assistant',content:review.reply,repliedAt:Date.now(),ledgerAnalysis:true,plannedLedger:true};
+        delete message.unanswered;
+        message.ledgerAnalysis=message.plannedLedger=true;
+        if(regenerate)draft.messages.splice(messageIndex+1);
+        draft.messages.push(answer);
+        if(review.queryResult)queryEvidence.set(answer,review.queryResult);
+        draft.chatReply=undefined;failedMessageIndex=undefined;streamedReply='';cancelledTurns.clear();
+        status('');render();await persist();return;
       }
-      async function checkTurn(){
-        signal.throwIfAborted();
-        if(disposed||!isCurrentSession()||draft.aiExcluded||!await refreshSource())throw new Error('会话已变化，请重新提问');
-        signal.throwIfAborted();
-      }
-      const selection=direct&&!reference&&!forced&&(!declineTask(message.content)||offline)?await referredLife(history,today,signal):undefined;
+      const selection=scope==='life'&&!reference?await referredLife(history,today,signal):undefined;
       const pointer=selection&&'request' in selection?selection:undefined;
-      const activity=selection&&'previousGoal' in selection?selection:undefined;
-      if(activity && (offline||noSend.test(message.content.replace(/\s/g,''))||!await queryModelConfigured()))
-        throw new Error('已找到这项习惯。跨记录分析需要联网并核对模型，未发送本机数据。');
-      const life = activity?undefined:pointer?.request??(reference ? {question:message.content.trim(),today,context:[],sources:[]}
-        : direct ? lifeRequest(history,today) : undefined);
+      const life = pointer?.request??(reference ? {question:message.content.trim(),today,context:[],sources:[]}
+        : scope==='life'?lifeRequest(history,today):undefined);
       const lastLife = pointer?.previous??lifeEvidence.get(history.at(-2)!);
       const onDevice = !!life && !reference && localLifeRead(life,lastLife);
-      if(assets&&(forced||!onDevice&&!offline&&!selectedMemory)){
-        const extensions=assets.skills.some(s=>s.enabled)||assets.services.some(s=>s.enabled&&s.verified&&s.tools.some(t=>t.enabled));
-        const previous=activity?.previousGoal??(!forced&&!life?previousGoal(history):undefined);
-        const task=forced||previous||taskIntent(message.content,extensions)||assets.skills.some(s=>s.enabled&&message.content.includes(s.name));
-        if(task&&!declineTask(message.content)&&!offline&&(forced||await queryModelConfigured())){
-          const destination=await getLifeChatDestination(signal);
-          if(!destination)return;
-          await checkTurn();
-          status('正在准备任务…');
-          taskStop=new AbortController();
-          const result=await runPersonalTask({destination,assets,signal,stopSignal:taskStop.signal,question:message.content,today,
-            previous,verifyPrevious:activity?.verify,skillId:forced?.id,origin:chooseOrigin,confirm:reviewTask,check:checkTurn,onStep:label=>status('正在'+label+'…')});
-          await finishTask(result);
-          return;
-        }
-        if(forced)throw new Error('综合任务需要联网和可用的模型，本次没有发送。');
-      }
-      if (!reference && !onDevice && (localOnlyLife(message.content) || (life && offline))) throw new Error('当前不会发送问题或记录。生活检索需要模型规划，请在拾光里直接查看记录。');
-      if (message.plannedLife && !life) throw new Error('请用文字重新指定生活检索条件');
-      const request = direct && !life && !message.localLedger && (message.plannedLedger || (!message.ledgerAnalysis && (!report || !plainLedgerReport(message.content))))
-        ? planRequest(history,today) : undefined;
-      const quick = direct && !life && !message.ledgerAnalysis && !!planLedgerLookup(history);
-      const localLookup = !!message.localLedger || (quick && (!request || offline || !await queryModelConfigured()));
-      if (!reference && !onDevice && !localLookup && (localOnlyLedger(message.content) || (request && offline))) {
-        throw new Error('这组条件需要模型规划。当前未联网，可用月份和关键词在本机查找。');
-      }
-      if (message.plannedLedger && !request) throw new Error('请用文字重新指定查账条件');
-      const ledgerRequest = !life && !request && !localLookup && (message.ledgerAnalysis || ledgerScopes.has(messageIndex) || report);
-      const ledger = ledgerRequest ? await confirmLifeLedgerAi(draft.messages[messageIndex].content, signal, {
-        scope: ledgerScopes.get(messageIndex), onScopeChange: scope => ledgerScopes.set(messageIndex, scope),
+      if(!life&&scope==='life')throw new Error('请指定需要查找的生活记录。本次没有发送。');
+      if(!reference&&scope==='life'&&offline&&!onDevice)
+        throw new Error('当前不会发送问题或记录。生活检索需要模型规划，请在拾光里直接查看记录。');
+      const selectedQuery=scope==='ledger'||scope==='records';
+      const request=selectedQuery?planRequest(history,today)??{question:message.content.trim(),today,context:[]}:undefined;
+      if(request)request.source=scope==='records'?'records':undefined;
+      const localLookup=scope==='lookup';
+      if(localLookup&&!planLedgerLookup(history))throw new Error('请用月份和关键词指定本机查找条件。');
+      const ledgerRequest=scope==='report';
+      const ledger=ledgerRequest ? await confirmLifeLedgerAi(message.content,signal,{
+        scope:ledgerScopes.get(messageIndex),onScopeChange:scope=>ledgerScopes.set(messageIndex,scope),
       }) : undefined;
-      const localOnly = onDevice || !!reference && (offline || noSend.test(message.content.replace(/\s+/g,'')) || !await queryModelConfigured());
-      let expectedDestination = localOnly
+      const privateOnly = onDevice || !!reference&&(offline||!await queryModelConfigured());
+      let expectedDestination = privateOnly
         ? {baseUrl:(await getSetting('ai.baseUrl')).trim(),model:(await getSetting('ai.model')).trim()}
         : localLookup ? undefined : ledgerRequest
         ? (ledger ? ledger.expectedDestination : false) : await getLifeChatDestination(signal);
       let lifeGrant:LifeGrant|undefined;
       let queryGrant:QueryGrant|undefined;
-      let queryStarted = false;
-      const check = async()=>{
-        if (disposed || !isCurrentSession() || draft.aiExcluded || !await refreshSource()) {
-          throw new Error('当前会话已变化，查询已停止');
-        }
-      };
+      let queryStarted=false;
       const previous = queryEvidence.get(history[messageIndex-1]);
       if (life && expectedDestination && !disposed && isCurrentSession()) {
         const review = await prepareLife(life,expectedDestination,signal,{
           keepsake:reference, previous:lastLife, choose:chooseLifeFocus, ledger: previous, onStep: step=>status(step), check,
         });
         queryStarted = true;
-        const choice = review.cancelled ? false : review.localRead ? 'local' : review.result ? await confirmLifeSearch(review.result,signal,{...expectedDestination,question:life.question,localOnly}) : 'local';
+        const choice = review.cancelled ? false : review.localRead ? 'local' : review.result ? await confirmLifeSearch(review.result,signal,{...expectedDestination,question:life.question,localOnly:privateOnly}) : 'local';
         if (!choice) expectedDestination = false;
         else lifeGrant = approveLife(review,choice==='analyze');
       } else if (request && !localLookup && expectedDestination && !disposed && isCurrentSession()) {
@@ -932,12 +914,19 @@ function renderChat(host: HTMLElement, launch: Launch): void {
       // 前台文字发送已确认后，让出低优先级的语音排版请求。
       voiceLayouts.cancel();
       const question = draft.messages[messageIndex].content;
-      const memoryGrant = captureAt && expectedDestination && selectedMemory && !ledger && !queryGrant && !lifeGrant && !photos.length && recallTopic(question)
-        ? grantMemoryTurn(selectedMemory, question, expectedDestination) : undefined;
-      const skipRecall = skipRecallOnce || !!selectedMemory;
-      if (captureAt) { chooseMemory(); skipRecallOnce = false; }
+      const useAgent=scope==='agent'&&!reference&&!photos.length;
+      const memoryGrant=useAgent&&!forced&&expectedDestination&&pickedMemory&&recallTopic(question)
+        ? grantMemoryTurn(pickedMemory,question,expectedDestination) : undefined;
+      if(useAgent)taskStop=new AbortController();
       const task = startChatReply(draft, messageIndex, regenerate, {
-        captureAt, memoryGrant, skipRecall,
+        agent:useAgent?{auto:!forced,skillId:forced?.id,today,stopSignal:taskStop?.signal,
+          origin:chooseOrigin,confirm:async(info,s)=>{
+            if(disposed||!isCurrentSession())return false;
+            const value=await reviewTask(info,s);
+            if(disposed||!isCurrentSession())return false;
+            return value;
+          }}:undefined,
+        captureAt, memoryGrant, skipRecall:skipRecall||!!forced,
         photos: ledger ? [] : photos, ledgerGrant: ledger ? ledger.ledgerGrant : undefined,
         expectedDestination, localLookup, queryGrant, lifeGrant, ledgerAnalysis: !!ledger || localLookup || !!queryGrant || !!lifeGrant, ledgerReview: ledger ? ledger.review : undefined,
       });
@@ -981,6 +970,7 @@ function renderChat(host: HTMLElement, launch: Launch): void {
       if (!task.running && !checkpoint && task.ledgerReview) ledgerResults.set(draft.messages.length - 1, task.ledgerReview);
       const text = task.running ? (task.agentStep || (streamedReply ? '正在回复…' : '拾光正在想…'))
         : task.saveFailed ? '回复暂存在本次运行中，请勿关闭应用；可重新打开重试保存。'
+          : task.cancelled ? '已取消本次任务，消息仍保留在本机。'
           : checkpoint?.status === 'stopped' ? '已停止，已收到的内容仍保留在本机。'
             : checkpoint ? task.error instanceof Error ? task.error.message : '回复中断，可重试。' : '';
       status(text, !task.running && needsAiConfig(task.error));
@@ -1067,7 +1057,7 @@ function renderChat(host: HTMLElement, launch: Launch): void {
     host.querySelectorAll<HTMLInputElement|HTMLButtonElement>('[data-chat-keepsake],[data-chat-linked]').forEach(control => { control.disabled=blocked; });
     host.querySelector('[data-chat-voice]')!.setAttribute('aria-expanded', String(voiceOpen));
     header.querySelectorAll<HTMLButtonElement>('button:not([data-act="back"])').forEach(button => { button.disabled = blocked; });
-    messagesEl.querySelectorAll<HTMLButtonElement>('[data-chat-prompt],[data-chat-regenerate],[data-task-retry],[data-life-chat-retry],[data-life-chat-summary],[data-life-chat-continue],[data-ledger-evidence],[data-ledger-followup],[data-life-expand],[data-life-hit],[data-more-life]').forEach(button => { button.disabled = blocked; });
+    messagesEl.querySelectorAll<HTMLButtonElement>('[data-chat-prompt],[data-chat-regenerate],[data-task-retry],[data-offline-catalog],[data-life-chat-retry],[data-life-chat-summary],[data-life-chat-continue],[data-ledger-evidence],[data-ledger-followup],[data-life-expand],[data-life-hit],[data-more-life]').forEach(button => { button.disabled = blocked; });
     const organize = host.querySelector<HTMLButtonElement>('[data-chat-organize]')!;
     organize.disabled = blocked || sourceState !== 'ready' || !canOrganize;
     organize.querySelector('span')!.textContent = draft.summaryProposal ? '草稿' : '整理';
@@ -1220,8 +1210,8 @@ function renderChat(host: HTMLElement, launch: Launch): void {
   host.querySelector('[data-life-chat-photo]')!.addEventListener('click', () => host.querySelector<HTMLInputElement>('#lchat-file')!.click());
   host.querySelector<HTMLInputElement>('#lchat-file')!.onchange = event => { void addPhotos((event.target as HTMLInputElement).files); };
   host.querySelector('[data-life-chat-send]')!.addEventListener('click', () => { void send(); });
-  host.querySelector('[data-life-chat-stop]')!.addEventListener('click', () => { if (replyTask?.running) replyTask.stop(); else if(taskStop) taskStop.abort(); else controller?.abort(); });
-  input.oninput = () => { draft.pendingReply = input.value; persistQuiet(); resizeInput(); };
+  host.querySelector('[data-life-chat-stop]')!.addEventListener('click', () => { if(taskStop) taskStop.abort(); else if (replyTask?.running) replyTask.stop(); else controller?.abort(); });
+  input.oninput = () => { paintRecipient(); draft.pendingReply = input.value; persistQuiet(); resizeInput(); };
   input.addEventListener('keydown', event => { if (event.key === 'Enter' && !event.shiftKey && !event.isComposing && event.keyCode !== 229) { event.preventDefault(); void send(); } });
   const activeReply = getActiveChatReply(draft.key);
   if (activeReply) watchReply(activeReply);

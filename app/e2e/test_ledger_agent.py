@@ -3,6 +3,7 @@ import json
 from datetime import datetime,timezone
 from pathlib import Path
 from playwright.sync_api import sync_playwright,expect
+from agent_scope import choose_scope
 from test_life_ai import open_life,configure
 from test_chat_ledger_analysis import seed,ledger_snapshot,assert_read_only,ready,result,idle,NETS
 
@@ -45,6 +46,7 @@ def run(browser,width):
     seed(page)
     before=ledger_snapshot(page)
     page.locator('[data-life-chat]').click()
+    choose_scope(page, 'report')
     page.locator('#life-chat-input').fill(QUESTION)
     page.locator('[data-life-chat-send]').click()
     ready(page)

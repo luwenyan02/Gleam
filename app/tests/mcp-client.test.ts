@@ -184,7 +184,7 @@ it('区分远端参数问题、协议拒绝、空结果及超限，不回显错�
   for(const [kind,message] of [
     ['arguments',{error:{code:-32602,message:secret}}],
     ['protocol',{error:{code:-32000,message:secret}}],
-    ['arguments',{result:{isError:true,content:[{type:'text',text:secret}]}}],
+    ['execution',{result:{isError:true,content:[{type:'text',text:secret}]}}],
     ['empty',{result:{content:[]}}],
     ['limit',{result:{content:[{type:'text',text:secret.repeat(1000)}]}}],
   ] as const){
@@ -258,4 +258,48 @@ it('阻止外部服务额外发起请求，忽略领用凭据的远端错误正�
     await expect(callMcpTool(service,tool.name,{name:'大地'})).rejects.toThrow(expect.not.stringContaining(secret));
   }
   expect(requests.filter(r=>r.body.method==='tools/call')).toHaveLength(3);
+});
+
+it('保留声明只读与风险未知的区别，执行前声明消失则停止',async()=>{
+  const onlyRead={...tool,annotations:{readOnlyHint:true}};
+  stub(({id,method})=>rpc(id,method==='tools/list'?{tools:[onlyRead, {...tool,name:'uncertain'}]}:reply(method)));
+  const [read,unknown]=await discoverMcp(service);
+  expect(read.readOnlyHint).toBe(true);
+  expect(unknown.readOnlyHint).toBeUndefined();
+  expect(sameMcpDefinition(read,{...tool,enabled:false})).toBe(false);
+  stub(({id,method})=>rpc(id,reply(method)));
+  await expect(callMcpTool({...service,tools:[{...read,enabled:true}]},tool.name,{name:'大地'})).rejects.toMatchObject({kind:'config'});
+  expect(requests.map(r=>r.body.method)).not.toContain('tools/call');
+});
+
+it('不兼容的定义只可查看，执行前阻止不支持的约束和外部引用',async()=>{
+  for(const rule of [{pattern:'^.+'},{$ref:'https://private.invalid'},{oneOf:[{pattern:'.*'}]}]){
+    const item={...tool,enabled:true,inputSchema:{type:'object',properties:{field:rule},required:['field']}};
+    await expect(callMcpTool({...service,tools:[item]},item.name,{field:'fixture'})).rejects.toThrow();
+  }
+  expect(post).not.toHaveBeenCalled();
+});
+
+it('未知风险工具发出后未获结果时不重放，握手失败与明确只读保留单步重试',async()=>{
+  for (const declared of [true,false]) {
+    const raw=declared ? {...tool,annotations:{readOnlyHint:true}} : tool;
+    stub(({id,method})=>{
+      if(method==='tools/call')throw new TypeError('network');
+      return rpc(id,method==='tools/list' ? {tools:[raw]} : reply(method));
+    });
+    await expect(callMcpTool(service,tool.name,{name:'大地'})).rejects.toMatchObject({kind:'network',retryable:declared});
+  }
+  stub(()=>new Response(null,{status:503}));
+  await expect(callMcpTool(service,tool.name,{name:'大地'})).rejects.toMatchObject({kind:'busy',retryable:true});
+  expect(requests.filter(r=>r.body.method==='tools/call')).toHaveLength(2);
+});
+
+it('握手期间撤销密钥立即停止，不再发送下一项请求',async()=>{
+  await saveMcpKey(bearer,secret);
+  stub(async({id,method})=>{
+    if(method==='initialize')await forgetMcpKey(bearer);
+    return rpc(id,reply(method));
+  });
+  await expect(callMcpTool(bearer,tool.name,{name:'秋山'})).rejects.toThrow(/密钥|授权/);
+  expect(requests.map(r=>r.body.method)).toEqual(['initialize']);
 });

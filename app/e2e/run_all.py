@@ -23,7 +23,7 @@ TESTS = (
     'test_ui_consistency.py',
     'test_overview_art.py',
     'test_upgrade_cache_unit.py', 'test_upgrade_cache.py',
-    'test_ai_key_settings.py',
+    'test_ai_key_settings.py','test_native_tools.py',
     'test_ai_provider_profiles.py',
     'test_ai_browser_memory.py',
     'test_voice_shared_settings.py',

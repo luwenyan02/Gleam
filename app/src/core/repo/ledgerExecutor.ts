@@ -17,6 +17,13 @@ const maxGroups=24;
 type Kind=LedgerPlan['types'][number];
 const kind=(e:LedgerItem):Kind=>e.kind==='reimbursement'?'reimbursement':e.refundFlag?'refund':e.type;
 const normalize=(s:string)=>s.normalize('NFKC').toLocaleLowerCase('zh-CN').replace(/\s+/g,'');
+// 缺省名留给空值。真实值若与缺省名或转义后的文本同名，额外引用一层。
+function groupText(value:string,empty:string){
+  if(!value)return empty;
+  let depth=0;
+  while(value[depth]==='「'&&value.at(-depth-1)==='」') depth++;
+  return value.slice(depth,value.length-depth)===empty?'「'+value+'」':value;
+}
 function range(q:LedgerPlan){
   const end=new Date(q.to+'T00:00:00');
   end.setDate(end.getDate()+1);
@@ -150,8 +157,9 @@ function query(rows:LedgerItem[],q:LedgerPlan,names:Names,income:boolean,aliases
   const offset=q.offset??0;
   let selected=candidates.slice(offset,q.limit?offset+q.limit:undefined);
   let events=[...selected];
+  const purchases=new Map<number,LedgerItem>();
   if(q.types.includes('expense')){
-    const ids=new Set(selected.filter(e=>kind(e)==='expense').map(e=>e.id));
+    for(const e of selected) if(kind(e)==='expense') purchases.set(e.id,e);
     const exclusions=filters.filter(f=>f.op==='excludes');
     const originals=new Map<number,LedgerItem>();
     if(exclusions.length) for(const e of rows){
@@ -160,7 +168,7 @@ function query(rows:LedgerItem[],q:LedgerPlan,names:Names,income:boolean,aliases
     for(const e of rows){
       if(!e.refundFlag||!inRange(e,r)||!Number.isSafeInteger(e.amount)||e.amount===0) continue;
       const source=e.refundOfEntryId??-1;
-      if(ids.has(source)){events.push(e);continue;}
+      if(purchases.has(source)){events.push(e);continue;}
       if(offset||q.limit||q.minFen!=null||q.maxFen!=null||!timeMatches(e)||!matches(e)) continue;
       // 退款可能没填分类或备注。原支出已明确排除时，不能再让关联退款冲减其他支出。
       const original=originals.get(source);
@@ -216,10 +224,15 @@ function query(rows:LedgerItem[],q:LedgerPlan,names:Names,income:boolean,aliases
   const averageGapDays=days.length<2?null:Math.round(spanDays*10/(days.length-1))/10;
   const grouped=new Map<string,LedgerItem[]>(),labels=new Map<string,string>();
   const groupLabel=(e:LedgerItem,field:LedgerPlan['groupBy'])=>{
+    if(field==='note'){
+      // 只随本次支出样本中的原单冲减。单查退款及跨期退款仍按自己的备注分组。
+      const original=e.refundFlag&&e.refundOfEntryId!=null?purchases.get(e.refundOfEntryId):undefined;
+      return groupText((original??e).note?.trim()??'','无备注');
+    }
     if(field==='weekday') return '周'+'日一二三四五六'[new Date(e.occurredAt).getDay()];
     if(field==='type') return e.kind==='reimbursement'?'报销到账':typeName(e);
     if(field==='category'||field==='merchant'||field==='account'){
-      return names(e)[field].filter(Boolean).join(field==='account'?' → ':' / ')||'未指定';
+      return groupText(names(e)[field].filter(Boolean).join(field==='account'?' → ':' / '),'未指定');
     }
     const day=dayKey(e.occurredAt);
     if(field==='year') return day.slice(0,4);
@@ -228,8 +241,8 @@ function query(rows:LedgerItem[],q:LedgerPlan,names:Names,income:boolean,aliases
   };
   const group=(e:LedgerItem)=>{
     const field=q.groupBy,label=groupLabel(e,field);
-    if(field==='category'||field==='merchant'||field==='account'){
-      const prefix={category:'分类',merchant:'商家',account:'账户'}[field];
+    if(field==='category'||field==='merchant'||field==='account'||field==='note'){
+      const prefix={category:'分类',merchant:'商家',account:'账户',note:'备注'}[field];
       const id=field+':'+label;
       if(!aliases.has(id)) aliases.set(id,prefix+' '+(aliases.size+1));
       const alias=aliases.get(id)!;
@@ -248,12 +261,14 @@ function query(rows:LedgerItem[],q:LedgerPlan,names:Names,income:boolean,aliases
     ...(records?{recordDays:records.months.get(key)}:{})}));
   const period=['day','month','year'].includes(q.groupBy);
   if(period) groups.sort((a,b)=>a.key.localeCompare(b.key));
+  else if(q.groupBy==='note'&&q.order==='smallest')groups.sort((a,b)=>a.expenseFen-b.expenseFen||a.incomeFen-b.incomeFen);
   else groups.sort((a,b)=>b.expenseFen-a.expenseFen||b.incomeFen-a.incomeFen||b.count-a.count);
   const shown=period?groups.slice(-maxGroups):groups.slice(0,maxGroups);
   const summary={...totals(events,q,income),...(records?{recordDays:records.total}:{}),matched:candidates.length,first,latest,averageGapDays,
     ...(selected.length?{largestFen:selected.reduce((n,e)=>Math.max(n,e.amount),-Infinity),
       smallestFen:selected.reduce((n,e)=>Math.min(n,e.amount),Infinity),averageFen:Math.round(sum(selected)/selected.length)}:{}),
-    ...(groups.length?{groups:shown,groupCount:groups.length}:{}),reimburseMode:income?'income':'offset'};
+    ...(groups.length?{groups:shown,groupCount:groups.length}:{}),
+    ...(groups.length>shown.length?{omitted:groups.length-shown.length}:{}),reimburseMode:income?'income':'offset'};
   const visible=events.slice(0,evidenceLimit);
   const paid=new Map<number,number>();
   visible.forEach((e,i)=>{if(kind(e)==='expense') paid.set(e.id,i);});

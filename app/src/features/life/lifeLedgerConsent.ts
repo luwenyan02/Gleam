@@ -1,3 +1,4 @@
+import {restoreToolMode} from '../../core/aiChatOptions';
 import { allowsLedgerTools } from '../../core/repo/ledgerAgent';
 import { dayKey } from '../../core/repo/entryRepo';
 import { openPickList } from '../../shared/pickList';
@@ -38,6 +39,7 @@ export async function confirmLifeLedgerAi(question: string, signal: AbortSignal,
   const [destination, initialScope, enabled] = await Promise.all([
     getLifeAiDestination(), options.scope ? Promise.resolve({ ...options.scope }) : suggestLifeLedgerScope(question), getSetting('life.aiEnabled'),
   ]);
+  await restoreToolMode(destination);
   if (signal.aborted) return false;
   if (!document.getElementById('sheet')) return false;
   return new Promise(resolve => {

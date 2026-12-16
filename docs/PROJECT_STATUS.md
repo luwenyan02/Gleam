@@ -6,13 +6,13 @@
 
 **长期产品原则**　用户创建、配置、积累和培养的内容属于个人资产。每次新增功能需明确如何备份、恢复、迁移，区分可重建的计算、用户保留的选择、需重新获得的权限。
 
-- **聊天与任务**　普通文字聊天保留旧的清单、查账、联网及记忆路径。在 `lifeChat.ts` 识别组合目标，也可手动指定技能或综合任务。`taskAgent.ts` 按需加载技能，`taskLoop.ts` 限制轮数、工具预算、超时和重复请求。`taskData.ts` 复用本机查询与证据投影，模型不能执行 SQL 或直接写库。`taskHistory.ts` 使用当前会话中的结果顺序、原件复验和分组选择承接追问。
-- **MCP 能力与重试**　`mcpCatalog.ts` 根据已核验的本机目录回答能力问题，不请求模型或服务。`taskPresentation.ts` 整理结构化明细。`taskSummary.ts` 仅用本页已同意的结果重新总结，发送前重新核对。部分结果、授权和重试入口不写入会话或备份，无需变更数据库。
+- **聊天与任务**　2.0 本地候选从 `51a3f7d` 开始重构。普通文字、指定任务与技能共用 `taskAgent.ts` 和 `taskLoop.ts`，模型提出下一步，本机管理预算、参数、授权与核验。`agentTransport.ts` 适配原生与兼容通道。「任务」可以指定本次范围。照片、显式选中的原件、只读专项查询和语音保留各自的传输限制。
+- **MCP 能力与重试**　`agentRegistry.ts` 从现有资产构建 `agentCatalog.ts` 目录。模型可请求本机展示或在确认后取得候选定义。`taskPresentation.ts` 整理结构化明细。`taskSummary.ts` 只使用已同意的资料，重新总结前再次核对。当前页用 `agentContext.ts` 维护引用，`agentObjects.ts` 绑定可见条目和回执，`agentPlan.ts` 与 `agentState.ts` 管理目标、待补字段、依赖和结果版本，`agentScheduler.ts` 控制批次与互斥操作，`agentFacts.ts` 核对本轮金额和天数。轮次标记进入草稿和备份，授权与临时原件不持久化。`agentTrace.ts` 的有序控制流仅保留在当前核对卡中。离线重放使用合成夹具，不重发真实请求。
 - **个人资产**　技能、服务与工具绑定在 `life.extensions`，经 `extensionRepo.ts` 保存。只读 HTTPS MCP 客户端支持服务发现、分页、定义复核、独立凭据和用户逐次授权。迁移规则详见[数据备份](data-backup.md)，接入边界见[工具说明](ASSISTANT_TOOLS.md)。
 - **核对与代办**　`ledgerRecheck.ts` 管理排除及恢复试算，按原账口径联动退款和报销。`actionProposal.ts` 仅解析可编辑候选，`assistantActionRepo.ts` 在本机复验、提交和撤销。安排保存在 `life.assistantPlans`。刷新或关掉聊天页会释放临时证据、试算和撤销凭据。
 - **生活洞察**　`lifeInsightRepo.ts` 和 `lifeInsights.ts` 从可见原件生成本机提示。支出变化仅比较可见片段关联的原支出，不能替代账本净支出报表。隐藏、忽略、关闭和展示偏好随备份迁移。
 
-[回归与人工验收](ASSISTANT_ACCEPTANCE.md)分开记录模拟服务与真实设备。没有用真实模型、真实用户资料或线上 MCP 服务跑盲测。预览结果不得当作用户本机或发布验收。
+[回归与人工验收](ASSISTANT_ACCEPTANCE.md)分开记录模拟服务与真实设备。独立盲测使用获准的百炼 DeepSeek 测试接口和虚构目录、记录与受控服务。未使用真实用户资料或线上 MCP 服务。预览结果不得当作用户本机或发布验收。
 
 ## v1.17.0 普通聊天查询修正（2026-12-13）
 

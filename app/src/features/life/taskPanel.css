@@ -31,3 +31,8 @@
   .life-chat .chat-compose-tools>button:not(.btn) svg{display:block}
   .life-chat .chat-compose-tools .btn{margin-left:0}
 }
+.agent-scopes{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}
+.agent-scopes button,.task-review [data-catalog-kind]{min-height:44px}
+.task-review [data-catalog-kind]{width:100%;background:var(--bg);color:var(--fg);border:1px solid var(--border);border-radius:var(--r-s);padding:8px}
+.task-review [data-local-catalog]{max-height:45dvh}
+.agent-dest{align-self:stretch;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0;color:var(--muted);font-size:12px;line-height:1.45;padding-inline:5px}

@@ -1,3 +1,4 @@
+import {assertAgentTurn,isolated} from '../agentTurn';
 import Dexie from 'dexie';
 import { copyLifeDraft, lifeDraftAttachmentRefs, lifeDraftPhotos } from '../lifeDraftPhotos';
 import { db, now, stamp } from '../db';
@@ -172,6 +173,7 @@ export function validateLifeDraft(input: unknown): asserts input is LifeDraft {
     if (!message || (message.role !== 'user' && message.role !== 'assistant') || typeof message.content !== 'string') {
       throw new Error('对话草稿结构无效');
     }
+    assertAgentTurn(message.agent);
     if (message.ledgerAnalysis != null && typeof message.ledgerAnalysis !== 'boolean') throw new Error('账本分析标记无效');
     if (message.unanswered != null && (message.role !== 'user' || typeof message.unanswered !== 'boolean')) throw new Error('待回答消息标记无效');
     if (message.plannedLife != null && (typeof message.plannedLife !== 'boolean' || !message.ledgerAnalysis || message.localLedger || message.plannedLedger)) throw new Error('生活检索标记无效');
@@ -216,10 +218,12 @@ function preservePrivacyMarkers(preferred: LifeChatMessage[], known: LifeChatMes
   const planned = new Set(known.filter(message => message.plannedLedger).map(identity));
   const local = new Set(known.filter(message => message.localLedger).map(identity));
   const privateReplies = new Set(known.filter(message => message.memoryContext).map(identity));
-  if (!marked.size && !privateReplies.size) return preferred;
+  const sensitive = new Map(known.filter(isolated).map(message=>[identity(message),message.agent]));
+  if (!marked.size && !privateReplies.size && !sensitive.size) return preferred;
   return preferred.map(message => {
     const key = identity(message);
     const copy = { ...message };
+    if (!isolated(message)&&sensitive.has(key)) copy.agent=sensitive.get(key);
     if (life.has(key)) {
       delete copy.localLedger;
       delete copy.plannedLedger;
@@ -279,7 +283,7 @@ export async function getLifeDraft(key: string): Promise<LifeDraft | undefined> 
 
 function conversationIdentity(messages: LifeChatMessage[], privacy = true): string {
   return JSON.stringify(messages.map(message => [message.role, message.content, message.photoRefs ?? [], message.photos ?? [],
-    message.voiceDisplay, message.chart, message.search, message.repliedAt, privacy ? !!message.ledgerAnalysis : false, ...(privacy && message.memoryContext ? [true] : []), ...(privacy && message.localLedger ? ['local'] : []), ...(privacy && message.plannedLedger ? ['planned'] : []), ...(privacy && message.plannedLife ? ['life'] : [])]));
+    message.voiceDisplay, message.chart, message.search, message.repliedAt, privacy ? !!message.ledgerAnalysis : false, ...(privacy && message.memoryContext ? [true] : []), ...(privacy && message.localLedger ? ['local'] : []), ...(privacy && message.plannedLedger ? ['planned'] : []), ...(privacy && message.plannedLife ? ['life'] : []), ...(privacy && message.agent ? [message.agent] : [])]));
 }
 
 async function conversationHash(messages: LifeChatMessage[]): Promise<string> {
@@ -496,6 +500,7 @@ export async function saveLifeDraft(key: string): Promise<number> {
       persistedMessages.push({
         role: message.role,
         content: message.content,
+        ...(message.agent ? { agent:structuredClone(message.agent) } : {}),
         ...(message.voiceDisplay ? { voiceDisplay: message.voiceDisplay } : {}),
         ...(message.chart ? { chart: structuredClone(message.chart) } : {}),
         ...(message.repliedAt != null ? { repliedAt: message.repliedAt } : {}),

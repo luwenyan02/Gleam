@@ -4,6 +4,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from playwright.sync_api import expect, sync_playwright
+from agent_scope import choose_scope
 from test_life_ai import configure, open_life, read_rows
 
 OUT = Path(__file__).parents[2] / '.tmp/tests/e2e/ledger-recheck'
@@ -54,7 +55,8 @@ def run(browser, width, theme):
             'name': 'query_ledger', 'arguments': json.dumps({'queries': [PLAN]})}}
         route.fulfill(json={'choices': [{'message': {'role': 'assistant', 'content': None, 'tool_calls': [envelope]}}]})
 
-    def send(question):
+    def send(question, scope='trial'):
+        choose_scope(p, scope)
         p.locator('#life-chat-input').fill(question)
         p.locator('[data-life-chat-send]').click()
 
@@ -76,7 +78,7 @@ def run(browser, width, theme):
         seed(p, theme)
         initial = read_rows(p, 'entries')
         p.locator('[data-life-chat]').click()
-        send(QUESTION)
+        send(QUESTION, 'ledger')
         sheet = p.locator('#sheet.open')
         expect(sheet.locator('[data-query-preview]')).to_contain_text('508.01')
         sheet.locator('[data-query-local]').click()

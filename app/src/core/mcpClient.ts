@@ -11,11 +11,11 @@ const legacy=['2025-11-25','2025-06-18','2025-03-26'];
 const modern='2026-07-28';
 const MAX_BODY=1_048_576;
 
-export type McpErrorKind='network'|'timeout'|'busy'|'auth'|'config'|'protocol'|'arguments'|'limit'|'empty';
+export type McpErrorKind='network'|'timeout'|'busy'|'auth'|'config'|'protocol'|'arguments'|'execution'|'limit'|'empty';
 export class McpError extends Error {
-  constructor(message='', readonly kind:McpErrorKind='protocol'){super(message);}
+  constructor(message='', readonly kind:McpErrorKind='protocol',readonly uncertain=false){super(message);}
   get retryable():boolean {
-    return this.kind==='network'||this.kind==='timeout'||this.kind==='busy';
+    return !this.uncertain && (this.kind==='network'||this.kind==='timeout'||this.kind==='busy');
   }
 }
 class ModernServer extends McpError {}
@@ -106,12 +106,16 @@ async function responseBody(response:Response, signal:AbortSignal):Promise<Obj>{
 
 function visibleTool(raw:Obj):McpTool|undefined{
   const {name,description='',inputSchema,annotations}=raw;
-  if(isObject(annotations)&&(annotations.readOnlyHint===false||annotations.destructiveHint===true))return;
+  if(annotations!==undefined && (!isObject(annotations)
+    || (annotations.readOnlyHint!==undefined && annotations.readOnlyHint!==true)
+    || (annotations.destructiveHint!==undefined && annotations.destructiveHint!==false)))return;
   if (typeof name!=='string'|| !name.trim() || name.length>128 || /[\u0000-\u001f\u007f\u202a-\u202e\u2066-\u2069]/.test(name)
     || typeof description!=='string'||description.length>16_000|| !isObject(inputSchema) || inputSchema.type!=='object'
     || !safeJson(inputSchema) || JSON.stringify(inputSchema).length>65_536)return;
   try {paramHeaders(inputSchema);}catch{return;}
-  return {name,description,inputSchema,enabled:false};
+  const tool:McpTool={name,description,inputSchema,enabled:false};
+  if(isObject(annotations)&&annotations.readOnlyHint===true)tool.readOnlyHint=true;
+  return tool;
 }
 
 function sameValue(a:unknown,b:unknown):boolean {
@@ -124,11 +128,11 @@ function sameValue(a:unknown,b:unknown):boolean {
 
 /** Compare validated definitions. Object keys may appear in a different order after reconnection. */
 export function sameMcpDefinition(a:McpTool,b:McpTool):boolean {
-  return a.name===b.name && a.description===b.description && sameValue(a.inputSchema,b.inputSchema);
+  return a.name===b.name && a.readOnlyHint===b.readOnlyHint && a.description===b.description && sameValue(a.inputSchema,b.inputSchema);
 }
 
 function safeText(result:Obj):string {
-  if(result.isError===true)throw new McpError('MCP 工具执行失败，请核对查询条件','arguments');
+  if(result.isError===true)throw new McpError('服务报告本次工具执行失败，未取得可核实的结果','execution');
   const data=result.structuredContent;
   const text=data!==undefined && safeJson(data) ? JSON.stringify(data) :
     Array.isArray(result.content)?result.content.flatMap(item=>isObject(item)&&item.type==='text'&&typeof item.text==='string'?[item.text]:[]).join('\n'):'';
@@ -141,6 +145,8 @@ interface Invocation {
   tool:McpTool;
   args:Obj;
   check?:()=>Promise<void>;
+  beforeSend?:()=>Promise<void>;
+  uncertain?:boolean;
 }
 
 /** Sessions and credentials are scoped to one operation. Discovery never authorizes a call. */
@@ -182,6 +188,11 @@ async function exchange(s:McpService, provided:string|undefined, signal:AbortSig
         'io.modelcontextprotocol/protocolVersion':version,
       }};
     }
+    try{
+      await invocation?.beforeSend?.();
+      if(key&&!provided&&await readMcpKey(s)!==key)throw new Error();
+    }catch{throw new McpError('服务密钥或本次授权已变化，请重新核对','config');}
+    signal.throwIfAborted();
     const response=await fetchMcpStream(url,{
       method:'POST',headers:outgoing,signal,redirect:'error',credentials:'omit',cache:'no-store',referrerPolicy:'no-referrer',
       body:JSON.stringify({jsonrpc:'2.0',id,method,params}),
@@ -250,10 +261,12 @@ async function exchange(s:McpService, provided:string|undefined, signal:AbortSig
   if(!invocation)return tools;
   const {tool,args}=invocation;
   const fresh=tools.find(item=>item.name===tool.name);
-  if(!fresh||!sameMcpDefinition(fresh,tool))
+  // 重载后未知风险已按较严格的边界核对。服务新声明只读不放宽原授权，声明消失则必须重核。
+  if(!fresh||!sameMcpDefinition(fresh,tool.readOnlyHint ? tool : {...tool,readOnlyHint:fresh.readOnlyHint}))
     throw new McpError('工具定义已变化，请重新连接并核对授权','config');
   try {await invocation.check?.();}
   catch {throw new McpError('本次任务或授权已变化，未调用工具','config');}
+  invocation.uncertain=!fresh.readOnlyHint;
   const result=await rpc('tools/call',{name:tool.name,arguments:args});
   return safeText(result);
 }
@@ -268,8 +281,13 @@ async function bounded(s:McpService,key?:string,signal?:AbortSignal,invocation?:
   try {
     return await Promise.race([exchange(s,key,abort.signal,invocation),stopped]);
   } catch(e) {
+    const failure=abort.signal.aborted ? abort.signal.reason : e;
+    if(failure instanceof McpError){
+      if(invocation?.uncertain&&failure.retryable)
+        throw new McpError(failure.message+'。操作结果未知，请先向服务核实。',failure.kind,true);
+      throw failure;
+    }
     abort.signal.throwIfAborted();
-    if(e instanceof McpError)throw e;
     throw invalid();
   }finally{
     signal?.removeEventListener('abort',stop);
@@ -281,9 +299,9 @@ export async function discoverMcp(service:McpService,key?:string,signal?:AbortSi
   return await bounded({...service},key,signal) as McpTool[];
 }
 
-export async function callMcpTool(service:McpService,toolName:string,args:Obj,signal?:AbortSignal,check?:()=>Promise<void>):Promise<string> {
+export async function callMcpTool(service:McpService,toolName:string,args:Obj,signal?:AbortSignal,check?:()=>Promise<void>,beforeSend?:()=>Promise<void>):Promise<string> {
   const tool=service.tools.find(t=>t.name===toolName);
   if(!service.enabled || !service.verified || !tool?.enabled)throw new McpError('服务或工具未启用，或正在等待重新核验','config');
   assertMcpArgs(tool.inputSchema,args);
-  return await bounded({...service},undefined,signal,{tool:structuredClone(tool),args:structuredClone(args),check}) as string;
+  return await bounded({...service},undefined,signal,{tool:structuredClone(tool),args:structuredClone(args),check,beforeSend}) as string;
 }

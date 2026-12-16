@@ -173,15 +173,10 @@ async function refresh(): Promise<void> {
       </section>`;
   }).join('');
 
-  root.innerHTML = `
-    <header class="page-head">
-      <div>
-        <h1 class="brand sm">账户</h1>
-        <p class="sub">${subHead}</p>
-      </div>
-      <div class="account-head-actions"><button class="chip" data-account-manage>管理</button><button class="icon-btn" data-add aria-label="添加账户">${iconHtml('ic-plus')}</button></div>
-    </header>
-
+  const header = root.querySelector<HTMLElement>(':scope > .page-head')!;
+  header.querySelector('.sub')!.textContent = subHead;
+  while (header.nextSibling) header.nextSibling.remove();
+  header.insertAdjacentHTML('afterend', `
     <section class="card asset acct-hero">
       <div class="asset-summary overview-art">
         <p class="label">净资产</p>
@@ -201,7 +196,7 @@ async function refresh(): Promise<void> {
       <section class="card">
         <p class="sub" style="text-align:center;padding:18px 0">还没有可展示的账户<br>点右上角 <b>＋</b> 添加现金、储蓄卡、网络账户或信用卡</p>
       </section>`}
-    <p class="tiny" style="text-align:center;padding:4px 0 10px">点账户看流水，更多设置见「管理」</p>`;
+    <p class="tiny" style="text-align:center;padding:4px 0 10px">点账户看流水，更多设置见「管理」</p>`);
 
   // 账户列表可立即操作，不等待尚未展开的历史走势。
   const el = root;
@@ -755,6 +750,15 @@ function openReconcileSheet(acct: Account): void {
 /** 渲染账户页并绑定交互（registerPage render，事件委托只绑一次） */
 function render(el: HTMLElement): void {
   root = el;
+  // 本机查询期间即可管理或新增账户。保留页头节点，数据返回时不打断键盘焦点。
+  el.innerHTML = `
+    <header class="page-head">
+      <div>
+        <h1 class="brand sm">账户</h1>
+        <p class="sub" role="status">正在读取本机账户…</p>
+      </div>
+      <div class="account-head-actions"><button class="chip" data-account-manage>管理</button><button class="icon-btn" data-add aria-label="添加账户">${iconHtml('ic-plus')}</button></div>
+    </header>`;
   bindTrendControls(el, netTrendState, refresh);
 
   el.addEventListener('click', (e) => {

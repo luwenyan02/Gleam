@@ -3,6 +3,7 @@ import json
 from datetime import datetime, timezone
 from pathlib import Path
 from playwright.sync_api import sync_playwright, expect
+from agent_scope import answer_chat, choose_scope
 from test_life_ai import open_life, read_rows, configure
 
 OUT = Path(__file__).parents[2]/'.tmp/tests/e2e/chat-ledger-planner'
@@ -24,14 +25,10 @@ def run(browser,width,theme):
         data=route.request.post_data_json
         payloads.append(data)
         assert 'PRIVATE' not in json.dumps(data,ensure_ascii=False)
-        if route.request.url.endswith('/responses'):
+        if len(payloads) == 6:
+            assert '换个话题，聊聊旅行吧。' in data['messages'][-1]['content']
             assert '理发' not in json.dumps(data,ensure_ascii=False)
-            reply='聊一聊旅行吧。'
-            events=[{'type':'response.output_text.delta','delta':reply},
-                    {'type':'response.completed','response':{'status':'completed','output':[
-                        {'type':'message','role':'assistant','content':[{'type':'output_text','text':reply}]}]}}]
-            route.fulfill(content_type='text/event-stream',body=''.join('data: '+json.dumps(e)+'\n\n' for e in events))
-            return
+            return answer_chat(route, '聊一聊旅行吧。')
         assert route.request.url.endswith('/chat/completions') and 'enable_search' not in data
         user=json.loads(data['messages'][-1]['content'])
         if data.get('tools'):
@@ -79,7 +76,9 @@ def run(browser,width,theme):
     before=read_rows(p,'entries')
     p.locator('[data-life-chat]').click()
 
-    def send(text):
+    def send(text, scope='ledger'):
+        if scope:
+            choose_scope(p, scope)
         p.locator('#life-chat-input').fill(text)
         p.locator('[data-life-chat-send]').click()
 
@@ -140,7 +139,7 @@ def run(browser,width,theme):
         p.locator('[data-page="page-life"]').click()
         p.locator('[data-life-chat]').click()
         expect(p.locator('[data-query-hit]')).to_have_count(0)
-        send('换个话题，聊聊旅行吧。')
+        send('换个话题，聊聊旅行吧。', scope=None)
         expect(done(5)).to_contain_text('聊一聊')
         assert len(payloads)==6
         send(FIRST)

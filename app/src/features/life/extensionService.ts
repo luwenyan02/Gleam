@@ -1,4 +1,5 @@
 import { esc } from '../../core/esc';
+import { supportsMcpSchema } from '../../core/mcpSchema';
 import type { McpService, McpTool } from '../../core/extensionAssets';
 import { saveService, deleteService } from '../../core/repo/extensionRepo';
 import { discoverMcp, normalizeMcpUrl, saveMcpKey, forgetMcpKey, hasMcpKey, sameMcpDefinition } from '../../core/mcpClient';
@@ -25,10 +26,12 @@ async function clearOldKey(previous?: McpService) {
 function toolHtml(tool: McpTool, index: number) {
   const props = tool.inputSchema.properties;
   const fields = props && typeof props === 'object' ? Object.keys(props) : [];
+  const compatible=supportsMcpSchema(tool.inputSchema);
+  const state=!compatible ? '参数约束不兼容，暂不可调用' : tool.readOnlyHint ? '服务声明只读' : '未声明只读，使用前需核对';
   return `<div class="ext-tool">
     <label class="ext-check">
-      <input type="checkbox" data-tool="${index}" ${tool.enabled ? 'checked' : ''}>
-      <span>${esc(tool.name)}<small class="sub">${esc(tool.description.slice(0, 180))}${tool.description.length > 180 ? '…' : ''}</small></span>
+      <input type="checkbox" data-tool="${index}" ${tool.enabled ? 'checked' : ''} ${!compatible && !tool.enabled ? 'disabled' : ''}>
+      <span>${esc(tool.name)}<small class="sub">${state}</small><small class="sub">${esc(tool.description.slice(0, 180))}${tool.description.length > 180 ? '…' : ''}</small></span>
     </label>
     ${fields.length || tool.description.length > 180 ? `<details><summary>查看定义</summary>
       ${tool.description.length > 180 ? `<p class="sub">${esc(tool.description)}</p>` : ''}
@@ -77,7 +80,7 @@ export function editMcp(previous?: McpService, onSaved?: (id?: string) => void) 
     };
     const drawTools = () => {
       list.innerHTML = tools.length ? `<h4>选择工具 · ${tools.length}</h4>
-        <p class="sub">只勾选可信的只读工具。已跳过声明写入或不兼容的工具。</p>
+        <p class="sub">只勾选确认可信的只读工具。已跳过声明写入的工具。</p>
         ${tools.map(toolHtml).join('')}` : '';
       list.querySelectorAll<HTMLInputElement>('[data-tool]').forEach((input, i) => {
         input.onchange = () => { tools[i].enabled = input.checked; };
@@ -144,9 +147,9 @@ export function editMcp(previous?: McpService, onSaved?: (id?: string) => void) 
       checking = controller;
       error(null);
       resetButton();
-      const inputs = el.querySelectorAll<HTMLInputElement | HTMLButtonElement>(
+      const inputs = [...el.querySelectorAll<HTMLInputElement | HTMLButtonElement>(
         '.ext-form input,.ext-form button:not([data-ext-connect]),[data-ext-save]',
-      );
+      )].filter(input=>!input.disabled);
       inputs.forEach(i => { i.disabled = true; });
       try {
         const service = draft();

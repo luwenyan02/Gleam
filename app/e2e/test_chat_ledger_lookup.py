@@ -3,6 +3,7 @@ import json
 from datetime import datetime, timezone
 from pathlib import Path
 from playwright.sync_api import sync_playwright, expect
+from agent_scope import answer_chat, choose_scope
 from test_life_ai import open_life, read_rows, configure
 
 OUT = Path(__file__).parents[2]/'.tmp/tests/e2e/chat-ledger-lookup'
@@ -21,12 +22,7 @@ def run(browser,width,theme):
 
     def intercept(route):
         payloads.append(route.request.post_data_json)
-        assert route.request.url.endswith('/responses')
-        reply='聊一聊旅行吧。'
-        events=[{'type':'response.output_text.delta','delta':reply},
-                {'type':'response.completed','response':{'status':'completed','output':[
-                    {'type':'message','role':'assistant','content':[{'type':'output_text','text':reply}]}]}}]
-        route.fulfill(content_type='text/event-stream',body=''.join('data: '+json.dumps(event)+'\n\n' for event in events))
+        answer_chat(route, '聊一聊旅行吧。')
 
     p.route('https://**/*',intercept)
     open_life(p)
@@ -51,7 +47,9 @@ def run(browser,width,theme):
     p.locator('[data-life-chat]').click()
     ctx.set_offline(True)
 
-    def send(text,n):
+    def send(text,n, scope='lookup'):
+        if scope:
+            choose_scope(p, scope)
         p.locator('#life-chat-input').fill(text)
         p.locator('[data-life-chat-send]').click()
         expect(p.locator('.assistant .chat-message-text')).to_have_count(n)
@@ -97,7 +95,7 @@ def run(browser,width,theme):
         expect(p.locator('[data-local-results]')).to_have_count(1)
         expect(p.locator('.assistant .chat-message-text').last).to_contain_text('87.00')
         assert not payloads
-        expect(send('聊一聊旅行吧',5)).to_contain_text('旅行')
+        expect(send('聊一聊旅行吧',5, scope=None)).to_contain_text('旅行')
         assert len(payloads)==1
         request=json.dumps(payloads,ensure_ascii=False)
         assert not any(t in request for t in ['1,600.00','暖气','私有备注','热力公司','物业费','350.00','87.00','2026-12-01'])

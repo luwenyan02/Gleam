@@ -13,7 +13,7 @@ export interface ActionInput {
 export type ActionProposal=Pick<ActionInput,'kind'|'title'|'note'|'query'|'date'>;
 const kinds=['finish','link','create','plan'] as const;
 const properties={
-  kind:{type:'string',enum:kinds,description:'finish 完成心愿并补体验，link 仅关联已有账单，create 新建心愿，plan 保存未来安排'},
+  kind:{type:'string',enum:kinds,description:'finish 完成心愿并补体验，link 仅关联已有账单，create 新建不指定日期的心愿，plan 准备有日期的计划或未来安排'},
   title:{type:'string',maxLength:160,description:'准确心愿名或安排标题。完成或关联时名称不明留空，让用户选'},
   date:{type:'string',maxLength:10,description:'用户指定的本地日期 YYYY-MM-DD，不确定留空'},
   note:{type:'string',maxLength:4000,description:'体验或心愿备注仅使用用户原话，最多 1000 字。安排可保存建议，最多 4000 字'},
@@ -22,7 +22,7 @@ const properties={
 export const proposalSchema={
   type:'function',function:{
     name:'prepare_action',
-    description:'仅当用户明确要求代办时准备一份本机草稿，由用户选择原件、核对并另行提交。工具不会写入。只可说已准备草稿。',
+    description:'仅在用户明确要求且条件已齐时准备一份本机草稿。plan、create 必须有标题，待确认的条件应先向用户澄清，由用户选择原件、核对并另行提交。工具不会写入。只可说已准备草稿。',
     parameters:{type:'object',properties,additionalProperties:false,required:['kind']},
   },
 };
@@ -54,5 +54,6 @@ export function parseActionProposal(raw:unknown):ActionProposal {
   }
   const title=field('title'),date=field('date'),query=field('query'),note=field('note');
   if((!title&&(kind==='plan'||kind==='create'))||(date&&!isActionDay(date)))throw new Error(invalid);
-  return {kind,title,date,note,query};
+  // 无日期的心愿条目无法保存计划日期。仅改变供用户核对的草稿类型，仍须用户自行提交。
+  return {kind:kind==='create'&&date?'plan':kind,title,date,note,query};
 }

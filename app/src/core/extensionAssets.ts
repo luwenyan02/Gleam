@@ -6,6 +6,8 @@ export interface McpTool {
   description: string;
   inputSchema: Record<string, unknown>;
   enabled: boolean;
+  /** 仅表示本页最近一次核验时由服务声明只读。省略代表未知，绝不作为授权。 */
+  readOnlyHint?: true;
 }
 export interface McpService {
   id: string;
@@ -192,10 +194,19 @@ export function extensionRow(rows: unknown[], portable = false) {
   return { key: EXTENSION_KEY, value: row.value, updatedAt: row.updatedAt };
 }
 
+/** 保持旧版严格的工具字段白名单，远端声明不随设置、备份或快照迁移。 */
+export function storedService(service: McpService): McpService {
+  return {...service,tools:service.tools.map(({readOnlyHint: _hint,...tool})=>tool)};
+}
+
+export function storedExtensions(assets: ExtensionAssets): ExtensionAssets {
+  return {...assets, services:assets.services.map(storedService)};
+}
+
 /** 只带走用户选择。恢复、快照回退不复用设备凭据或已完成核验的状态。 */
 export function portableExtensions(assets: ExtensionAssets): ExtensionAssets {
   return {
     skills: assets.skills,
-    services: assets.services.map(({credentialId: _local, ...service}) => ({...service, verified:false})),
+    services: assets.services.map(({credentialId: _local, ...service}) => ({...storedService(service), verified:false})),
   };
 }

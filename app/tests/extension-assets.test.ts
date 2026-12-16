@@ -171,3 +171,24 @@ it('确认期间其他页面新增技能时，清空提醒失效，整库恢复�
   expect((await getExtensions()).skills).toEqual([newest]);
   expect((await db.entries.get(2))?.amount).toBe(400);
 });
+
+it('工具风险状态只保留至本次页面，旧版严格格式和备份中的工具字段保持原样',async()=>{
+  const fixture=service();
+  const local={...fixture,tools:fixture.tools.map(t=>({...t,readOnlyHint:true as const}))};
+  const saved=await saveService(local);
+  expect(saved.tools[0].readOnlyHint).toBe(true);
+  expect((await getExtensions()).services[0].tools[0].readOnlyHint).toBe(true);
+  await saveSkill(draft());
+  const row=await db.settings.get(EXTENSION_KEY);
+  expect(row?.value).toMatchObject({services:[fixture]});
+  expect(JSON.stringify(row)).not.toContain('readOnlyHint');
+  expect((await getExtensions()).services[0].tools[0].readOnlyHint).toBe(true);
+  const packed=await parseSkbak(await (await buildSkbak(await exportAll(),'虚构口令')).arrayBuffer(),'虚构口令');
+  expect(JSON.stringify(packed.extensions)).not.toContain('readOnlyHint');
+  await restoreAll(packed.dump,undefined,await getExtensions());
+  expect((await getExtensions()).services[0].verified).toBe(false);
+  await saveService(local);
+  const changed={...fixture,tools:fixture.tools.map(t=>({...t,description:'新定义'}))};
+  await db.settings.put({key:EXTENSION_KEY,value:{skills:[],services:[changed]},updatedAt:1});
+  expect((await getExtensions()).services[0].tools[0].readOnlyHint).toBeUndefined();
+});

@@ -1,4 +1,5 @@
 """MCP 接入状态查询与旧版未完成消息重试。仅写入隔离浏览器中的虚构配置。"""
+import json
 import re
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -16,7 +17,7 @@ MODEL = 'deepseek-v4.1-flash-1017'
 
 def setup(page, legacy):
     open_life(page)
-    seed(page, True, 'light', 2)
+    seed(page, True, 'dark' if page.viewport_size['width']==390 else 'light', 2)
     page.evaluate("""async ([model,legacy,question]) => {
       const db = await new Promise(done => { const q = indexedDB.open('GleamDB'); q.onsuccess = () => done(q.result); });
       const tx = db.transaction(['settings','lifeDrafts'],'readwrite');
@@ -51,13 +52,22 @@ def run(browser, width, legacy):
                               reduced_motion='reduce', service_workers='block')
     page = ctx.new_page()
     page.set_default_timeout(8000)
-    errors, outgoing = [], []
+    errors, outgoing, model = [], [], []
     page.on('pageerror', lambda error: errors.append(str(error)))
 
     def intercept(route):
         req = route.request
         if urlsplit(req.url)[:2] == urlsplit(URL)[:2] and req.method == 'GET':
             return route.continue_()
+        if req.url=='https://dashscope.aliyuncs.com/compatible-mode/v1/chat/completions':
+            headers={'Access-Control-Allow-Origin':'*','Access-Control-Allow-Headers':'*'}
+            if req.method=='OPTIONS':return route.fulfill(status=204,headers=headers)
+            assert req.method=='POST' and 'tide.invalid' not in req.post_data
+            assert 'discover' in req.post_data and 'PRIVATE_' not in req.post_data
+            model.append(req.post_data_json)
+            if len(model)<=2: assert '潮汐站' not in req.post_data
+            call={'name':'discover','args':{'mode':'show','kind':'service'}}
+            return route.fulfill(headers=headers,json={'choices':[{'finish_reason':'stop','message':{'content':json.dumps(call)}}]})
         outgoing.append(req.method)
         route.abort()
 
@@ -96,6 +106,8 @@ def run(browser, width, legacy):
 
     try:
         setup(page, legacy)
+        expect(chat.locator('[data-agent-dest]')).to_contain_text(MODEL)
+        expect(chat.locator('[data-agent-dest]')).to_contain_text('dashscope.aliyuncs.com')
         if legacy:
             expect(chat.locator('.user .chat-message-text')).to_have_text(QUESTION)
             expect(chat.locator('.life-chat-failed')).to_contain_text('未完成')
@@ -111,7 +123,18 @@ def run(browser, width, legacy):
             expect(chat.locator('[data-task-mode]')).to_be_visible()
             expect(sheet).to_have_count(0)
             send()
+            sheet.locator('[data-task-yes]').click()
             check('manual', 2)
+        assert len(model)==(1 if legacy else 3)
+        ctx.set_offline(True)
+        chat.locator('[data-chat-task]').click()
+        sheet.locator('[data-agent-catalog]').click()
+        sheet.locator('[data-catalog-kind]').select_option('service')
+        expect(sheet.locator('[data-local-catalog]')).to_contain_text('潮汐站')
+        sheet.locator('[data-catalog-kind]').select_option('tool')
+        expect(sheet.locator('[data-local-catalog]')).to_contain_text('查询潮时')
+        sheet.locator('[data-task-close]').click()
+        assert len(model)==(1 if legacy else 3) and not outgoing and not errors
         print('PASS MCP 本机状态', '旧草稿重试' if legacy else '普通、重新回答和手动任务', width, flush=True)
     finally:
         ctx.close()

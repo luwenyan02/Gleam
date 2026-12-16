@@ -213,14 +213,14 @@ it('规划器仅返回澄清时本机追问，不执行空范围，也不丢掉�
   expect(network).toHaveBeenCalledOnce();
 });
 
-it('模型只给普通拒答时，再用字段契约规划一次，不回传拒答或任何账单内容',async()=>{
+it('模型只给普通拒答时停在澄清，不重发问题、拒答或任何账单内容',async()=>{
   const network=vi.fn().mockResolvedValueOnce(json({content:'PRIVATE_DENIAL 我没有查看账单的接口。'}))
     .mockResolvedValueOnce(json({content:plan(sample)}));
   vi.stubGlobal('fetch',network);
   const review=await start();
-  expect(review.results[0].summary.expenseFen).toBe(10500);
-  expect(network).toHaveBeenCalledTimes(2);
-  expect(network.mock.calls[1][1].body).not.toMatch(/PRIVATE|10500|web_search|enable_search/);
+  expect(review.results).toEqual([]);
+  expect(network).toHaveBeenCalledOnce();
+  expect(network.mock.calls[0][1].body).not.toMatch(/PRIVATE|10500|web_search|enable_search/);
 });
 
 it('更正数据源可承接缺少账务词的提问，但不能把前一条陈述、记忆或照片送去规划',()=>{

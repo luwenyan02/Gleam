@@ -2,7 +2,7 @@
 
 ## 怎么体验
 
-从「拾光 → 和拾光聊聊」发一条文字。简单清单和已关联账单可以直接查看。跨来源的问题可进入综合任务，也能从输入栏「任务」手动指定。开始前可核对问题、模型和候选工具。每组本机结果、每次对外服务调用及服务结果回传分别核对，点「只看本机」会停在当前结果。
+从「拾光 → 和拾光聊聊」直接提出目标。发送前核对模型和服务主机。先问可用能力，再要求完成一次有明确范围的查询。目录浏览不应调用 MCP。开始查询后，读取本机、分析投影、调用外部服务及回传结果分别核对。点「只看本机」应停在已取得的结果。离线浏览从「任务 → 本机能力目录」进入。
 
 用一种自己起名的活动创建两天打卡，记一笔材料费，再给当天的日记写上一句活动感受。问“这个月哪些事坚持下来了，花了多少钱？”。换个话题，再问“之前第一项呢？”。检查依据时，打卡、提及、体验和付款各算各的。当天只付过钱时，不能推断参加过活动。
 
@@ -19,7 +19,7 @@
 
 | 范围 | 可复现的检查 |
 | --- | --- |
-| 问题入口与多步规划 | [25 组入口](../app/tests/task-routing.test.ts)、[预算与取消](../app/tests/task-loop.test.ts)、[本机工具](../app/tests/task-data.test.ts)、[任务授权](../app/tests/task-agent.test.ts) |
+| 问题入口与多步规划 | [入口与授权范围](../app/tests/task-routing.test.ts)、[协议](../app/tests/agent-transport.test.ts)、[隐私](../app/tests/agent-privacy.test.ts)、[预算与取消](../app/tests/task-loop.test.ts)、[本机工具](../app/tests/task-data.test.ts)、[任务授权](../app/tests/task-agent.test.ts) |
 | MCP 能力与结果 | [目录问答](../app/tests/mcp-catalog.test.ts)、[可读明细](../app/tests/task-presentation.test.ts)、[离线介绍、部分结果和重新总结](../app/e2e/test_mcp_answers.py) |
 | 综合任务 | [本机心愿和两个同名外部工具](../app/e2e/test_personal_task.py)，含跨话题追问、拒绝回传、清单歧义、核对代办 |
 | 技能与服务 | [创建、提炼、回退和接入](../app/e2e/test_extensions.py)、[协议与参数校验](../app/tests/mcp-client.test.ts)、[设备位置](../app/tests/device-tools.test.ts) |
@@ -27,7 +27,7 @@
 | 试算与代办 | [原件复核](../app/e2e/test_ledger_recheck.py)、[写入及撤销](../app/e2e/test_assistant_action.py) |
 | 洞察 | [偏好、来源、追问和补记](../app/e2e/test_life_insights.py) |
 
-浏览器场景使用虚构记录、拦截的模型及服务响应，分别在 360、390 深色、430 和 1280 像素检查。入口测试只检查分流，模拟响应只验证执行路径，不能据此计算真实模型成功率。
+浏览器场景使用虚构记录、拦截的模型及服务响应，分别在 360、390 深色、430 和 1280 像素检查。入口测试检查不同措辞的执行入口是否一致。模拟响应只验证执行路径，真实模型须独立计分。
 
 ## 真实模型与设备验收单
 
