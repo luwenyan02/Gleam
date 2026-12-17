@@ -52,7 +52,7 @@ engine_unavailable() {
   if [ "$context" = orbstack ]; then
     fail '暂时连不上 OrbStack 的 Docker 服务。请打开 OrbStack，等服务就绪后再双击原脚本。可在终端用 docker --context orbstack info >/dev/null 检查连接。'
   fi
-  fail "无法连接 Docker 上下文 $context，请检查该服务后重试。"
+  fail "无法连接 Docker 上下文 ${context}，请检查该服务后重试。"
 }
 ensure_engine() {
   command -v docker >/dev/null 2>&1 || fail '找不到 Docker 命令，请检查 OrbStack 安装。'
