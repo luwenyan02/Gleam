@@ -25,8 +25,8 @@ const mockTool=(name:string,parameters:unknown=typed):TaskTool=>({
 });
 async function prepare(estimate:number){
   const plan=createPlan(today,'完成已选目标');
-  const find=plan.discovery(mockTool('find_tools',shape({externalQueries:{type:'integer'}})));
-  await find.run({externalQueries:estimate,goals:['目标一']},signal,()=>false);
+  const find=plan.discovery(mockTool('discover',shape({mode:{type:'string'},externalQueries:{type:'integer'}})));
+  await find.run({mode:'plan',externalQueries:estimate,goals:['目标一']},signal,()=>false);
   plan.consumeQuery();
   return plan;
 }
@@ -209,7 +209,7 @@ it.each([true,false])('入口实测 auto=%s，首次与重试分别显示依赖�
     const reviews:string[]=[];
     const chat=vi.mocked(requestAiChat).mockReset(),rpc=vi.mocked(callMcpTool).mockReset();
     const propose=(name:string,args:TaskArgs={})=>chat.mockResolvedValueOnce(JSON.stringify({name,args}));
-    if(auto)propose('find_tools',{externalQueries:1});
+    if(auto)propose('discover',{mode:'plan',externalQueries:1});
     propose('mcp_1');
     propose('mcp_2',{f:false,n:0,__from:[{...link,source:'mcp_1',path:'/group/pick'}]});
     chat.mockResolvedValueOnce('已核对。');

@@ -1,3 +1,5 @@
+import type {TaskAnswer} from './repo/taskAgent';
+
 /** 只用于界面展示。请求、授权核对原文和模型输入仍使用原始数据。 */
 const incomplete = Symbol('incomplete');
 
@@ -93,4 +95,10 @@ export function readableResult(text: string, maxChars = 16_000): string {
   }
   const head = result.slice(0, end).replace(/[\ud800-\udbff]$/, '').trimEnd();
   return head + note;
+}
+
+/** 页面与回指索引共用同一份可见节选，展开区不作为默认清单。 */
+export function taskPreview(task:Pick<TaskAnswer,'showResults'|'sources'|'records'>){
+  if(task.showResults&&task.sources.length===1&&!task.records.some(r=>r.ledger||r.life))
+    return readableResult(task.sources[0].text,220);
 }

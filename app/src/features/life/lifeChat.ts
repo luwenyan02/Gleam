@@ -88,6 +88,15 @@ function messageChart(message: LifeChatMessage): ChatChart | undefined {
   catch { return undefined; } // 损坏的旧附件不阻断原对话。
 }
 
+// memoryContext 是保留在消息上的隐私边界，重总结不能擦掉它或据此声称再次发过记忆。
+function memoryLabel(message: LifeChatMessage): string {
+  if (!message.memoryContext) return '';
+  const task = taskEvidence.get(message);
+  if (task?.summaryMemoryUsed === false) return '';
+  if (!task && (message.agent?.state === 'task' || message.agent?.state === 'partial')) return ' · 本轮涉及记忆';
+  return ' · 已参考记忆';
+}
+
 function replyText(message: LifeChatMessage): string {
   const review = lifeEvidence.get(message);
   const text = (!taskEvidence.has(message) && review ? browseText(review) : undefined) ?? message.voiceDisplay ?? message.content;
@@ -425,7 +434,7 @@ function renderChat(host: HTMLElement, launch: Launch): void {
     if (messages !== draft.messages) { render(false); void loadMessagePhotos(); }
     return state === 'ready';
   }
-  function render(forceBottom = true): void {
+  function render(forceBottom = true, updatedTask?: number): void {
     if (disposed) return;
     cancelReplyPaint();
     const scrollTop = messagesEl.scrollTop;
@@ -443,7 +452,7 @@ function renderChat(host: HTMLElement, launch: Launch): void {
       const failure = (cancelled || failedMessageIndex === index) && retryIndex != null && retryIndex >= 0
         ? `<div class="life-chat-failed" data-chat-message-index="${index}" ${cancelled ? 'data-chat-cancelled' : ''}><span>${esc(cancelled?.text ?? '未完成')}</span><button class="chip" data-life-chat-retry="${retryIndex}" data-retry-regenerate="${retryRegenerate}">重试</button></div>` : '';
       const actions = message.role === 'assistant' ? `<div class="chat-message-actions"><button data-chat-copy="${index}" aria-label="复制第 ${index + 1} 条消息" title="复制">${chatIcon('copy')}</button>${index === draft.messages.length - 1 && !taskEvidence.get(message)?.retrySummary ? `<button data-chat-regenerate aria-label="重新回答" title="重新回答">${chatIcon('retry')}</button>` : ''}${replyTime ? `<time class="chat-reply-time" datetime="${new Date(message.repliedAt!).toISOString()}" title="${esc(new Date(message.repliedAt!).toLocaleString())}" aria-label="回复时间 ${replyTime}">${replyTime}</time>` : ''}</div>` : '';
-      return `<article class="life-chat-bubble ${message.role}">${message.role === 'assistant' ? `<div class="chat-speaker"><i aria-hidden="true">${chatIcon('spark')}</i>拾光 AI${message.memoryContext ? ' · 已参考记忆' : ''}</div>` : ''}<div class="chat-message-content"><div class="chat-message-text">${message.role === 'user' ? esc(message.content) : renderChatText(replyText(message))}</div>${chart ? `<div data-chat-chart>${chatChartHtml(chart)}${message.ledgerAnalysis ? '<p class="sub chat-chart-source">本机账本快照 · 本次确认范围</p>' : ''}<div class="chat-chart-actions"><button class="chip" data-chat-chart-save="${index}">保存 PNG</button><button class="chip" data-chat-chart-share="${index}">分享图表</button></div></div>` : ''}${sources.length ? `<div class="life-chat-message-photos">${sources.map(({ src, ref }, photoIndex) => `<button class="chat-image-link" data-chat-image="${index}:${photoIndex}" aria-label="查看第 ${photoIndex + 1} 张图片">${src ? `<img src="${esc(src)}" alt="本轮照片 ${photoIndex + 1}">` : `<span>图片加载中</span><img hidden data-chat-photo-ref="${ref}" alt="本轮照片 ${photoIndex + 1}">`}</button>`).join('')}</div>` : ''}</div>${result?lifeResultsHtml(result,index,sending,!review?.showRecords):''}${lookupResultsHtml(message,index,sending)}${queryResultsHtml(message,index,sending,index===draft.messages.length-1)}${ledgerResults.has(index) ? lifeLedgerResultHtml(ledgerResults.get(index)!, index, sending) : ''}${receipt(message,index,sending)}${actions}</article>${failure}`;
+      return `<article class="life-chat-bubble ${message.role}">${message.role === 'assistant' ? `<div class="chat-speaker"><i aria-hidden="true">${chatIcon('spark')}</i>拾光 AI${memoryLabel(message)}</div>` : ''}<div class="chat-message-content"><div class="chat-message-text">${message.role === 'user' ? esc(message.content) : renderChatText(replyText(message))}</div>${chart ? `<div data-chat-chart>${chatChartHtml(chart)}${message.ledgerAnalysis ? '<p class="sub chat-chart-source">本机账本快照 · 本次确认范围</p>' : ''}<div class="chat-chart-actions"><button class="chip" data-chat-chart-save="${index}">保存 PNG</button><button class="chip" data-chat-chart-share="${index}">分享图表</button></div></div>` : ''}${sources.length ? `<div class="life-chat-message-photos">${sources.map(({ src, ref }, photoIndex) => `<button class="chat-image-link" data-chat-image="${index}:${photoIndex}" aria-label="查看第 ${photoIndex + 1} 张图片">${src ? `<img src="${esc(src)}" alt="本轮照片 ${photoIndex + 1}">` : `<span>图片加载中</span><img hidden data-chat-photo-ref="${ref}" alt="本轮照片 ${photoIndex + 1}">`}</button>`).join('')}</div>` : ''}</div>${result?lifeResultsHtml(result,index,sending,!review?.showRecords):''}${lookupResultsHtml(message,index,sending)}${queryResultsHtml(message,index,sending,index===draft.messages.length-1)}${ledgerResults.has(index) ? lifeLedgerResultHtml(ledgerResults.get(index)!, index, sending) : ''}${receipt(message,index,sending)}${actions}</article>${failure}`;
     }).join('');
     const proposalStale = !!draft.summaryProposal && (draft.summaryProposal.sourceMessageCount < draft.messages.length || draft.photos.length > 0);
     const card = !summaryCardHidden && (readyToSummarize || draft.summaryProposal) ? `<section class="life-summary-card"><strong>${proposalStale ? '已有建议稿，对话已有新内容' : draft.summaryProposal ? '已有一版建议稿' : '已经有一个值得留下的片段了'}</strong><p>${proposalStale ? '建议稿不会自动覆盖你的修改；需要时可手动重新整理。' : '想把这段话整理成一条记录吗？'}</p><div><button class="btn primary" data-life-chat-summary>${draft.summaryProposal ? '查看建议稿' : '生成记录'}</button><button class="btn ghost" data-life-chat-continue>再聊聊</button></div></section>` : '';
@@ -541,8 +550,20 @@ function renderChat(host: HTMLElement, launch: Launch): void {
     messagesEl.querySelector('[data-life-chat-continue]')?.addEventListener('click', () => { readyToSummarize = false; summaryCardHidden = true; render(); });
     bindVoiceNodes();
     syncComposer(true);
-    messagesEl.scrollTop = forceBottom || nearBottom ? messagesEl.scrollHeight : scrollTop;
-    host.querySelector<HTMLButtonElement>('[data-chat-jump]')!.hidden = forceBottom || nearBottom;
+    // 长任务应从答案开始阅读，不要让依据卡片把结论顶出视口。普通续绘保留用户的滚动位置。
+    const index = updatedTask ?? draft.messages.length - 1;
+    const state = draft.messages[index]?.agent?.state;
+    const isTask = !draft.chatReply && (state === 'partial' || state === 'task' || state === 'catalog');
+    messagesEl.classList.toggle('chat-task-answer', isTask);
+    if (updatedTask != null || forceBottom || nearBottom) {
+      const answer = isTask
+        ? messagesEl.querySelector(`[data-chat-copy="${index}"]`)?.closest('.assistant') : undefined;
+      messagesEl.scrollTop = answer
+        ? messagesEl.scrollTop + answer.getBoundingClientRect().top - messagesEl.getBoundingClientRect().top - parseFloat(getComputedStyle(messagesEl).paddingTop)
+        : messagesEl.scrollHeight;
+    } else messagesEl.scrollTop = scrollTop;
+    host.querySelector<HTMLButtonElement>('[data-chat-jump]')!.hidden =
+      messagesEl.scrollHeight - messagesEl.scrollTop - messagesEl.clientHeight < 100;
   }
   function bindArtifacts(): void {
     messagesEl.querySelectorAll<HTMLButtonElement>('[data-chat-image]').forEach(button => button.onclick = () => {
@@ -774,12 +795,14 @@ function renderChat(host: HTMLElement, launch: Launch): void {
     const {signal}=controller;
     setBusy(true);
     status('正在核对已查结果…');
+    let updated: number | undefined;
     try{
       const text=await task.retrySummary(signal);
       if(disposed||signal.aborted||!isCurrentSession()||draft.messages[index]!==message)return;
       status('');
       if(!text)return;
       message.content=task.reply=text;
+      updated=index;
       if(message.agent?.state==='partial'&&!task.partial)message.agent={...message.agent,state:'task'};
       message.repliedAt=Date.now();
       delete task.retrySummary;
@@ -789,7 +812,7 @@ function renderChat(host: HTMLElement, launch: Launch): void {
       if(!disposed)status(signal.aborted?'已停止总结，仍可查看已查结果。':error instanceof Error?error.message:'未能重新总结。');
     }finally{
       controller=undefined;
-      if(!disposed){setBusy(false);render(false);}
+      if(!disposed){setBusy(false);render(false,updated);}
     }
   }
   async function requestTurn(messageIndex: number, regenerate = false, captureAt?: number): Promise<void> {

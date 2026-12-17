@@ -3,8 +3,10 @@ import type {TaskAnswer} from './taskAgent';
 import type {ApprovedResult} from './taskSummary';
 import {catalogLabel} from '../mcpCatalog';
 import {isObject} from '../mcpSchema';
+import {taskPreview} from '../taskPresentation';
 import {AgentError,parseTaskObject,type TaskArgs,type TaskTool} from '../taskLoop';
 import {approvedCard,indexHistoryCards} from './agentHistoryCards';
+import {dateMentions} from './agentDateFields';
 import type {TaskData} from './taskData';
 
 /** 仅存于当前会话的核对卡中。来源键和字段名不随历史引用传给模型。 */
@@ -61,8 +63,48 @@ function list(rows:(ReceiptObject&{label:string})[],local:boolean,revision:numbe
   return {listRef:crypto.randomUUID(),revision,local,items:rows.map((row,i)=>({...row,displayIndex:i+1}))};
 }
 
-export function localLists(records:TaskData[],reply:string,shown:string[],revision=1){
+// 行身份来自本轮投影。只用已显示的标题或日期区分项目，不读取原件标题、ID、笔记或其他隐藏字段。
+function lifeList(record:TaskData,reply:string,sourceRef:string,revision:number){
+  const data=record.payload;
+  if(!isObject(data)||data.omitted||!Array.isArray(data.items)||!data.items.length)return [];
+  const rows=data.items.map((item,i)=>{
+    if(!isObject(item)||item.ref!==i+1||typeof item.date!=='string')return;
+    const name=catalogLabel(item.title,100);
+    return {ref:item.ref,date:item.date,name:name===item.title?name:''};
+  });
+  const sections=numberedGroups(reply);
+  if(!sections||sections.length>1||sections.length&&sections[0].length!==rows.length)return [];
+  const text=sections.length?sections[0].join('\n'):reply;
+  const dates=dateMentions(text).filter(d=>d.value.length>2||text[d.end-1]==='日');
+  const ordered:{start:number;end:number;row:ReceiptObject&{label:string}}[]=[];
+  for(const row of rows){
+    if(!row)return [];
+    const name=row.name&&text.includes(row.name)?row.name:'';
+    const unique=name&&rows.every(r=>r===row||!r?.name.includes(name));
+    const matched=dates.filter(d=>row.date.endsWith(d.value));
+    const day=matched.length===1&&rows.every(r=>r===row||!r?.date.endsWith(matched[0].value))?matched[0]:undefined;
+    if(!unique&&!day)return [];
+    const keys=[...(unique?[name]:[]),...(day?[text.slice(day.index,day.end)]:[])];
+    const positions=keys.map(key=>{
+      if(!sections.length)return text.indexOf(key)===text.lastIndexOf(key)?text.indexOf(key):-1;
+      const lines=sections[0];
+      const line=lines.findIndex(s=>s.includes(key));
+      return lines.some((s,i)=>i!==line&&s.includes(key))?-1:line;
+    });
+    if(positions.includes(-1)||sections.length&&new Set(positions).size!==1)return [];
+    const start=Math.min(...positions),end=Math.max(...positions);
+    const label=[name,day&&text.slice(day.index,day.end)].filter(Boolean).join(' · ');
+    ordered.push({start,end,row:{label,objectRef:sourceRef+'_'+row.ref,sourceRef,fields:{}}});
+  }
+  ordered.sort((a,b)=>a.start-b.start);
+  if(ordered.some((a,i)=>i>0&&a.start<=ordered[i-1].end))return [];
+  return [list(ordered.map(r=>r.row),true,revision)];
+}
+
+export function localLists(records:TaskData[],reply:string,shown:string[],revision=1,approved:readonly ApprovedResult[]=[]){
   const groups=records.flatMap((record,i)=>{
+    if(record.life)return approved.some(a=>a.content===record.payload&&a.source===record.label&&!a.partial&&!a.empty)
+      ?lifeList(record,reply,'L'+(i+1),revision):[];
     const names=record.subjects;
     if(!names?.length)return [];
     const text=shown.includes(record.local)?record.local:reply;
@@ -261,10 +303,11 @@ export function objectIndex(result:TaskAnswer,approved:ApprovedResult[],snapshot
     if(result.localAppendix&&text.endsWith(result.localAppendix))text=text.slice(0,-result.localAppendix.length);
     revision++;
     indexHistoryCards(result,approved,positions);
-    const local=localLists(result.records,text,result.showResults?result.sources.map(s=>s.text):[],revision);
+    const preview=taskPreview(result);
+    const local=localLists(result.records,text,preview?[preview]:[],revision,approved);
     const list=externalList(objects,text,revision,rows);
     let sets=arrayLists(arrays,text,revision);
-    if(!sets.length&&result.showResults&&!numberedGroups(text)?.length){
+    if(!sets.length&&preview&&preview===result.sources[0].text&&!numberedGroups(text)?.length){
       // 卡片采用回执里的原始组序。只有完整核准的卡片可以作为可见次序。
       sets=arrays.flatMap(group=>{
         const position=Number(group[0].objectRef.split('.')[0].slice(1))-1;

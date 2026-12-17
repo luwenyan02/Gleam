@@ -3,7 +3,7 @@ import {dependencyIndex,type DependencyReceipt} from './agentDependencies';
 import {isActionDay} from '../actionProposal';
 import {isObject,assertMcpArgs} from '../mcpSchema';
 import {taskQueryTool as queryTool} from '../ledgerPlan';
-import {AgentError,type TaskTool} from '../taskLoop';
+import {AgentError,type TaskArgs,type TaskTool} from '../taskLoop';
 
 export {linkedFields} from './agentDependencies';
 
@@ -36,7 +36,7 @@ export function createPlan(today:string,question:string,manual=false){
   let remaining:number|undefined;
   let used=0;
   // 估算只安排独立查询和候选展示。预检、执行及审批始终用同一份已核准依赖索引。
-  const {add,dependencies,validDependency,withDependencies:bind,dependencyApproval}=dependencyIndex(question,()=>state.revision,manual);
+  const {add,dependencies,validDependency,withDependencies:bind,dependencyApproval,assertDependencies}=dependencyIndex(question,()=>state.revision,manual);
   let dependent=false,continuation=false;
   const withDependencies=(tool:TaskTool)=>bind(tool,continuation);
   function considerDependency(items:DependencyReceipt[]){
@@ -45,40 +45,59 @@ export function createPlan(today:string,question:string,manual=false){
       if(remaining===0&&used<3){remaining=1;continuation=true;}
     }
   }
-  function discovery(tool:TaskTool):TaskTool{
+  function discovery(tool:TaskTool,observed?:(id:unknown)=>boolean):TaskTool{
     const fn=tool.schema.function;
     const params=fn.parameters;
     if(!isObject(params)||!isObject(params.properties))throw new Error('发现工具缺少参数定义');
-    const dateScope=fn.name==='open_records'||fn.name==='find_tools'?{period:periodField,allHistoryBasis:basisField}:{};
+    const dateScope=fn.name==='open_records'||fn.name==='discover'?{period:periodField,allHistoryBasis:basisField}:{};
     const editable=fn.name!=='recall_previous';
+    function revision(args:TaskArgs){
+      if(!editable||!args.goals&&!args.goalChanges)return;
+      // 从已核准候选直接展示一项时，原样附带的整份目标沿用原 ID 和版本。
+      if((args.mode??'show')==='show'&&observed?.(args.id)&&!args.goalChanges&&
+        JSON.stringify(args.goals)===JSON.stringify(state.goals))return;
+      const draft={...state};
+      reviseGoals(draft,args.goals,args.goalChanges);
+      return {targets:draft.targets,goals:draft.goals,coverage:draft.coverage};
+    }
     const parameters={...params,properties:{goals:goalsField,...(editable?{goalChanges:goalChangesField}:{}),...params.properties,...dateScope}};
     return {...tool,schema:{...tool.schema,function:{...fn,parameters}},
       validate(args){
         try{assertMcpArgs(parameters,args);}catch{throw new AgentError('arguments','工具参数与定义不符');}
-        if(editable)reviseGoals({...state},args.goals,args.goalChanges);
+        if(fn.name==='discover'&&args.mode!=='plan'&&
+          ['sources','sourceQuote','externalQueries','period','allHistoryBasis'].some(k=>args[k]!==undefined))
+          throw new AgentError('arguments','仅规划时可指定查询范围');
+        revision(args);
         const range=args.period;
         // 仅首次填写的非法日历参数可走格式修复。试图改变已核准边界时仍停止。
         if(!period&&isObject(range)&&(!isActionDay(String(range.from))||!isActionDay(String(range.to))||
           String(range.from)>String(range.to)||String(range.to)>today))
           throw new AgentError('arguments','本次任务的日期范围无效');
       },
-      identity:({goals:_,goalChanges:_changes,period:__,allHistoryBasis:___,...args})=>fn.name==='find_tools'
-        ?['discover',{kind:'tool',mode:'plan'}]:[fn.name,args],
+      identity:({goals:_,goalChanges:_changes,period:__,allHistoryBasis:___,...args})=>{
+        if(fn.name!=='discover')return [fn.name,args];
+        const {sources,sourceQuote,externalQueries,...filter}=args;
+        if(filter.mode==='plan'&&!filter.kinds&&!filter.id&&!filter.name&&!filter.query&&!filter.service)filter.kind??='tool';
+        return [fn.name,Object.fromEntries(Object.entries(filter).sort(([a],[b])=>a.localeCompare(b)))];
+      },
       async run({goals:next,goalChanges:changes,period:range,allHistoryBasis:basis,...args},s,retry){
         if(range!==undefined){
           if(!isObject(range)||typeof range.from!=='string'||typeof range.to!=='string'||
             !isActionDay(range.from)||!isActionDay(range.to)||range.from>range.to||range.to>today||
             period&&(range.from<period.from||range.to>period.to))throw new AgentError('arguments','本次任务的日期范围无效');
         }
-        if(editable)reviseGoals(state,next,changes);
+        const draft=revision({...args,goals:next,goalChanges:changes});
         if(isObject(range))period??={from:String(range.from),to:String(range.to)};
         const result=await tool.run(args,s,retry);
+        // 同一页换筛选条件重放时，动作被拒绝，不能留下新目标。
+        if(draft)Object.assign(state,draft);
         if('stop' in result)return result;
         if(!period&&!state.outcomes.length&&isObject(basis)&&typeof basis.quote==='string'&&basis.quote.trim()&&
           question.includes(basis.quote)&&Array.isArray(basis.sources)&&Array.isArray(args.sources)){
           for(const id of basis.sources)if(args.sources.includes(id))historyBasis.set(id,basis.quote);
         }
-        if(fn.name==='find_tools'&&remaining===undefined){
+        const estimated=args.externalQueries!==undefined||!(args.kind||args.kinds||args.id||args.name||args.query||args.service);
+        if(fn.name==='discover'&&args.mode==='plan'&&estimated&&remaining===undefined){
           // 发现前尚未知晓工具能否批查。按本次声明的独立外部目标与取数估计预留，不能重复申请。
           const independent=Array.isArray(next)?new Set(next).size:0;
           const estimate=typeof args.externalQueries==='number'?args.externalQueries:1;
@@ -108,7 +127,7 @@ export function createPlan(today:string,question:string,manual=false){
     if(ranges.some(q=>!isObject(q)||typeof q.from!=='string'||typeof q.to!=='string'||q.from==='all'||q.from<from||q.to>to))
       return '未读取。本次仅限 '+from+' 至 '+to+'，请更正查询日期';
   }
-  return {state,dependencyApproval,dependencies,withDependencies,discovery,observe,outsidePeriod,basisFor:(id:string)=>historyBasis.get(id),considerDependency,validDependency,
+  return {state,dependencyApproval,assertDependencies,dependencies,withDependencies,discovery,observe,outsidePeriod,basisFor:(id:string)=>historyBasis.get(id),considerDependency,validDependency,
     get objectives(){return state.goals.length;},get remaining(){return remaining;},get dependent(){return dependent;},
     // 目录或技能可直接解锁工具，未显式估算时仍要从同一上限扣减。
     quota:{get remaining(){return remaining??3-used;}},

@@ -20,7 +20,7 @@ function compatibleMessages(input:ToolRequest):unknown[] {
   const dictionary=input.tools.map(t=>isObject(t)&&isObject(t.function)?
     {代号:t.function.name,用途:t.function.description,参数约束:t.function.parameters}:t);
   const batch=input.batchable?.length?'对已知全部参数且彼此独立的查询，也可一次仅输出 {"actions":[{"name":"动作代号","args":{}}, ...]}，每批两至三项，执行顺序与观察顺序相同。只允许以下操作组合：'+input.batchable.join('、')+'。依赖前序结果时分步进行。':'';
-  const content=[system,compatibleInstructions,batch,JSON.stringify(dictionary),
+  const content=!dictionary.length?system:[system,compatibleInstructions,batch,JSON.stringify(dictionary),
     '每条回复仅含一个对象。普通交付用 {"answer":"完整的自然语言文本"}，列表或多目标交付可用本轮指定格式，禁止复制 observation。'].filter(Boolean).join('\n');
   const history=(system===undefined?input.messages:rest).map(message=>{
     if(!isObject(message))return message;
@@ -31,7 +31,7 @@ function compatibleMessages(input:ToolRequest):unknown[] {
     if(message.role==='tool')return {role:'user',content:JSON.stringify({observation:JSON.parse(String(message.content))})};
     return message;
   });
-  return [{role:'system',content},...history];
+  return content===undefined?history:[{role:'system',content},...history];
 }
 
 type Render=(rows:DisplayRow[])=>string;
@@ -62,6 +62,8 @@ function decodeText(raw:string,native:boolean,index:number,onReady?:(ready:boole
     onReady?.(data.readyToSummarize===true);
     return {content};
   }
+  if(!input?.tools.length&&('name' in data||'actions' in data))
+    throw new AgentError('forbidden','本轮只接受答复，未执行工具请求');
   if(!native&&text===raw.trim()&&fields===1&&Array.isArray(data.actions)&&data.actions.length>=2&&data.actions.length<=3){
     const known=new Set(input?.tools.map(t=>isObject(t)&&isObject(t.function)?t.function.name:undefined));
     const tool_calls=data.actions.map((action,i)=>{
@@ -106,7 +108,7 @@ export function agentTransport(destination:Destination,onDelta?:(text:string)=>v
         input.parallel!==false&&(input.batchable?.length??0)>1?'独立且参数齐全的查询可一次提出两到三项，仅可组合 '+input.batchable!.join('、')+'。发现、授权、需要上一步的结果才能确定参数时均须分步。':'每次只选一个动作。',
         '工具选择只会提出申请，授权一律由弹窗负责。最终直接输出用户要求的内容和单位，不输出过程、额外换算或已过时的旧值。'
       ].join('');
-      const messages=isObject(first)&&first.role==='system'&&typeof first.content==='string'
+      const messages=!input.tools.length?input.messages:isObject(first)&&first.role==='system'&&typeof first.content==='string'
         ?[{...first,content:first.content+'\n'+format},...rest]
         :[{role:'system',content:format},...input.messages];
       if(JSON.stringify([messages,input.tools]).length>60000)throw new AgentError('budget','任务内容过长，请缩小范围');
@@ -115,16 +117,19 @@ export function agentTransport(destination:Destination,onDelta?:(text:string)=>v
       if(!isObject(output))throw new AgentError('format','模型回复格式无效');
       if(Array.isArray(output.tool_calls)&&output.tool_calls.length>3)
         throw new AgentError('combination','组合请求超过三项，整批未执行');
-      if(output.tool_calls!=null&&(!Array.isArray(output.tool_calls)||output.tool_calls.length))return output;
+      if(output.tool_calls!=null&&(!Array.isArray(output.tool_calls)||output.tool_calls.length)){
+        if(!input.tools.length)throw new AgentError('forbidden','本轮只接受答复，未执行工具请求');
+        return output;
+      }
       if(typeof output.content==='string')return decodeText(output.content,true,count,onReady,input,render,verify);
       throw new AgentError('format','模型回复格式无效');
     }
     const messages=compatibleMessages(input);
     if(JSON.stringify(messages).length>60000)throw new AgentError('budget','本次内容过长，请缩小范围');
     // 结构化指令和包含本机观察的答复必须等完整响应、授权及原件复核后才能展示。
-    const stream=onDelta&&count===1&&!input.messages.some(m=>isObject(m)&&m.role==='tool');
+    const stream=onDelta&&input.tools.length>0&&count===1&&!input.messages.some(m=>isObject(m)&&m.role==='tool');
     const raw=await requestAiChat({messages,expectedDestination:destination,signal:input.signal,
-      privateContent:true,jsonDecision:true,requireComplete:true,beforeSend:input.check,
+      privateContent:true,jsonDecision:input.tools.length>0,requireComplete:true,beforeSend:input.check,
       onDelta:stream?text=>{
         if(!input.signal.aborted&&text.trim()&&!/^[<{[\x60~"]/.test(text.trimStart())&&!hasProtocolMarkup(text))onDelta(text);
       }:undefined,

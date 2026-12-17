@@ -28,7 +28,7 @@ export function taskFailure(error:unknown){
   if(kind==='unavailable'||!kind&&/暂时不可用/.test(message))return '模型服务暂时不可用。';
   if(/两分钟/.test(message))return '任务已超过两分钟，已停止后续调用。';
   if(/超时/.test(message))return '模型请求超时。';
-  if(/相同请求/.test(message))return '模型重复请求同一工具，已阻止重复调用。';
+  if(kind==='duplicate'||/相同请求/.test(message))return '模型重复请求同一工具，已阻止重复调用。';
   if(/上限/.test(message))return '已达到本次任务的轮次或工具调用上限。';
   if(/内容过长|缩小.*范围/.test(message))return '资料较多，请缩小查询范围。';
   if(/参数|没有开放|技能的范围/.test(message))return '模型选择的工具或参数不符合要求。';
@@ -50,22 +50,27 @@ export function emptyResult(text:string){
 
 interface SummaryRequest {
   question:string; results:ApprovedResult[]; destination:Destination;
+  memory?:string; history?:string[];
   check:(signal:AbortSignal)=>Promise<void>;
   confirm:(info:ReviewRequest,signal:AbortSignal)=>Promise<'yes'|'no'|false>;
 }
 
-/** 快照仅留在当前任务中。没有工具、调用参数、对话历史、技能或未授权结果。 */
-export function summaryRetry({question,results,destination,check,confirm}:SummaryRequest){
+/** 仅当前任务可用。手选偏好和获准的事实摘录在新审批中逐项可见，旧凭据不复用。 */
+export function summaryRetry({question,results,destination,check,confirm,memory,history}:SummaryRequest){
   if(!results.length)return;
-  let content=JSON.stringify({question,results});
+  const payload=()=>JSON.stringify({question,results,memory,history:history?.length?history:undefined});
+  let content=payload();
+  const shortened=content.length>50000;
   if(content.length>50000){
     const limit=Math.floor(36000/results.length);
     results=results.map(r=>({source:r.source,partial:true,
       content:readableResult(typeof r.content==='string'?r.content:JSON.stringify(r.content),limit)}));
-    content=JSON.stringify({question,results});
+    content=payload();
   }
   if(content.length>50000)return;
-  const summary=[question,...results.map(r=>r.source+(r.partial?'（节选）':'')+'\n'+
+  const summary=[question,...(memory?['本次重新发送的手选记忆\n'+memory]:[]),
+    ...(history?.length?['已核对的历史摘录（不代表现状）\n'+history.join('\n')]:[]),
+    ...results.map(r=>r.source+(r.partial?'（节选）':'')+'\n'+
     readableResult(typeof r.content==='string'?r.content:JSON.stringify(r.content)))].join('\n\n');
   return async(signal:AbortSignal)=>{
     try{
@@ -82,7 +87,7 @@ export function summaryRetry({question,results,destination,check,confirm}:Summar
           {role:'user',content}]});
       assertModelSend(question);
       await check(signal);
-      return taskAnswer(answer);
+      return {text:taskAnswer(answer),shortened};
     }catch(e){
       signal.throwIfAborted();
       throw new Error('未能重新总结。'+taskFailure(e));
@@ -95,9 +100,16 @@ function briefRecord(record:TaskData){
   const {payload,ledger,subjects,life}=record;
   if(ledger&&Array.isArray(payload)){
     return ledger.plans.flatMap((p,i)=>{
-      if(p.types.length!==1||p.types[0]!=='expense'||p.records||p.analysis&&p.analysis!=='summary')return [];
       const group=payload[i];
       const period=p.from==='all'?'全部历史，截至 '+p.to:p.from+' 至 '+p.to;
+      if(p.analysis==='detail'&&isObject(group)&&Array.isArray(group.rows)&&group.rows.length<=10){
+        return group.rows.flatMap(row=>{
+          if(!isObject(row)||typeof row.amountFen!=='number'||!Number.isSafeInteger(row.amountFen))return [];
+          const net=typeof row.netFen==='number'&&Number.isSafeInteger(row.netFen)?'本笔净支出 '+formatFen(row.netFen)+' 元':'';
+          return [[row.date,catalogLabel(row.merchant,40),row.kind,formatFen(row.amountFen)+' 元',row.reimburseStatus,net].filter(Boolean).join(' · ')];
+        });
+      }
+      if(p.types.length!==1||p.types[0]!=='expense'||p.records||p.analysis&&p.analysis!=='summary')return [];
       if(isObject(group)&&group.status==='empty')return [period+' · 没有匹配账单，无法据此确认金额。'];
       if(!isObject(group)||!group.matched||typeof group.expenseFen!=='number'||!Number.isSafeInteger(group.expenseFen))return [];
       if(p.groupBy&&p.groupBy!=='none'&&Array.isArray(group.groups)){
@@ -123,7 +135,9 @@ function briefRecord(record:TaskData){
     if(subjects&&Number.isSafeInteger(item.days)&&catalogLabel(item.name,80)){
       const window=record.period;
       const scope=window?(window.from==='all'?'全部历史，截至 '+window.to:window.from+' 至 '+window.to)+' · ':'';
-      return [scope+catalogLabel(item.name,80)+' · '+item.days+' 天'];
+      const dates=item.days&&typeof item.first==='string'&&typeof item.latest==='string'
+        ?' · 首次 '+item.first+' · 最近 '+item.latest:'';
+      return [scope+catalogLabel(item.name,80)+' · '+item.days+' 天'+dates];
     }
     if(life&&typeof item.date==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(item.date)){
       return [[item.date,catalogLabel(item.kind,24),catalogLabel(item.title||item.excerpt,90)].filter(Boolean).join(' · ')];
@@ -133,14 +147,21 @@ function briefRecord(record:TaskData){
 }
 
 /** 命中位置和空序列只说明检索状态，不能靠生成的文字补成肯定事实。 */
-export function limitedResults(results:readonly ApprovedResult[]){
+export function limitedResults(results:readonly ApprovedResult[],records:readonly TaskData[]=[]){
   const hits=results.filter(r=>isObject(r.content)&&Array.isArray(r.content.items)&&r.content.items.length&&
     r.content.items.every(item=>isObject(item)&&item.matchOnly===true));
   if(!results.length||results.some(r=>!r.empty&&!hits.includes(r)))return;
   const empty=results.filter(r=>r.empty);
   const lines=[];
   if(hits.length)lines.push(hits.map(r=>r.source).join('、')+' · 仅确认记录命中检索条件，没有可核实的摘录。');
-  if(empty.length)lines.push('未返回条目\n'+empty.map(r=>r.source+' · 本次没有返回条目。').join('\n')+
+  if(empty.length)lines.push('未返回条目\n'+empty.map(r=>{
+    const record=records.find(item=>item.payload===r.content);
+    if(record?.ledger)return record.ledger.plans.map(p=>
+      (p.from==='all'?'截至 '+p.to:p.from+' 至 '+p.to)+' 未找到匹配账单，无法据此确认金额。').join('\n');
+    const scope=record?.period;
+    const dates=scope?(scope.from==='all'?'截至 '+scope.to:scope.from+' 至 '+scope.to)+' · ':'';
+    return dates+r.source+' · 本次没有返回条目。';
+  }).join('\n')+
     '\n查询只覆盖本次指定的条件。');
   return lines.join('\n\n');
 }
@@ -150,8 +171,8 @@ export function briefResults(results:ApprovedResult[],records:TaskData[]=[]){
   const lines:string[]=[];
   for(const {source,content,partial,empty} of results){
     if(partial)continue;
-    if(empty){lines.push('服务返回 · '+source+' 在本次条件下未返回条目。');continue;}
     const local=records.find(r=>r.payload===content);
+    if(empty){lines.push((local?'本机核对 · ':'服务返回 · ')+source+' 在本次条件下未返回条目。');continue;}
     if(local){
       const details=briefRecord(local);
       if(details.length)lines.push('本机核对 · '+local.label+'\n'+details.join('\n'));

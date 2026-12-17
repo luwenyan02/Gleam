@@ -23,7 +23,7 @@ const call=(args:object={})=>request.mockResolvedValueOnce(JSON.stringify({name:
 const answer=(reply='',patch:Partial<TaskAnswer>={}):TaskAnswer=>({reply,steps:['已查'],sources:[],records:[],...patch});
 const grant=vi.fn(async(_r:ReviewRequest)=>true);
 const run=(history:PriorTurn[],result=answer())=>{
-  const context=contextTools(history,[],'v1',grant,'m',result);
+  const context=contextTools(history,undefined,'v1',grant,'m',result);
   const tool=context.tools.find(t=>t.schema.function.name==='recall_previous');
   return {context,result,recall:(args:object={})=>tool!.run({...args},signal,()=>false)};
 };

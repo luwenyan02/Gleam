@@ -144,6 +144,7 @@ export async function runTaskLoop(options:TaskOptions):Promise<string> {
   const messages=[...options.messages];
   const ids=new Set<string>(),seen=new Set<string>();
   let retries=0,repaired=false;
+  let correction:string|undefined;
   const reserveRetry=()=>{
     if(signal.aborted||ids.size+retries>=MAX_CALLS)return false;
     trace.record({kind:'retry'});
@@ -160,8 +161,11 @@ export async function runTaskLoop(options:TaskOptions):Promise<string> {
       if(registry.size!==available.length)throw new AgentError('forbidden','工具登记冲突');
       const unchanged=watchRegistry(available);
       let tools=available.map(tool=>tool.schema);
+      // 纠错说明只在紧接着的一次可选动作中有效。末轮和撤下目录后不携带这条临时指令。
+      const decision=correction&&tools.length?[...messages,{role:'user',content:correction}]:messages;
+      correction=undefined;
       // 上下文紧张时只保留已核对的结果，撤回整个目录。不能删减输入约束。
-      if(JSON.stringify([messages,tools]).length>limit){
+      if(JSON.stringify([decision,tools]).length>limit){
         if(!ids.size||JSON.stringify([messages,[]]).length>limit)throw new AgentError('budget','任务内容过长，请缩小范围');
         tools=[];
       }
@@ -171,7 +175,7 @@ export async function runTaskLoop(options:TaskOptions):Promise<string> {
       let validating=false;
       try {
         trace.record({kind:'request',available:tools.length,parallel:!!tools.length&&parallel});
-        const output=await wait(options.request({messages:messages.slice(),tools,signal,check,
+        const output=await wait(options.request({messages:(tools.length?decision:messages).slice(),tools,signal,check,
           batchable:tools.length?batchable:[],parallel:!!tools.length&&parallel}));
         await check();
         if(!isObject(output))throw new AgentError('format','模型回复格式无效');
@@ -189,14 +193,14 @@ export async function runTaskLoop(options:TaskOptions):Promise<string> {
         actions=decodeBatch(calls,registry,ids,seen,Math.min(8192,options.argumentLimit??8192));
       } catch(error) {
         // 纠正也消耗一个模型轮次，不重复发送错误原文，也不试跑有歧义的指令。
-        if(!(error instanceof AgentError)||(error.kind!=='combination'&&error.kind!=='format'&&!(validating&&error.kind==='arguments'))||repaired||round===MAX_ROUNDS-1||!options.confirmRepair)throw error;
+        if(!tools.length||!(error instanceof AgentError)||(error.kind!=='combination'&&error.kind!=='format'&&!(validating&&error.kind==='arguments'))||repaired||!options.confirmRepair)throw error;
         await check();
         if(!await wait(options.confirmRepair(signal)))throw error;
         trace.record({kind:'repair'});
         repaired=true;
-        messages.push({role:'user',content:validating
+        correction=validating
           ?'上个动作的参数不满足定义，未执行。请依据当前定义更正类型与必填字段。缺少必要条件时澄清，不猜测。'
-          :'上次回复的格式无效，整轮未执行动作。请按协议仅输出一个动作，不要组合请求。'});
+          :'上次回复的格式无效，整轮未执行动作。请按协议仅输出一个动作，不要组合请求。';
         continue;
       }
       trace.record({kind:'batch',size:actions.length});

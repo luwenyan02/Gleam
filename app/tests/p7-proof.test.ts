@@ -245,7 +245,7 @@ it.each(['ledger','wish'])('原生动作只在两侧获批后开放，本机交�
     inputSchema:{type:'object',additionalProperties:false,properties:{}}};
   await saveService({id:crypto.randomUUID(),name:'对照卡',url:'https://service.invalid',auth:'none',enabled:true,verified:true,tools:[tool]});
   const offer=(name:string,args:object)=>model.mockResolvedValueOnce({tool_calls:[{id:name,type:'function',function:{name,arguments:JSON.stringify(args)}}]});
-  offer('find_tools',{sources:[source],sourceQuote});
+  offer('discover',{mode:'plan',sources:[source],sourceQuote});
   if(privateValue){
     await createWish({title:'收集铜币47枚',category:'其他',note:'',who:''});
     offer('query_life',{from:'all',to:period.to,sources:['wish'],terms:['铜币']});

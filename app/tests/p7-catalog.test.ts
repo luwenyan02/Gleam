@@ -24,6 +24,63 @@ const question='给一个青石的例子，archived=false';
 const approved=['offset 0'];
 const args={id:'mcp_1',values:named};
 
+it.each([0,1,8,9,16])('本机清单逐项可回指，详情和可发送摘要独立分页，条数 %i',count=>{
+  const prefix=crypto.randomUUID().slice(0,6);
+  const skills=Array.from({length:count},(_,i)=>({...skill,id:crypto.randomUUID(),
+    name:prefix+'-'+(i===1?0:i),description:'说明-'+i,enabled:i!==8}));
+  const catalog=createCatalog({skills,services:[]});
+  const local=discover(catalog,{kind:'skill'});
+  const explicit=discover(catalog,{kind:'skill',page:1});
+  const observe=discover(catalog,{mode:'observe',kind:'skill'});
+  expect(local.displayIds??local.items.map(t=>t.id)).toEqual(skills.map((_,i)=>'skill_'+(i+1)));
+  expect(local.summary).toEqual(observe.summary);
+  expect(local.text).not.toContain('PRIVATE_BODY');
+  if(count>8){
+    expect(local.text).toContain(prefix+'-8');expect(local.text).toContain('已停用');
+    expect(local.text).not.toContain('说明-8');
+    for(const page of [explicit,observe]){
+      expect(page.text).not.toContain(prefix+'-8');
+      expect(page.items).toHaveLength(8);
+    }
+    expect(discover(catalog,{id:'skill_9'}).text).toContain('说明-8');
+  }
+});
+it('单页名册先给出末项状态，分类总览里同名项可就近区分用途和绑定',()=>{
+  const svc={...service,id:'other',name:'North',enabled:false};
+  const list=createCatalog({services:[service,svc],skills:[
+    {...skill,name:'Common',description:'第一种用途'},
+    {...skill,name:'Common',description:'第二种用途',bindings:[{serviceId:service.id,toolName:'sieve'}]},
+  ]});
+  const owners=discover(list,{kind:'service'}).text;
+  expect(owners.indexOf('已暂停')).toBeLessThan(owners.indexOf('筛选样本'));
+  const overview=discover(list,{kind:'all'}).text;
+  const names=overview.split('个人技能（')[0];
+  expect(names).toContain('第一种用途');expect(names).toContain('第二种用途');
+  expect(names).toContain('依赖服务 Harbor');
+});
+it('显式指定的每页只摘要本页，末项状态和连接边界都先于详细用途',()=>{
+  const list=createCatalog({skills:[],services:Array.from({length:16},(_,i)=>({...service,
+    id:crypto.randomUUID(),name:'catalog-'+String(i).padStart(2,'0'),enabled:i%8!==7}))});
+  for(const page of [1,2]){
+    const view=discover(list,{kind:'service',page});
+    const lead=view.text.split('筛选样本')[0];
+    expect(lead).toMatch(/未测试实时连接[\s\S]*已暂停/);
+    expect(view.text.match(/未调用外部服务/g)).toHaveLength(1);
+    expect(lead).toContain(page===1?'catalog-07':'catalog-15');
+    expect(view.text).not.toContain(page===1?'catalog-15':'catalog-07');
+    expect(view.displayIds??view.items.map(c=>c.id)).toEqual(view.items.map(c=>c.id));
+  }
+});
+it('清单上限后只允许回指已列条目，明确剩余入口',()=>{
+  const catalog=createCatalog({services:[],skills:Array.from({length:80},(_,i)=>({...skill,name:'item_'+i}))});
+  const page=discover(catalog,{kind:'skill'});
+  const shown=page.displayIds!.length;
+  expect(shown).toBeGreaterThan(8);expect(shown).toBeLessThan(80);
+  expect(page.text).toContain(String(shown));expect(page.text).toContain('80');
+  expect(page.text).not.toContain('item_'+shown);
+  expect(page.text).toContain('第 '+(Math.floor(shown/8)+1)+' 页');
+});
+
 it('示例保留有出处的零值、布尔值和文字，传统数组、原生类型及显式字段均按整组约束核对',()=>{
   for(const values of [short,short.map(String),named]){
     const example=localExample(one()[1],false,question,values,approved);
@@ -166,7 +223,7 @@ it('精确名称命中一类时在本机注明其他类别的同名项，授权�
   expect(show.displayIds).toEqual(['skill_1','service_1']);
   expect(show.summary.items.map(i=>i.id)).toEqual(['skill_1']);
   expect(JSON.stringify(show.summary)).not.toContain('筛选样本');
-  const selected=discover(list,{kind:'skill',name:'Harbor',mode:'select'});
+  const selected=discover(list,{kind:'skill',name:'Harbor',mode:'observe'});
   expect(selected.text+JSON.stringify(selected.summary)).not.toContain('筛选样本');
 });
 

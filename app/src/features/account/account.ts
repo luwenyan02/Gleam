@@ -303,20 +303,29 @@ async function renderAccountDetail(body: HTMLElement): Promise<void> {
 
   async function refreshDetail(): Promise<void> {
     const token = ++detailToken;
+    const isCurrent = () => token === detailToken && body.isConnected &&
+      (currentAccount == null || currentAccount.id === targetAccountId);
     const data = await getAccountViewData(targetAccountId);
-    if (token !== detailToken || !body.isConnected) return;
+    if (!isCurrent()) return;
     if (!data) {
       snapshot = undefined; monthEntryContent.clear(); footer.hidden = true; currentAccount = undefined; search.disabled = true;
       body.innerHTML = '<div class="placeholder"><p class="sub">账户不存在</p></div>'; return;
     }
+    const started = performance.now();
     const flows = accountStatement(accountFlows(data.entries, targetAccountId), data.account.balance);
-    snapshot = {
+    const next = {
       account: data.account, flows, balances: new Map(flows.map(flow => [flow.entry, flow.balanceAfter])),
       catMap: categoryDisplayMap(data.categories), acctNames: new Map(data.accounts.map(account => [account.id, account.name])),
       activeMonths: accountActiveMonthRows(flows),
       totalIn: flows.reduce((sum, flow) => Math.max(0, flow.delta) + sum, 0),
       totalOut: flows.reduce((sum, flow) => Math.max(0, -flow.delta) + sum, 0),
     };
+    // 大批流水的计算已占用一帧时，让浏览器先处理绘制和输入。等待期间仍使用上一份完整快照。
+    if (flows.length > entryPageSize && performance.now() - started >= 16) {
+      await new Promise<void>(resolve => setTimeout(resolve, 0));
+      if (!isCurrent()) return;
+    }
+    snapshot = next;
     renderDetail();
   }
 

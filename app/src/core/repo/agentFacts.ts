@@ -1,9 +1,12 @@
+import {amounts,moneyText} from './ledgerAnchors';
 import {catalogLabel} from '../mcpCatalog';
 import {isObject} from '../mcpSchema';
 import type {TaskData} from './taskData';
 import {formatFen} from '../money';
 import type {ApprovedResult} from './taskSummary';
 import {renderCalculation,isLocalCalculation} from './agentCalculations';
+import {trialFor,trialReply} from './ledgerTrial';
+import {validateObservedFields} from './agentDelivery';
 export {calculationSchema,canCalculate,isLocalCalculation} from './agentCalculations';
 
 // 保留来源、查询和分组，不能仅凭另一行出现过相同数字就认定当前陈述成立。
@@ -11,16 +14,17 @@ export {calculationSchema,canCalculate,isLocalCalculation} from './agentCalculat
 const owners=new WeakMap<ValueFact,TaskData>();
 interface AmountProof {
   record:TaskData; field:string; value:string; group?:string; name?:string; scope:string[]; needsGroup?:boolean;
+  row?:Record<string,unknown>;
 }
 function amountProofs(records:TaskData[]){
   const proofs:AmountProof[]=[];
   for(const record of records){
-    const add=(field:string,fen:number,scope:string[],group?:string,needsGroup=false)=>{
+    const add=(field:string,fen:number,scope:string[],group?:string,needsGroup=false,row?:Record<string,unknown>)=>{
       // 本地名称只做交付核验。绝不把 labels 或原件指针追加到模型引用。
       const labels=record.ledger?.results[Number(field.split('.')[0])]?.labels;
       const label=group&&labels?.[group];
-      const name=label&&label!==group?nameKey(catalogLabel(label,80)):undefined;
-      proofs.push({record,field,value:formatFen(fen).replace(/,/g,''),scope,group,name,needsGroup});
+      const name=row?.merchant?nameKey(catalogLabel(row.merchant,80)):label&&label!==group?nameKey(catalogLabel(label,80)):undefined;
+      proofs.push({record,field,value:formatFen(fen).replace(/,/g,''),scope,group,name,needsGroup,row});
     };
     function visit(value:unknown,path:string,scope:string[],group?:string,needsGroup=false){
       if(!value||typeof value!=='object')return;
@@ -33,7 +37,8 @@ function amountProofs(records:TaskData[]){
       }
       for(const [key,v] of Object.entries(value)){
         const field=path?path+'.'+key:key;
-        if(key.endsWith('Fen')&&typeof v==='number'&&Number.isSafeInteger(v))add(field,v,scope,group,needsGroup);
+        if(key.endsWith('Fen')&&typeof v==='number'&&Number.isSafeInteger(v))
+          add(field,v,scope,group,needsGroup,/\.rows\.\d+$/.test(path)&&isObject(value)?value:undefined);
         else visit(v,field,scope,group,needsGroup);
       }
     }
@@ -53,7 +58,7 @@ function amountProofs(records:TaskData[]){
 // 月份精度允许本月截至查询日；日精度则必须与取数区间的边界一致。
 const dateToken=/(?<!\d)(?:(?:(\d{4})\s*年\s*)?(\d{1,2})\s*月(?:\s*(\d{1,2})\s*[日号])?|(\d{4})[-/.](\d{1,2})(?:[-/.](\d{1,2}))?(?!\d))/gu;
 const listSeparator=/^\s*(?:和|与|及|、|,)\s*$/;
-function dateClaim(context:string){
+function dateClaim(context:string,fullPeriod=false){
   const dates=[...context.matchAll(dateToken)];
   const end=dates.at(-1);
   if(!end)return;
@@ -73,7 +78,8 @@ function dateClaim(context:string){
   const fits=(date:string,part:typeof a,year?:string)=>date!=='all'&&(!year||date.slice(0,4)===year)
     &&date.slice(5,7)===part.month&&(!part.day||date.slice(8,10)===part.day);
   return ({from,to,hasGap}:{from:string;to:string;hasGap?:boolean})=>
-    !(continuous&&hasGap)&&fits(from,a,a.year)&&fits(to,b,b.year||a.year);
+    !(continuous&&hasGap)&&fits(from,a,a.year)&&fits(to,b,b.year||a.year)&&
+    (!fullPeriod||!!(a.day||from.endsWith('-01'))&&!!(b.day||new Date(Date.parse(to)+86_400_000).getUTCDate()===1));
 }
 
 function batchPeriod(record:TaskData){
@@ -111,8 +117,10 @@ function matchesProof(proofs:AmountProof[],context:string,value:string,names:str
   const total=/合计|总计|总额/.test(caption);
   const labels=proofs.filter(p=>context.includes(p.record.label));
   const scoped=proofs.filter(p=>p.scope.some(term=>context.includes(term)));
+  const index=context.match(/第\s*(\d+)\s*笔/)?.[1];
   return proofs.some(p=>{
     if(p.value!==value||fact&&(p.field!==fact.field||p.record!==owners.get(fact)))return false;
+    if(index&&p.row?.number!==Number(index))return false;
     // 槽位只证明数值来源。多项备注的分项还须有用户看得见的名称或代号。
     if(p.needsGroup&&!aliases.length&&!names.length)return false;
     if(aliases.length===1&&aliases[0]!==p.group||names.length===1&&names[0]!==p.name)return false;
@@ -150,34 +158,14 @@ function matchesProof(proofs:AmountProof[],context:string,value:string,names:str
       const window=proofPeriod(p);
       if(window&&!period(window))return false;
     }
+    if(p.row&&total)return false;
+    if(p.row&&field==='netFen'&&metric==='支出'&&!caption.includes('净支出'))return false;
+    if(field==='amountFen'&&p.row?.kind&&metric){
+      if(metric==='支出'&&caption.includes('净支出')&&p.row.netFen!=null)return false;
+      return p.row.kind===metric||metric==='退款'&&p.row.kind==='支出退款'||metric==='报销'&&p.row.kind==='报销到账';
+    }
     return (!metric||metrics[metric].includes(field))&&(!total||!['largestFen','smallestFen','averageFen','amountFen'].includes(field));
   });
-}
-
-function moneyText(s:string){
-  return s.replace(/，/g,'、').normalize('NFKC').replace(/[*\u200b-\u200f\ufeff]/gu,'')
-    .replace(/−/g,'-').replace(/^[ \t]*-[ \t]+/gm,'');
-}
-
-// 比对整段规范化后的显示金额，避免误认尾数，也不对汇总值套用单笔录入位数上限。
-function amounts(text:string){
-  const s=moneyText(text);
-  const matches=[];
-  let start=0;
-  for(const m of s.matchAll(/([+-]?[ \t]*¥[ \t]*)?([+-]?)(\d+(?:[,.]\d+)*)(?:[ \t]*([百千万亿]?(?:元|块钱?)|分钱|[\p{Script=Han}]{1,3}元))?/gu)){
-    const [full,symbol,sign,raw,unit]=m;
-    if(!symbol&&!unit)continue;
-    const index=m.index!,end=index+full.length;
-    const context=s.slice(start,index);
-    const valid=/^(?:\d+|\d{1,3}(?:,\d{3})+)(?:\.\d{1,2})?$/.test(raw)
-      &&(!unit||['元','块','块钱'].includes(unit))&&!(symbol&&/[+-]/.test(symbol)&&sign)
-      &&!/[¥+\-]$/.test(context)&&!/^(?:元|块钱?|分钱)/.test(s.slice(end));
-    const [whole,part='']=raw.replace(/,/g,'').split('.');
-    const value=(sign==='-'||symbol?.includes('-')?'-':'')+whole.replace(/^0+(?=\d)/,'')+'.'+part.padEnd(2,'0');
-    matches.push({context,value,valid});
-    start=end;
-  }
-  return matches;
 }
 
 // 日期清单与金额清单等长且相邻时才能按序逐项配对。单个合计仍按整体区间核对。
@@ -417,7 +405,8 @@ function countSources(records:TaskData[]){
       const create=(data:Record<string,unknown>,group?:string)=>{
         const name=group&&nameKey(catalogLabel(names?.[group],80));
         const count=data.status==='empty'?0:data.count??data.matched;
-        return {record,field:String(i),data,group,name,count,types:plan.types,scope,paid};
+        const details=!group&&Array.isArray(projection.rows)?projection.rows.filter(isObject):[];
+        return {record,field:String(i),data,group,name,count,types:plan.types,scope,paid,details,plan};
       };
       const groups=Array.isArray(data.groups)?data.groups.flatMap(g=>
         isObject(g)&&typeof g.key==='string'?[create(g,g.key)]:[]):[];
@@ -428,19 +417,50 @@ function countSources(records:TaskData[]){
 
 // 设置只决定计账口径。实际发生退款或报销的断言还要有对应金额或状态依据。
 function checkAdjustments(body:string,entries:ReturnType<typeof countSources>,labels?:RegExp){
-  for(const part of body.split(/[。！？!?；;、,\n]/)){
-    const clause=labels?part.replace(labels,''):part;
-    if(!/已|发生|到账|存在|收到|冲抵|抵扣|扣减|扣除/.test(clause)||/未|没有|不含|如果|可能|适用/.test(clause))continue;
-    const period=dateClaim(clause);
-    for(const method of ['报销','退款']){
-      if(!clause.includes(method))continue;
-      if(!entries.some(p=>{
-        const when=proofPeriod(p);
-        if(period&&(!when||!period(when)))return false;
-        if(method==='报销'&&p.data.reimburseMode==='income'&&/冲抵|抵扣|扣减|扣除/.test(clause))return false;
-        const value=p.data[metrics[method][0]];
-        return typeof value==='number'&&value!==0||method==='报销'&&p.paid&&!!p.count&&!clause.includes('到账');
-      }))return false;
+  const merchantNames=namePattern(entries.flatMap(p=>p.details.map(r=>typeof r.merchant==='string'?nameKey(r.merchant):undefined)));
+  for(const sentence of body.split(/[。！？!?；;\n]/)){
+    // 同一句中的后续状态沿用刚才明确指定的对象，直到用户可见的行号、日期或商户改变。
+    let index:string|undefined,merchant:string|undefined,period:ReturnType<typeof dateClaim>;
+    for(const part of sentence.split(/[、,]/)){
+      const clause=labels?part.replace(labels,''):part;
+      if(/如果|可能|适用/.test(clause))continue;
+      const when=dateClaim(clause),number=clause.match(/第\s*(\d+)\s*笔/)?.[1];
+      const shop=merchantNames?[...part.matchAll(merchantNames)].at(-1)?.[0]:undefined;
+      if(when||number||shop){period=when;index=number;merchant=shop;}
+      const within=(row:Record<string,unknown>,refund=false)=>(!index||row.number===Number(index)||refund&&row.refundFor===Number(index))&&
+        (!merchant||typeof row.merchant==='string'&&nameKey(row.merchant)===merchant)&&
+        (!period||typeof row.date==='string'&&period({from:row.date,to:row.date}));
+      const status=clause.match(/(?:已|待|未)报销/)?.[0],offset=/冲抵|抵扣|扣减|扣除/.test(clause);
+      let event=clause;
+      if(status&&!clause.includes('到账')){
+        if(!entries.some(p=>p.details.some(r=>within(r)&&r.reimburseStatus===status)||
+          !index&&!merchant&&p.paid&&status==='已报销'&&p.count&&(!period||period(p.plan))))return false;
+        if(!offset)event=clause.replace(status,'');
+      }
+      const negative=/没有|未|无/.test(event);
+      if(!negative&&!/已|发生|到账|存在|收到/.test(event)&&!offset||event.includes('不含'))continue;
+      for(const method of ['报销','退款']){
+        if(!event.includes(method))continue;
+        // 只有覆盖整段时间和完整范围的同类事件能支持否定。仅支出查询不包含报销到账。
+        if(negative){
+          const covered=dateClaim(clause,true);
+          if(!covered||!entries.some(({plan,data,group})=>!group&&covered(plan)&&!plan.limit&&!plan.offset&&
+            !plan.where.length&&!plan.weekdays&&plan.startHour==null&&plan.endHour==null&&plan.minFen==null&&plan.maxFen==null&&
+            (method==='退款'?(plan.types.includes('refund')||plan.types.includes('expense'))&&
+              (data.refundCount===0||data.status==='empty'):plan.types.includes('reimbursement')&&data.status==='empty')))return false;
+          continue;
+        }
+        if(!entries.some(p=>{
+          if(method==='报销'&&p.data.reimburseMode==='income'&&offset)return false;
+          if(p.details.some(r=>within(r,method==='退款')&&(r.kind===(method==='报销'?'报销到账':'支出退款')||
+            method==='报销'&&offset&&r.reimburseStatus==='已报销'&&r.netFen!=null)))return true;
+          if(index||merchant)return false;
+          const when=proofPeriod(p);
+          if(period&&(!when||!period(when)))return false;
+          const value=p.data[metrics[method][0]];
+          return typeof value==='number'&&value!==0||method==='报销'&&p.paid&&!!p.count&&!clause.includes('到账');
+        }))return false;
+      }
     }
   }
   return true;
@@ -528,6 +548,9 @@ export function proveCalculation(input:unknown,approved:readonly ApprovedResult[
 /** 无法定位、跨轮引用或单位冲突时不回显模型结论。对老协议的直接数字也做独立检查。 */
 export function verifiedText(text:string,facts:ValueFact[],records:TaskData[],question:string,requireProof=false,
   approved?:readonly ApprovedResult[],calculation?:unknown,history:readonly ApprovedResult[]=[]){
+  // 试算在只读事务中直接生成答复。仅允许同一活动试算的完整本机文本，绝不补发为模型回执。
+  const trial=records.at(-1)?.ledger;
+  if(trial&&trialFor(trial))return trialReply(trial)===text?text:undefined;
   if(calculation!==undefined){
     if(!approved||isLocalCalculation(calculation))return;
     return proveCalculation(calculation,approved,records,history)===text?text:undefined;
@@ -578,5 +601,6 @@ export function verifiedText(text:string,facts:ValueFact[],records:TaskData[],qu
   if(!valid||rendered.includes('{{E')||!checkAmounts(rendered,records,question,requireProof,citations))return;
   if(needsDays&&!checkDays(rendered,records,question,dayCitations))return;
   if(needsLedger&&!checkLedgerClaims(rendered,records))return;
+  if(approved&&!validateObservedFields(rendered,approved,question,records))return;
   return displayGroups(rendered,records);
 }

@@ -12,6 +12,56 @@ interface Card {
   fact:ApprovedResult;
 }
 const cards=new WeakMap<TaskAnswer,Card[]>();
+// 只索引原件与已交付文字的交集。旧助手消息、用户问题、凭据及未核准卡片不能构造索引。
+const excerpts=new WeakMap<TaskAnswer,{version:string;lines:string[]}>();
+const versionOf=(answer:TaskAnswer)=>JSON.stringify([answer.reply,answer.state?.revision,answer.sources]);
+export function rememberExcerpts(answer:TaskAnswer,approved:ApprovedResult[]){
+  excerpts.delete(answer);
+  if(answer.usedOrigin||answer.cancelled||answer.localAppendix||answer.clarify)return;
+  const {reply}=answer;
+  const safe=(value:unknown):value is string=>typeof value==='string'&&value.length>=2&&
+    catalogLabel(value,96)===value.normalize('NFKC');
+  const shown=(value:unknown):value is string=>safe(value)&&reply.includes(value);
+  const sentences=reply.split(/[。！？；\n]/u);
+  const lines=new Set<string>();
+  for(const [index,item] of approved.entries()){
+    if(item.empty||item.partial)continue;
+    const {content}=item;
+    const local=answer.records.find(r=>r.payload===content&&r.label===item.source);
+    if(local?.life&&isObject(content)&&Array.isArray(content.items)){
+      for(const row of content.items){
+        if(!isObject(row)||row.matchOnly||row.source!=='diary'&&row.source!=='wish')continue;
+        if(row.source==='wish'){
+          const {title,kind}=row;
+          if(shown(title)&&shown(kind)&&sentences.some(s=>s.includes(title)&&s.includes(kind)))
+            lines.add('心愿「'+title+'」 · '+kind);
+        }else if(typeof row.excerpt==='string'){
+          const excerpt=row.excerpt.split(' · ').at(-1)!;
+          for(const part of excerpt.split(/[。，！？；\n]/u)){
+            const value=part.trim();
+            // 只容许同一句内增加的排版标点，不从任意子串或模型概括还原原文。
+            if(value.length>=4&&safe(value)&&sentences.some(s=>s.includes(value)||s.replace(/[，、*]/gu,'').includes(value)))
+              lines.add('日记摘录「'+value+'」');
+          }
+        }
+      }
+    }
+    const external=approvedCard(answer,approved,index);
+    if(!external)continue;
+    try{
+      for(const [key,v] of Object.entries(parseTaskObject(external.text))){
+        if(shown(key)&&shown(v)&&reply.includes(key+'：'+v))lines.add(key+'：'+v);
+      }
+    }catch{if(shown(external.text))lines.add(external.text);}
+  }
+  if(lines.size)excerpts.set(answer,{version:versionOf(answer),lines:[...lines].slice(0,8)});
+}
+export function quotedExcerpts(quoted:TaskAnswer[]){
+  return quoted.flatMap(answer=>{
+    const entry=excerpts.get(answer);
+    return entry&&entry.version===versionOf(answer)&&!answer.cancelled&&!answer.usedOrigin?entry.lines:[];
+  }).slice(0,8);
+}
 export function approvedCard(answer:TaskAnswer,approved:ApprovedResult[],position:number){
   const card=answer.sources[position],entry=approved[position];
   if(!card||!entry||entry.partial||entry.empty||typeof entry.content!=='string'||entry.content.length>6000||

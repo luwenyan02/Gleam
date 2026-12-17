@@ -26,7 +26,7 @@ export async function loadCatalog(assets:ExtensionAssets,destination?:Destinatio
       description:f.description,inputSchema:f.parameters})),
     ...resources.map(([id,name,description])=>({kind:'resource' as const,id,name,description})),
     {kind:'builtin',id:'open_records',name:'个人资料检索方式',description:'查看账本、打卡、日记、心愿和记忆检索选项，不读取记录。'},
-    {kind:'builtin',id:'find_tools',name:'发现外部工具',description:'按本机目录查看外部工具的用途与参数，需要执行时另行核对。'},
+    {kind:'builtin',id:'discover',name:'发现本机能力',description:'按本机目录查看外部工具的用途与参数，需要执行时另行核对。'},
     {kind:'builtin',id:'trial',name:'账单试算',description:'在已核对的结果中排除或恢复项目，不修改原账。'},
     {kind:'builtin',id:'period',name:'周期分析',description:'按用户选定的周期汇总比较，需在本机核对。'},
     {kind:'device',id:'get_origin',name:'本次出发地',description:'可手填，也可选择一次前台定位。'},

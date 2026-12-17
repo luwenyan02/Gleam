@@ -259,7 +259,9 @@ it('已核对的目录只在当前页内按原次序回指，改变配置后不�
   expect(answer.reply).toContain('日历');
   offer('inspect_previous',{index:2});
   const inspect=()=>runPersonalTask({...options,auto:true,assets,history:[{question:'看看服务',answer}]});
-  expect((await inspect()).reply).toContain('日程');
+  const next=await inspect();
+  expect(next.reply).toContain('日程');
+  expect(next.state?.phase).toBe('observed');
   await saveService({...assets.services[0],enabled:false});
   offer('inspect_previous',{index:2});
   await expect(runPersonalTask({...options,auto:true,assets:await getExtensions(),history:[{question:'看看服务',answer}]})).rejects.toThrow(/变化/);
@@ -267,7 +269,7 @@ it('已核对的目录只在当前页内按原次序回指，改变配置后不�
 });
 
 it('按需展开外部定义，第一步不能包含真实目录，服务执行和回传各核对一次',async()=>{
-  offer('find_tools');offer('mcp_1',{where:'中庭'});
+  offer('discover',{mode:'plan'});offer('mcp_1',{where:'中庭'});
   mcp.mockResolvedValueOnce('周五开放');
   request.mockResolvedValueOnce('周五开放。');
   const result=await runPersonalTask({...options,assets:await getExtensions(),auto:true});
@@ -345,7 +347,7 @@ it('只要用户禁止搜索，即使支持搜索也不向模型提供该入口'
 
 it('即使模型把本轮记忆整段装入查询参数，也不会发给服务',async()=>{
   const memory='我的虚构私人日程编号是湖畔活动二十六号。';
-  offer('find_tools');
+  offer('discover',{mode:'plan'});
   offer('mcp_1',{where:'出发地点 '+memory});
   request.mockResolvedValueOnce('{"answer":"无法安全发送"}');
   const result=await runPersonalTask({...options,auto:true,memory,assets:await getExtensions()});
@@ -421,7 +423,7 @@ it('已授权的上轮文字不能代替本轮金额证据，保留本轮打卡�
 
 it('多项目标随观察保留，区分已核对来源与失败原因，规划内容不能成为服务参数',async()=>{
   const goals=['比较两处','确认时段'];
-  offer('find_tools',{goals});
+  offer('discover',{mode:'plan',goals});
   offer('mcp_1');offer('mcp_2');
   mcp.mockRejectedValueOnce(new McpError('认证失败','auth')).mockResolvedValueOnce('仅周四可用');
   request.mockResolvedValueOnce('{"answer":"日程显示周四。"}');
@@ -437,7 +439,7 @@ it('多项目标随观察保留，区分已核对来源与失败原因，规划�
 it('跨轮补全保留原始目标，私密历史仅在重新同意后进入观察',async()=>{
   const first={question:'最初的两项任务',answer:{reply:'请先给出第二项的日期',clarify:true,records:[],sources:[],steps:[]}};
   const assets=await getExtensions();
-  offer('find_tools');offer('mcp_1');
+  offer('discover',{mode:'plan'});offer('mcp_1');
   mcp.mockResolvedValueOnce('周一开放');
   request.mockResolvedValueOnce('周一。');
   const answer=await runPersonalTask({...options,auto:true,question:'选周一',history:[first],assets});
@@ -491,16 +493,19 @@ it('按计划选择的本机资料只能收窄，其他工具和隐性关联均�
 });
 it('已选来源无法利用第二次发现扩大，改写规划清单也不能重复同一动作',async()=>{
   offer('open_records',{sources:['memory']});
-  offer('find_tools',{goals:['核对']});
+  offer('discover',{mode:'plan',goals:['核对']});
   offer('query_habits',{from:'all',to:options.today,terms:[]});
   await expect(chat('复核资料')).rejects.toThrow();
   expect(options.confirm).toHaveBeenCalledTimes(1);
-  offer('find_tools',{goals:['甲']});offer('discover',{kind:'tool',mode:'plan',goals:['乙']});
-  await expect(chat('列出候选')).rejects.toThrow(/重复/);
+  offer('discover',{mode:'plan',goals:['甲']});offer('discover',{kind:'tool',mode:'plan',goals:['乙']});
+  const duplicate=await chat('列出候选');
+  expect(duplicate.trace).toContainEqual(expect.objectContaining({kind:'failure',reason:'duplicate'}));
+  expect(duplicate.reply).toContain('重复');expect(duplicate.partial).toBe(true);
+  expect(duplicate.state?.goals).toEqual(['甲']);
   expect(options.confirm).toHaveBeenCalledTimes(2);
 });
 it('上次仅供模型选择的候选顺序不能作为用户看到的清单',async()=>{
-  offer('find_tools');offer('mcp_1');mcp.mockResolvedValueOnce('周一');
+  offer('discover',{mode:'plan'});offer('mcp_1');mcp.mockResolvedValueOnce('周一');
   request.mockResolvedValueOnce('结果按另一顺序展示。');
   const answer=await chat('处理两件事');
   expect(answer.selection).toBeUndefined();
@@ -531,7 +536,7 @@ it('仅重试总结允许复用已核准天数，不允许替换为其他数字'
 });
 
 it('按发现时声明的独立步骤数收起外部工具，重开目录不续期，用户逐步核对',async()=>{
-  offer('find_tools',{externalQueries:1,goals:['取得可用日']});
+  offer('discover',{mode:'plan',externalQueries:1,goals:['取得可用日']});
   offer('mcp_1');mcp.mockResolvedValueOnce('周三');
   offer('discover',{kind:'service',mode:'plan'});
   request.mockResolvedValueOnce('周三');
@@ -544,7 +549,7 @@ it('按发现时声明的独立步骤数收起外部工具，重开目录不续�
   expect(mcp).toHaveBeenCalledOnce();
 });
 it('跨源计划保留所有目标，明确需要多步时同一授权边界下继续',async()=>{
-  offer('find_tools',{externalQueries:2,sources:['habits'],goals:['核对两个时间与打卡']});
+  offer('discover',{mode:'plan',externalQueries:2,sources:['habits'],goals:['核对两个时间与打卡']});
   offer('mcp_1');offer('mcp_2');mcp.mockResolvedValueOnce('周一').mockResolvedValueOnce('周二');
   offer('query_habits',{from:'all',to:options.today,terms:[]});
   request.mockResolvedValueOnce('周一和周二，未查到对应习惯');
@@ -588,7 +593,7 @@ it('原生澄清与结构化澄清具有相同的终止状态，绝不执行附�
   expect(mcp).not.toHaveBeenCalled();
 });
 it('跨域发现没有指定个人来源时，后续可显式补充并逐次核对所需记录',async()=>{
-  offer('find_tools',{externalQueries:1});
+  offer('discover',{mode:'plan',externalQueries:1});
   offer('mcp_1');mcp.mockResolvedValueOnce('周三');
   offer('open_records',{sources:['habits']});
   offer('query_habits',{from:'all',to:options.today,terms:[]});
@@ -628,7 +633,7 @@ it('已批准的本机结果在模型格式错误时保留核对后的可读事�
   expect(answer.retrySummary).toBeTypeOf('function');
 });
 it('发现时按独立外部目标计算额度，单次估算不能遗漏其余目标，逐次批准',async()=>{
-  offer('find_tools',{externalQueries:1,goals:['获取甲的开放时间','获取乙的空闲时间']});
+  offer('discover',{mode:'plan',externalQueries:1,goals:['获取甲的开放时间','获取乙的空闲时间']});
   offer('mcp_1',{where:'甲'});offer('mcp_1',{where:'乙'});
   mcp.mockResolvedValueOnce('周一').mockResolvedValueOnce('周二');
   request.mockResolvedValueOnce('甲周一，乙周二');
@@ -696,7 +701,7 @@ it('重试成功的观察指明实际次数，确认弹窗和调用步骤一致'
   expect(mcp).toHaveBeenCalledTimes(2);
 });
 it('仅外部资料的计划在用户拒绝该服务后不能转向未选择的本机记录',async()=>{
-  offer('find_tools',{externalQueries:1});
+  offer('discover',{mode:'plan',externalQueries:1});
   offer('mcp_1');
   request.mockResolvedValueOnce('已停止。');
   options.confirm.mockResolvedValueOnce('yes').mockResolvedValueOnce('no' as never);
@@ -710,7 +715,7 @@ it('仅外部资料的计划在用户拒绝该服务后不能转向未选择的�
 
 it('总结引用了过期金额仍能交付完整的当轮服务事实，绝不重跑工具',async()=>{
   const prior={question:'旧问题',answer:{reply:'账本 118 元。',records:[],steps:['已查'],sources:[]}};
-  offer('recall_previous');offer('find_tools');offer('mcp_1');
+  offer('recall_previous');offer('discover',{mode:'plan'});offer('mcp_1');
   mcp.mockResolvedValueOnce('{"开放日":"周六"}');
   request.mockResolvedValueOnce('周六，另有支出 118 元。');
   const answer=await runPersonalTask({...options,auto:true,assets:await getExtensions(),history:[prior]});
@@ -771,7 +776,7 @@ it('已确认引用中的真实备注不得转填外部参数，未显示的原�
   } as never};
   const prior={question:'原查询',answer:{steps:['已查'],records:[record],sources:[],reply:'私密名称甲的金额已核对。'}};
   for(const where of ['私密名称甲','未展示名称乙']){
-    offer('recall_previous');offer('find_tools');offer('mcp_1',{where});
+    offer('recall_previous');offer('discover',{mode:'plan'});offer('mcp_1',{where});
     request.mockResolvedValueOnce('已核对。');
     mcp.mockResolvedValue('外部信息');
     await runPersonalTask({...options,assets,auto:true,history:[prior]});
@@ -823,7 +828,7 @@ it('未修复的越界查询不能被描述成空结果或获得读取权限',as
 });
 
 it('核准目录摘要后按真实编号选择服务，选择期间不能激活业务工具',async()=>{
-  offer('discover',{kind:'service',mode:'select'});
+  offer('discover',{kind:'service',mode:'observe'});
   offer('pick',{id:'service_2'});
   const result=await chat('按用途选择来源');
   expect(result.reply).toContain('日程');
@@ -846,7 +851,7 @@ it('结果引用按展示顺序稳定绑定，选定一项后拒绝在其他项�
   expect(options.confirm.mock.calls.filter(c=>(c as unknown as [{kind:string}])[0].kind==='read')).toHaveLength(1);
 });
 it('已确认的外部列表仅将显示过的输入按答复顺序恢复，不回传原始参数或隐藏内容',async()=>{
-  offer('find_tools',{externalQueries:2});
+  offer('discover',{mode:'plan',externalQueries:2});
   offer('mcp_1',{where:'南门'});offer('mcp_1',{where:'北门'});
   mcp.mockResolvedValueOnce('周一').mockResolvedValueOnce('周二');
   request.mockResolvedValueOnce('北门周二，南门周一');
@@ -877,7 +882,7 @@ it('多组列表同序号不猜测对象，也不把未选中的名单补入授�
 });
 
 it('发现外部工具时无私人目标不展示本机数据读取工具，明确空数组不得向私人来源回退',async()=>{
-  offer('find_tools',{sources:[],goals:['核对一项资料']});
+  offer('discover',{mode:'plan',sources:[],goals:['核对一项资料']});
   offer('mcp_1');mcp.mockResolvedValueOnce('上午');
   request.mockResolvedValueOnce('上午');
   const result=await chat('按要求查阅');
@@ -887,7 +892,7 @@ it('发现外部工具时无私人目标不展示本机数据读取工具，明�
   expect(mcp).toHaveBeenCalledOnce();
 });
 it('混合计划按独立目标预留发现前无法预知的工具调用，授权范围仍然独立',async()=>{
-  offer('find_tools',{sources:['habits'],goals:['核对一个地点','根据地点继续查询'],externalQueries:1});
+  offer('discover',{mode:'plan',sources:['habits'],goals:['核对一个地点','根据地点继续查询'],externalQueries:1});
   offer('mcp_1');offer('mcp_2');
   mcp.mockResolvedValueOnce('上午').mockResolvedValueOnce('周四');
   request.mockResolvedValueOnce('结果可核对。');
@@ -926,7 +931,7 @@ it('同一批的多个外部请求不因首个结果改变本机工具集，仍�
   await setSetting('ai.baseUrl',destination.baseUrl);await setSetting('ai.model',destination.model);
   const call=(id:string,name:string,args:object={})=>({id,type:'function',function:{name,arguments:JSON.stringify(args)}});
   const model=vi.mocked(requestToolTurn);
-  model.mockResolvedValueOnce({tool_calls:[call('a','find_tools',{externalQueries:2})]})
+  model.mockResolvedValueOnce({tool_calls:[call('a','discover',{mode:'plan',externalQueries:2})]})
     .mockResolvedValueOnce({tool_calls:[call('b','mcp_1'),call('c','mcp_2')]})
     .mockResolvedValueOnce({content:'两项已核对。'});
   mcp.mockResolvedValueOnce('周一').mockResolvedValueOnce('周二');
@@ -941,7 +946,7 @@ it('同一批的多个外部请求不因首个结果改变本机工具集，仍�
 it('新发现的依赖允许在原预算内核准后续取数，仅允许已核准的具体字段值',async()=>{
   for(const where of ['中间键','其他键']){
     request.mockClear();mcp.mockClear();options.confirm.mockClear();
-    offer('find_tools',{externalQueries:1,goals:['完成查询']});
+    offer('discover',{mode:'plan',externalQueries:1,goals:['完成查询']});
     offer('mcp_1');
     mcp.mockResolvedValueOnce('{"结果":"中间键"}');
     offer('mcp_2',{where});
@@ -971,12 +976,13 @@ it('同一工具名命中不同服务时返回可见的选择项和澄清状态�
   offer('discover',{mode:'show',kind:'tool',name:'availability',choose:true});
   const result=await chat('确认候选');
   expect(result.clarify).toBe(true);
+  expect(result.state?.phase).toBe('waiting');
   expect(result.reply).toMatch(/日历[\s\S]*日程[\s\S]*选择/);
   expect(mcp).not.toHaveBeenCalled();
 });
 
 it('部分路径受阻后仍能交付待补条件，不把问题覆盖成空结果',async()=>{
-  offer('find_tools',{externalQueries:1});
+  offer('discover',{mode:'plan',externalQueries:1});
   offer('mcp_1');mcp.mockRejectedValueOnce(new McpError('访问受限','auth'));
   offer('clarify',{question:'请指定备选来源。'});
   const result=await chat('查阅资料');
@@ -1034,7 +1040,7 @@ it('外部发现时显式留空或只选部分来源，补充缺项仍需另行�
   for(const sources of [[],['ledger']]){
     for(const added of [false,true]){
       request.mockClear();options.confirm.mockClear();
-      offer('find_tools',{sources,goals:['核对两项']});
+      offer('discover',{mode:'plan',sources,goals:['核对两项']});
       offer('open_records',{sources:['habits']});
       if(added){
         offer('query_habits',{from:options.today,to:options.today,terms:[]});
@@ -1126,7 +1132,7 @@ it('多个资料来源没有明确全历史范围时，混合批次越界整批�
 });
 
 it('查询出现缺口后再展示目录不能覆盖已核准的事实或误报未请求过服务',async()=>{
-  offer('find_tools',{externalQueries:2});
+  offer('discover',{mode:'plan',externalQueries:2});
   offer('mcp_1');offer('mcp_2');
   mcp.mockResolvedValueOnce('{"标签":"细雨"}').mockRejectedValueOnce(new McpError('访问受限','auth'));
   offer('discover',{kind:'tool',mode:'show'});
@@ -1136,6 +1142,32 @@ it('查询出现缺口后再展示目录不能覆盖已核准的事实或误报�
   expect(answer.reply).not.toContain('未调用外部服务');
   expect(answer.partial).toBe(true);
   expect(mcp).toHaveBeenCalledTimes(2);
+});
+it('唯一查询失败后展示的候选和缺口都保留，序号只能指向可见项',async()=>{
+  offer('discover',{mode:'plan'});offer('mcp_1');
+  mcp.mockRejectedValueOnce(new McpError('访问受限','auth'));
+  offer('discover',{kind:'skill',mode:'show'});
+  const answer=await chat('再看候选');
+  expect(answer.state?.phase).toBe('partial');
+  expect(answer.reply).toContain('访问受限');
+  expect(answer.reply).toContain((await getExtensions()).skills[0].name);
+  expect(answer.selection?.ids).toContain('skill_1');
+  expect(answer.reply).not.toContain('未调用外部服务');
+});
+it.each([true,false])('已核准的结果和目录在需要用户选择或拒绝时一并保留，选择 %s',async choose=>{
+  offer('discover',{mode:'plan'});offer('mcp_1');
+  mcp.mockResolvedValueOnce('{"标签":"细雨"}');
+  if(choose)offer('discover',{kind:'tool',mode:'show',name:'availability',choose:true});
+  else{
+    options.confirm.mockResolvedValueOnce('yes').mockResolvedValueOnce('yes')
+      .mockResolvedValueOnce('yes').mockResolvedValueOnce('no' as never);
+    offer('discover',{kind:'service',mode:'observe'});
+  }
+  const r=await chat('核对已有结果');
+  expect(r.reply).toContain('细雨');expect(r.reply).toContain('日程');
+  expect(r.reply).not.toContain('未调用外部服务');
+  expect(r.state?.phase).toBe(choose?'waiting':'partial');
+  expect(request).toHaveBeenCalledTimes(3);expect(mcp).toHaveBeenCalledOnce();
 });
 
 it('已核准摘录的数字代号仅在当前工具的枚举允许且用户核对实际值后才解开',async()=>{
@@ -1148,7 +1180,7 @@ it('已核准摘录的数字代号仅在当前工具的枚举允许且用户核�
   await saveService({...service,tools:[tool]});
   for(const allow of [true,false]){
     request.mockClear();options.confirm.mockClear();mcp.mockClear();
-    offer('find_tools',{sources:['diary'],goals:['读取记录','查询数据']});
+    offer('discover',{mode:'plan',sources:['diary'],goals:['读取记录','查询数据']});
     offer('query_life',{sources:['diary'],from:date,to:date,terms:[],mode:'browse'});
     offer('mcp_1',{row:'@field1'});
     if(!allow)options.confirm.mockResolvedValueOnce('yes').mockResolvedValueOnce('yes').mockResolvedValueOnce('yes').mockResolvedValueOnce('no' as never);
@@ -1175,7 +1207,7 @@ it('私密、多个或超出可选范围的数字不能变成服务参数，伪�
     request.mockClear();options.confirm.mockClear();
     const day=date.slice(0,9)+(i+1);
     await db.lifeNotes.add({createdAt:1,updatedAt:1,kind:'diary',occurredAt:+new Date(day+'T12:00:00'),deletedAt:0,body});
-    offer('find_tools',{sources:['diary']});
+    offer('discover',{mode:'plan',sources:['diary']});
     offer('query_life',{sources:['diary'],from:day,to:day,terms:[],mode:'browse'});
     offer('mcp_1',{zone:'@field1'});
     request.mockResolvedValueOnce('无结果。');
@@ -1188,7 +1220,7 @@ it('私密、多个或超出可选范围的数字不能变成服务参数，伪�
 });
 
 it('多项候选共享最后一次查询额度时，两协议均不邀请同时调用多个候选',async()=>{
-  offer('find_tools',{externalQueries:1});
+  offer('discover',{mode:'plan',externalQueries:1});
   request.mockResolvedValueOnce('需要确认条件。');
   await chat('核对资料');
   const system=(request.mock.calls.at(-1)![0].messages[0] as {content:string}).content;
@@ -1207,7 +1239,7 @@ it('仅列同名项不要求二次选择，也不加载未选的工具',async()=
 });
 
 it('按用途选择后能仅交付服务名称，目录之外的批准仍为空',async()=>{
-  offer('discover',{kind:'service',mode:'select'});
+  offer('discover',{kind:'service',mode:'observe'});
   offer('pick',{id:'service_1',format:'name'});
   const result=await chat('找一个合适的，给名称');
   expect(result.reply).toBe('日历');
@@ -1238,7 +1270,7 @@ it('选定外部清单项时，枚举中其他清单成员不能偷换所选对�
   const tool={...service.tools[0],inputSchema:{type:'object',properties:{where:{type:'string',enum:['南岸','北岸']}},required:['where']}};
   await saveService({...service,tools:[tool]});
   const prior={question:'排序',answer:{reply:'北岸、南岸',steps:['已查'],records:[],sources:[],displayOrder:['北岸','南岸']}};
-  offer('recall_previous',{item:2});offer('find_tools');offer('mcp_1',{where:'北岸'});
+  offer('recall_previous',{item:2});offer('discover',{mode:'plan'});offer('mcp_1',{where:'北岸'});
   offer('mcp_1',{where:'南岸'});mcp.mockResolvedValueOnce('周四');
   request.mockResolvedValueOnce('周四');
   const result=await runPersonalTask({...options,assets:await getExtensions(),auto:true,history:[prior]});
@@ -1247,7 +1279,7 @@ it('选定外部清单项时，枚举中其他清单成员不能偷换所选对�
   expect(mcp.mock.calls[0][2]).toEqual({where:'南岸'});
 });
 it('发现后只有经核准的技能元数据可用，载入前不泄露正文',async()=>{
-  offer('find_tools',{goals:['按指定方法整理']});
+  offer('discover',{mode:'plan',goals:['按指定方法整理']});
   offer('use_skill',{index:1});
   request.mockResolvedValueOnce('已按方法整理。');
   const result=await chat('核对资料');
@@ -1261,7 +1293,7 @@ it('发现后只有经核准的技能元数据可用，载入前不泄露正文'
   expect(mcp).not.toHaveBeenCalled();
 });
 it('外部目标没有声明私人来源时，已取得结果不能解锁个人检索',async()=>{
-  offer('find_tools',{goals:['证实资料']});offer('mcp_1');
+  offer('discover',{mode:'plan',goals:['证实资料']});offer('mcp_1');
   mcp.mockResolvedValueOnce('[]');
   request.mockResolvedValueOnce('未找到。');
   await chat('核对资料');
@@ -1272,7 +1304,7 @@ it('外部目标没有声明私人来源时，已取得结果不能解锁个人�
 
 it('核验未过的总结可以单独重做，保留缺口且不再查询',async()=>{
   await db.habits.add({name:'轮滑',sortOrder:1,createdAt:1,updatedAt:1});
-  offer('find_tools',{goals:['统计习惯','场地信息'],sources:['habits']});
+  offer('discover',{mode:'plan',goals:['统计习惯','场地信息'],sources:['habits']});
   offer('query_habits',{from:options.today,to:options.today,terms:['轮滑']});
   offer('mcp_1');mcp.mockRejectedValueOnce(new McpError('访问受限','auth'));
   request.mockResolvedValueOnce('轮滑 8 天。');
@@ -1287,7 +1319,7 @@ it('核验未过的总结可以单独重做，保留缺口且不再查询',async
   expect(JSON.stringify(request.mock.calls.at(-1))).not.toMatch(/tool_calls|use_skill/);
 });
 it('返回明确空数组和失败不同，模型中断仍按服务交付本次空结果',async()=>{
-  offer('find_tools');offer('mcp_1');
+  offer('discover',{mode:'plan'});offer('mcp_1');
   mcp.mockResolvedValueOnce('[]');
   request.mockRejectedValueOnce(new Error('超时'));
   const answer=await chat('核对资料');
@@ -1302,7 +1334,7 @@ it('用短数字成功查询后仅在本机交付原值，重试和回指都不�
   const service=(await getExtensions()).services[0];
   const tool={...service.tools[0],inputSchema:{type:'object',required:['zone'],properties:{zone:{type:'integer',enum:[53,62]}}}};
   await saveService({...service,tools:[tool]});
-  offer('find_tools',{sources:['diary']});
+  offer('discover',{mode:'plan',sources:['diary']});
   offer('query_life',{sources:['diary'],from:date,to:date,terms:[],mode:'browse'});
   offer('mcp_1',{zone:'@field1'});
   mcp.mockResolvedValueOnce('{"位置":"第53区","开放日":"周一"}');
@@ -1321,7 +1353,7 @@ it('用短数字成功查询后仅在本机交付原值，重试和回指都不�
 it('引用外部答复可核准其中已显示的确切字段，未展示字段、被拒绝的结果均隔离',async()=>{
   for(const allow of [true,false]){
     request.mockClear();options.confirm.mockClear();
-    offer('find_tools');offer('mcp_1');
+    offer('discover',{mode:'plan'});offer('mcp_1');
     mcp.mockResolvedValueOnce('{"名称":"雨后山林","其他":"内部草稿"}');
     if(allow)request.mockResolvedValueOnce('名称是《雨后山林》。');
     else options.confirm.mockResolvedValueOnce('yes').mockResolvedValueOnce('yes').mockResolvedValueOnce('no' as never);
@@ -1340,7 +1372,7 @@ it('首次估算少于实际依赖时，两条分支共享已核准的输入，�
   const services=(await getExtensions()).services;
   const props={type:'object',properties:{where:{type:'string'},when:{type:'string'}},additionalProperties:false};
   await saveService({...services[1],tools:[services[1].tools[0],{...services[1].tools[0],name:'combine',inputSchema:props}]});
-  offer('find_tools',{goals:['确认甲地的可用时段'],externalQueries:1});
+  offer('discover',{mode:'plan',goals:['确认甲地的可用时段'],externalQueries:1});
   offer('mcp_1',{where:'甲地'});offer('mcp_2',{where:'甲地'});offer('mcp_3',{where:'东区',when:'上午'});
   mcp.mockResolvedValueOnce('{"分区":"东区"}').mockResolvedValueOnce('{"时段":"上午"}').mockResolvedValueOnce('有空');
   request.mockResolvedValueOnce('有空。');
@@ -1357,7 +1389,7 @@ it('分批处理同一枚举字段可继续未完成的明确选项，不能替�
   await saveService({...service,tools:[tool]});
   for(const where of ['江湾','岭南']){
     request.mockClear();options.confirm.mockClear();mcp.mockClear();
-    offer('find_tools',{goals:['湖心、江湾的日期'],externalQueries:1});
+    offer('discover',{mode:'plan',goals:['湖心、江湾的日期'],externalQueries:1});
     offer('mcp_1',{where:'湖心'});offer('mcp_1',{where});
     mcp.mockResolvedValueOnce('{"日期":"周一"}').mockResolvedValueOnce('{"日期":"周四"}');
     request.mockResolvedValueOnce('湖心周一，江湾周四。');
@@ -1369,7 +1401,7 @@ it('分批处理同一枚举字段可继续未完成的明确选项，不能替�
 it('获取资料后再查看目录不能把查到的结果或空结果覆盖成未执行',async()=>{
   for(const value of ['{"日期":"周四"}','[]']){
     request.mockClear();mcp.mockClear();
-    offer('find_tools');offer('mcp_1');
+    offer('discover',{mode:'plan'});offer('mcp_1');
     mcp.mockResolvedValueOnce(value);
     offer('discover',{mode:'show',kind:'tool'});
     request.mockResolvedValueOnce(value==='[]'?'服务未返回条目。':'周四。');
@@ -1381,9 +1413,9 @@ it('获取资料后再查看目录不能把查到的结果或空结果覆盖成�
 });
 
 it('目录筛选和空的结构化列表同时交付，本机补充不伪造外部事实',async()=>{
-  offer('find_tools');offer('mcp_1');
+  offer('discover',{mode:'plan'});offer('mcp_1');
   mcp.mockResolvedValueOnce('{"可选时段":[],"合计":0}');
-  offer('discover',{kind:'service',mode:'select'});
+  offer('discover',{kind:'service',mode:'observe'});
   offer('pick',{id:'service_2',format:'name'});
   request.mockResolvedValueOnce('日历这次没有返回条目。');
   const answer=await chat('核对两个目标');
@@ -1396,7 +1428,7 @@ it('目录筛选和空的结构化列表同时交付，本机补充不伪造外�
 it('保留截断或含有未决字段的列表状态，不把带分页信息的空页断言成查无记录',async()=>{
   for(const data of [{items:[],count:2},{items:[],next:'B'},{items:[],error:'未完成'},{status:0}]){
     request.mockClear();
-    offer('find_tools');offer('mcp_1');mcp.mockResolvedValueOnce(JSON.stringify(data));
+    offer('discover',{mode:'plan'});offer('mcp_1');mcp.mockResolvedValueOnce(JSON.stringify(data));
     request.mockResolvedValueOnce('仅显示已返回内容。');
     await chat('确认结果');
     const last=JSON.parse((request.mock.calls[2][0].messages.at(-1) as {content:string}).content).observation;
@@ -1438,7 +1470,7 @@ it('在已选日期和长期资料并存时，独立检索长期资料越过日�
   }
 });
 it('按用途推荐服务是只读的目录操作，仅发送经核准的摘要，默认返回名称',async()=>{
-  offer('recommend',{kind:'service'});offer('pick',{id:'service_1'});
+  offer('discover',{mode:'observe',kind:'service'});offer('pick',{id:'service_1'});
   const result=await chat('给一个合适的来源');
   expect(result.reply).toBe('日历');
   expect(JSON.stringify(request.mock.calls[1])).not.toMatch(/inputSchema|example\.org|mcp_1/);
@@ -1446,7 +1478,7 @@ it('按用途推荐服务是只读的目录操作，仅发送经核准的摘要�
   expect(mcp).not.toHaveBeenCalled();
 });
 it('只核对执行条件时可据定义澄清，不能直接执行业务操作',async()=>{
-  offer('discover',{kind:'tool',mode:'inputs'});
+  offer('discover',{kind:'tool',mode:'observe'});
   offer('clarify',{question:'希望使用哪个地点？'});
   const result=await chat('还需要什么条件');
   expect(result.clarify).toBe(true);
@@ -1457,7 +1489,7 @@ it('只核对执行条件时可据定义澄清，不能直接执行业务操作'
   expect(options.confirm).toHaveBeenCalledOnce();
 });
 it('真实查询的入口没有只读展示开关，未选账单时也不引导模型读取关联账单',async()=>{
-  offer('find_tools',{sources:['diary']});request.mockResolvedValueOnce('请补充日期。');
+  offer('discover',{mode:'plan',sources:['diary']});request.mockResolvedValueOnce('请补充日期。');
   await chat('综合核对');
   const first=request.mock.calls[0][0].messages[0] as {content:string};
   const second=request.mock.calls[1][0].messages[0] as {content:string};
@@ -1475,7 +1507,7 @@ it.each([true,false])('先取得本机证据再揭示工具，补充代号仍须
   await saveService({...service,tools:[tool]});
   offer('open_records',{sources:['diary']});
   offer('query_life',{sources:['diary'],from:date,to:date,terms:[],mode:'browse'});
-  offer('find_tools');
+  offer('discover',{mode:'plan'});
   offer('mcp_1',{zone:'@field1'});
   mcp.mockResolvedValueOnce('下午');
   request.mockResolvedValueOnce('下午。');
@@ -1501,7 +1533,7 @@ it('按标点区分短摘录中的整数位置，不将引文边界混作被遮�
   const service=(await getExtensions()).services[0];
   const tool={...service.tools[0],inputSchema:{type:'object',required:['volume'],properties:{volume:{type:'integer',enum:[41,73,89]}}}};
   await saveService({...service,tools:[tool]});
-  offer('find_tools',{sources:['diary']});
+  offer('discover',{mode:'plan',sources:['diary']});
   offer('query_life',{sources:['diary'],from:date,to:date,terms:[],mode:'browse'});
   offer('mcp_1',{volume:'@field2'});
   mcp.mockResolvedValueOnce('保存完好');
@@ -1519,7 +1551,7 @@ it('跨来源任务的个人资料依据只用于本机核对，不能冒充原�
   const question='从日记中查日期，另查可预约的时段';
   for(const quote of ['从日记中查日期','另一项指令']){
     options.confirm.mockClear();request.mockClear();
-    offer('find_tools',{sources:['diary'],sourceQuote:quote});
+    offer('discover',{mode:'plan',sources:['diary'],sourceQuote:quote});
     offer('query_life',{mode:'browse',sources:['diary'],from:options.today,to:options.today,terms:[]});
     request.mockResolvedValueOnce('没有匹配项。');
     await chat(question);
@@ -1538,7 +1570,7 @@ it('模型可为单项用法示例提取原文实体，不推测未知参数或�
     properties:{series:{type:'string',maxLength:6},edition:{type:'integer',minimum:1,maximum:12}}}};
   await saveService({...service,tools:[tool]});
   for(const entity of ['新语丛书','猜测的书名','输入七个字以上的书名']){
-    offer('recommend',{kind:'tool'});offer('pick',{id:'mcp_1',format:'example',values:[entity,'7']});
+    offer('discover',{mode:'observe',kind:'tool'});offer('pick',{id:'mcp_1',format:'example',values:[entity,'7']});
     const result=await chat('演示查新语丛书第7版的库存，输入七个字以上的书名无效');
     if(entity==='新语丛书')expect(result.reply).toMatch(/取“新语丛书”.*取“7”/);
     else expect(result.reply).not.toContain(entity);
@@ -1553,7 +1585,7 @@ it('执行计划可以同时核对多页的候选，原始目录仍分页，拒�
   await saveService({...service,tools});
   for(const allow of [false,true]){
     mcp.mockClear();options.confirm.mockClear();request.mockClear();
-    offer('find_tools',{externalQueries:2});
+    offer('discover',{mode:'plan',externalQueries:2});
     if(allow){
       offer('mcp_1');offer('mcp_15');
       mcp.mockResolvedValue('全天');
@@ -1569,7 +1601,7 @@ it('执行计划可以同时核对多页的候选，原始目录仍分页，拒�
 });
 
 it('从核准的能力摘要中按模型选定顺序比较多项，不解锁业务动作',async()=>{
-  offer('discover',{kind:'tool',mode:'select'});
+  offer('discover',{kind:'tool',mode:'observe'});
   offer('pick',{id:'mcp_2',also:['mcp_1'],format:'detail'});
   const result=await chat('比较用途');
   expect(result.reply).toMatch(/日程[\s\S]*日历/);
@@ -1581,7 +1613,7 @@ it('从核准的能力摘要中按模型选定顺序比较多项，不解锁业�
 it('核对工具时同时说明所属服务的本机状态，选取不含未核准的地址、其他服务或凭据',async()=>{
   const assets=await getExtensions();
   await saveService({...assets.services[0],enabled:false});
-  offer('find_tools');request.mockResolvedValueOnce('看到本机配置。');
+  offer('discover',{mode:'plan'});request.mockResolvedValueOnce('看到本机配置。');
   await chat('核对可用来源');
   const reviews=options.confirm.mock.calls.map(c=>(c as unknown as [{kind:string;content:string}])[0]);
   const shown=JSON.parse(reviews.find(t=>t.kind==='catalog')!.content).summary;
@@ -1601,13 +1633,13 @@ it('同属性对象按展示顺序引用，禁止在非枚举字段换成另一�
   const assets=await getExtensions();
   for(const place of ['塔北','林西']){
     mcp.mockClear();options.confirm.mockClear();request.mockReset();
-    offer('find_tools',{externalQueries:2});
+    offer('discover',{mode:'plan',externalQueries:2});
     for(const label of ['林西','塔北'])offer('mcp_1',{level:'初级',place:label});
     mcp.mockResolvedValueOnce('乙场').mockResolvedValueOnce('甲场');
     request.mockResolvedValueOnce('1. 塔北（初级）甲场\n2. 林西（初级）乙场');
     const answer=await chat('按场次列出位置');
     expect(answer.displayOrder).toEqual(['塔北','林西']);
-    offer('recall_previous',{item:2});offer('find_tools');offer('mcp_1',{place,level:'初级'});
+    offer('recall_previous',{item:2});offer('discover',{mode:'plan'});offer('mcp_1',{place,level:'初级'});
     mcp.mockResolvedValueOnce('确认完成');request.mockResolvedValueOnce('已核对。');
     await runPersonalTask({...options,assets,auto:true,history:[{question:'两个位置',answer}]}).catch(e=>expect(e.kind).toBe('arguments'));
     expect(mcp).toHaveBeenCalledTimes(place==='塔北'?2:3);
@@ -1617,7 +1649,7 @@ it('同属性对象按展示顺序引用，禁止在非枚举字段换成另一�
   }
 });
 it('补读被拒时仍交付已经核准的独立结果，后续不再发模型请求',async()=>{
-  offer('find_tools',{sources:['diary']});
+  offer('discover',{mode:'plan',sources:['diary']});
   offer('mcp_1');mcp.mockResolvedValueOnce('{"位置":"海边广场"}');
   offer('query_life',{from:'all',to:options.today,sources:['diary'],mode:'browse',terms:[]});
   const answer=await runPersonalTask({...options,assets:await getExtensions(),auto:true,
@@ -1630,7 +1662,7 @@ it('补读被拒时仍交付已经核准的独立结果，后续不再发模型�
 });
 it('明确回指没有可验证行的列表先澄清，不能再访问服务',async()=>{
   const answer={steps:['已查'],records:[],sources:[],reply:'请在原界面选择'};
-  offer('recall_previous',{item:2});offer('find_tools');offer('mcp_1');request.mockResolvedValueOnce('无');
+  offer('recall_previous',{item:2});offer('discover',{mode:'plan'});offer('mcp_1');request.mockResolvedValueOnce('无');
   const result=await runPersonalTask({...options,auto:true,assets:await getExtensions(),history:[{question:'选择',answer}]});
   expect(mcp).not.toHaveBeenCalled();expect(result.clarify).toBe(true);
 });
@@ -1639,7 +1671,7 @@ it('字段来源构成真实依赖，限制计划外的组合参数，输出不�
   const services=(await getExtensions()).services;
   const inputSchema={type:'object',properties:{where:{type:'string'},other:{type:'string'}},additionalProperties:false};
   await saveService({...services[1],tools:[{...services[1].tools[0],inputSchema}]});
-  offer('find_tools',{externalQueries:1});offer('mcp_1',{where:'起点'});
+  offer('discover',{mode:'plan',externalQueries:1});offer('mcp_1',{where:'起点'});
   mcp.mockResolvedValueOnce('{"destination":"终点"}');
   offer('mcp_2',{where:'终点',other:'模型擅加的新目标'});
   const result=await chat('从起点查到下一站后再确认');
@@ -1648,12 +1680,12 @@ it('字段来源构成真实依赖，限制计划外的组合参数，输出不�
 });
 it('补查的成功回执替代同一请求的旧故障，下一次引用提供有效版本，禁止隐式读取',async()=>{
   const assets=await getExtensions();
-  offer('find_tools');offer('mcp_1',{where:'远地'});
+  offer('discover',{mode:'plan'});offer('mcp_1',{where:'远地'});
   mcp.mockRejectedValueOnce(new McpError('认证失败','auth'));
   request.mockResolvedValueOnce('服务失败');
   const failed=await chat('查看远地');
   const history=[{question:'查看远地',answer:failed}];
-  offer('recall_previous');offer('find_tools');offer('mcp_1',{where:'远地'});
+  offer('recall_previous');offer('discover',{mode:'plan'});offer('mcp_1',{where:'远地'});
   mcp.mockResolvedValueOnce('{"入口":"南门"}');request.mockResolvedValueOnce('南门');
   const success=await runPersonalTask({...options,question:'再试',auto:true,assets,history});
   offer('recall_previous',{turn:1});request.mockResolvedValueOnce('南门');
@@ -1664,7 +1696,7 @@ it('补查的成功回执替代同一请求的旧故障，下一次引用提供�
   expect(mcp).toHaveBeenCalledTimes(2);
 });
 it('结构化结果由本机按回执顺序排版，旧工具配置不能重新绑定',async()=>{
-  offer('find_tools',{externalQueries:2});offer('mcp_1',{where:'河西'});offer('mcp_1',{where:'岭南'});
+  offer('discover',{mode:'plan',externalQueries:2});offer('mcp_1',{where:'河西'});offer('mcp_1',{where:'岭南'});
   mcp.mockResolvedValueOnce('早上').mockResolvedValueOnce('晚上');
   request.mockResolvedValueOnce(JSON.stringify({items:[{ref:'E2',text:'岭南 晚上'},{ref:'E1',text:'河西 早上'}]}));
   const answer=await chat('把时间倒序列出');
@@ -1677,7 +1709,7 @@ it('结构化结果由本机按回执顺序排版，旧工具配置不能重新�
 
 
 it('完整数组结果也有独立身份，跨工具回指只能选到实际展示的对象',async()=>{
-  offer('find_tools');offer('mcp_1');
+  offer('discover',{mode:'plan'});offer('mcp_1');
   mcp.mockResolvedValueOnce(JSON.stringify({rows:[{name:'落星阁',tag:'室内'},{name:'东门台',tag:'室内'}]}));
   request.mockResolvedValueOnce('1. 东门台（室内）\n2. 落星阁（室内）');
   const answer=await chat('两项倒序');
@@ -1687,7 +1719,7 @@ it('完整数组结果也有独立身份，跨工具回指只能选到实际展�
   expect(JSON.parse((options.confirm.mock.calls.at(-1) as any)[0].content).focus).toBe('落星阁');
 });
 it('已核准的两个独立来源不被错误关联，列表交叉拼错回执时仅展示本机真值',async()=>{
-  offer('find_tools',{externalQueries:2});offer('mcp_1',{where:'南方'});offer('mcp_2',{where:'北方'});
+  offer('discover',{mode:'plan',externalQueries:2});offer('mcp_1',{where:'南方'});offer('mcp_2',{where:'北方'});
   mcp.mockResolvedValueOnce('{"结果":"清晨"}').mockResolvedValueOnce('{"结果":"夜晚"}');
   request.mockResolvedValueOnce('{"items":[{"ref":"E1","text":"南方 夜晚"},{"ref":"E2","text":"北方 清晨"}]}');
   const answer=await chat('逐项列出');
@@ -1700,11 +1732,11 @@ it('按定义记录待补字段并重新核准，用户改口后按最新条件�
   const s=(await getExtensions()).services[0];
   const inputSchema={type:'object',properties:{unit:{type:'string'},group:{type:'string'}},required:['unit','group']};
   await saveService({...s,tools:[{...s.tools[0],inputSchema}]});
-  offer('find_tools');offer('clarify',{tool:'mcp_1',known:{unit:'甲站'},question:'还缺哪个分组？'});
+  offer('discover',{mode:'plan'});offer('clarify',{tool:'mcp_1',known:{unit:'甲站'},question:'还缺哪个分组？'});
   const answer=await chat('看甲站');
   expect(answer.state?.pending).toEqual({tool:'mcp_1',known:{unit:'甲站'},missing:['group']});
   mcp.mockResolvedValueOnce('已开放');
-  offer('recall_previous');offer('find_tools');offer('mcp_1',{unit:'乙站',group:'松柏'});
+  offer('recall_previous');offer('discover',{mode:'plan'});offer('mcp_1',{unit:'乙站',group:'松柏'});
   request.mockResolvedValueOnce('开放。');
   const result=await runPersonalTask({...options,question:'改成乙站，分组松柏',assets:await getExtensions(),auto:true,history:[{question:'看甲站',answer}]});
   expect(result.state?.pending).toBeUndefined();
@@ -1728,7 +1760,7 @@ it('重试只补总结，失败到成功的状态和历史证据同步更新',as
 it('多目标交付核对回执覆盖和依赖，不能拿未知编号冒充完成',async()=>{
   for(const valid of [true,false]){
     request.mockClear();mcp.mockClear();
-    offer('find_tools',{goals:['找分区','找开场'],externalQueries:1});
+    offer('discover',{mode:'plan',goals:['找分区','找开场'],externalQueries:1});
     offer('mcp_1');offer('mcp_2',{where:'上层'});
     mcp.mockResolvedValueOnce('{"分区":"上层"}').mockResolvedValueOnce('{"开场":"上午"}');
     request.mockResolvedValueOnce(JSON.stringify({answer:valid?'上层，上午。':'假定全部完成。',evidence:[['E1'],[valid?'E2':'E9']]}));
@@ -1750,7 +1782,7 @@ it('计划中的待补条件只能来自实际定义，不能给已知字段添�
   const s=(await getExtensions()).services[0];
   const inputSchema={type:'object',properties:{category:{type:'string'},time:{type:'string'}},required:['category','time']};
   await saveService({...s,tools:[{...s.tools[0],inputSchema}]});
-  offer('find_tools');offer('clarify',{tool:'mcp_1',known:{category:'自造条件'},question:'几点？'});
+  offer('discover',{mode:'plan'});offer('clarify',{tool:'mcp_1',known:{category:'自造条件'},question:'几点？'});
   options.confirm.mockResolvedValueOnce('yes').mockResolvedValueOnce('no' as never);
   await expect(chat('还要我提供什么？')).rejects.toMatchObject({kind:'arguments'});
   expect(mcp).not.toHaveBeenCalled();
@@ -1758,12 +1790,12 @@ it('计划中的待补条件只能来自实际定义，不能给已知字段添�
 
 it('引用历史轮次时，回复只沿用已失效结果则由核准的版本对照交付，不重查、不绕过授权',async()=>{
   const assets=await getExtensions();
-  offer('find_tools',{externalQueries:2});offer('mcp_1',{where:'朝阳'});offer('mcp_2',{where:'向晚'});
+  offer('discover',{mode:'plan',externalQueries:2});offer('mcp_1',{where:'朝阳'});offer('mcp_2',{where:'向晚'});
   mcp.mockResolvedValueOnce('{"位置":"旧码头"}').mockRejectedValueOnce(new McpError('认证失败','auth'));
   request.mockResolvedValueOnce('甲在旧码头，乙暂未取得。');
   const first=await chat('核对两个位置');
   const history=[{question:'两个位置',answer:first}];
-  offer('recall_previous');offer('find_tools');offer('mcp_2',{where:'向晚'});
+  offer('recall_previous');offer('discover',{mode:'plan'});offer('mcp_2',{where:'向晚'});
   mcp.mockResolvedValueOnce('{"位置":"山脚下"}');request.mockResolvedValueOnce('乙在山脚下。');
   const second=await runPersonalTask({...options,question:'补齐',auto:true,assets,history});
   const follow=()=>runPersonalTask({...options,question:'取前面的结果',auto:true,assets,history:[...history,{question:'补齐',answer:second}]});
@@ -1784,7 +1816,7 @@ it('只有类型一致的结构化数字可建立前置回执依赖，不隐式�
   await saveService({...s,tools:[{...s.tools[0],inputSchema}]});
   for(const code of [876,875,'876']){
     request.mockReset();mcp.mockReset();
-    offer('find_tools',{externalQueries:1});offer('mcp_1');
+    offer('discover',{mode:'plan',externalQueries:1});offer('mcp_1');
     mcp.mockResolvedValueOnce('{"route":876}');
     offer('mcp_2',{code});mcp.mockResolvedValueOnce('通行');request.mockResolvedValueOnce('通行。');
     const answer=await chat('查到编号之后再核对状态');

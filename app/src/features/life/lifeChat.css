@@ -110,6 +110,7 @@
 @keyframes chat-breathe{50%{opacity:.3}}
 @media(prefers-reduced-motion:reduce){.is-chat-busy .life-chat-status:before{animation:none}}
 .chat-jump{position:absolute;bottom:calc(var(--chat-composer-height, 94px) + 12px);align-self:center;display:flex;align-items:center;justify-content:center;width:44px;height:44px;border:1px solid var(--border);background:var(--surface);border-radius:14px;padding:10px;color:var(--muted);box-shadow:var(--shadow)}
+.chat-task-answer+.chat-jump{position:static;flex:none;margin:2px 0 4px}
 .chat-streaming .chat-message-text:after{content:' ▍';color:var(--primary)}
 .chat-history .note{width:100%;margin:0 0 10px}
 .chat-history-row{display:block;text-align:left;width:100%;padding:14px 12px;margin:4px 0;border:0;border-radius:12px;background:transparent;color:var(--fg);font:inherit}

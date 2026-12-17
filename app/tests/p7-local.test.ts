@@ -142,7 +142,7 @@ async function run(reviews:ReviewRequest[],deny?:ReviewRequest['kind']){
 }
 it('缩小范围后服务或模型提议清空过滤条件，不得读出或发送同源无关标题',async()=>{
   await wish('竹篮要装34件');await wish('秘密礼物给合成同事');
-  offer('find_tools',{sources:['wish']});
+  offer('discover',{mode:'plan',sources:['wish']});
   offer('query_life',narrow);
   offer('query_life',{...narrow,mode:'browse',terms:[]});
   request.mockResolvedValueOnce('请核对结果。');
@@ -154,7 +154,7 @@ it('缩小范围后服务或模型提议清空过滤条件，不得读出或发�
 });
 it.each(['read','result','service',undefined] as const)('实际调用逐次经过独立审批，拒绝 %s 后不会泄露编号',async deny=>{
   await note('先展示了Q83，随后我领用N54。');
-  offer('find_tools',{sources:['diary']});
+  offer('discover',{mode:'plan',sources:['diary']});
   offer('query_life',plan);
   offer('mcp_1',{sample:'@code2'});
   request.mockResolvedValueOnce('资料齐全。');
@@ -184,7 +184,7 @@ it('相同工具内未选中的字段类型不能占用下次生成的代号，�
 });
 it('本机按核准数量和服务单位计算，服务与模型均不接收本机数值',async()=>{
   await wish('竹篮要装34件');
-  offer('find_tools',{sources:['wish']});
+  offer('discover',{mode:'plan',sources:['wish']});
   offer('query_life',narrow);
   offer('mcp_1',{sample:'public-stock'});
   service.mockResolvedValueOnce('{"每盒":8,"单位":"件"}');
@@ -228,7 +228,7 @@ it('已限主题后空泛主题或无效日期均不能产生放宽许可',async
 
 it('只重试总结和跨轮回看都不把已在本机解开的编号送给模型，也不重查服务',async()=>{
   await note('样本先比对Y62，自己核对B74。');
-  offer('find_tools',{sources:['diary']});
+  offer('discover',{mode:'plan',sources:['diary']});
   offer('query_life',plan);
   offer('mcp_1',{sample:'@code2'});
   service.mockResolvedValueOnce('{"标记":"Ｂ７４","状态":"已收录"}');

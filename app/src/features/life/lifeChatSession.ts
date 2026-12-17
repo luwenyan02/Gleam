@@ -250,7 +250,7 @@ export function startChatReply(
         if(user.unanswered&&!regenerate&&!memory&&!hasMaterial(user)&&!options.ledgerAnalysis&&!options.photos?.length&&
           !localOnly(question)&&!draft.aiExcluded)failedQuestion=user;
         return runPersonalTask({...agent,question,signal,destination,check,assets,history,memory:memory?.item.text,
-          onDelta:input.onDelta,onStep:input.onAgentStep});
+          manualMemory:memory?.automatic===false,onDelta:input.onDelta,onStep:input.onAgentStep});
       };
       const task=agent?await runAgent():undefined;
       failedQuestion=undefined;

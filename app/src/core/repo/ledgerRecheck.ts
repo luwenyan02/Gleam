@@ -1,7 +1,8 @@
 import { db } from '../db';
-import { formatFenCny } from '../money';
+import { trials, trialFor, type Trial } from './ledgerTrial';
+export {trialFor,trialSummary,trialReply} from './ledgerTrial';
 import type { LedgerPlan } from '../ledgerPlan';
-import { executeQueries, type ReviewLine, type RecheckOptions } from './ledgerExecutor';
+import { executeQueries, type ReviewLine } from './ledgerExecutor';
 import type { QueryReview, ReportBase } from './ledgerPlanner';
 import { assertLifeLedgerReviewFresh, lifeLedgerPeriods } from './lifeLedgerContextRepo';
 import { checkLookupHit,type LedgerLookupResult } from './ledgerLookup';
@@ -9,18 +10,10 @@ import { dayKey } from './entryRepo';
 
 export type TrialEdit =
   | { op:'inspect'|'reset' }
-  | { op:'exclude'|'restore';index:number;group?:number };
-interface Trial {
-  original:QueryReview;
-  rows:ReviewLine[][];
-  removed:Set<number>;
-  days:NonNullable<RecheckOptions['days']>;
-}
-
+  | { op:'exclude'|'restore';index:number;group?:number }
+  | { op:'exclude'|'restore';indices:number[];group?:number };
 // 编号始终对应未排除时的顺序。只保存在当前打开的结果上，不从聊天文本恢复任何 ID。
 const lookups=new WeakMap<QueryReview,LedgerLookupResult>();
-const trials=new WeakMap<QueryReview,Trial>();
-export const trialFor=(review:QueryReview)=>trials.get(review);
 // 指示词只解析到同一张卡片中刚刚打开过的原件。预加载、模型推断不能选中账单。
 const focused=new WeakMap<QueryReview,{id:number;at:number}>();
 export function focusTrialEntry(review:QueryReview,id:number,at=Date.now()){
@@ -89,12 +82,18 @@ export async function recheck(previous:QueryReview, edit:TrialEdit={op:'inspect'
       }
     }
     const removed=new Set(edit.op==='reset'?[]:earlier?.removed);
-    if('index' in edit){
+    if('index' in edit||'indices' in edit){
       const group=edit.group??(rows.length===1?0:-1);
-      const line=rows[group]?.[edit.index];
-      if(!line) throw new Error('请按原清单的组号和账单编号来选择');
-      if(edit.op==='exclude') removed.add(line.origin);
-      else removed.delete(line.origin);
+      const indices='index' in edit?[edit.index]:edit.indices;
+      if(!indices.length||new Set(indices).size!==indices.length||
+        !indices.every(i=>Number.isSafeInteger(i)&&rows[group]?.[i]))
+        throw new Error('请按原清单的组号和账单编号来选择');
+      // 先整批核对，再按原件一次重算。同一原单及其关联退款共用一个排除标记。
+      for(const i of indices){
+        const {origin}=rows[group][i];
+        if(edit.op==='exclude') removed.add(origin);
+        else removed.delete(origin);
+      }
     }
     const omit=rows.map(lines=>{
       const excluded=new Set<number>();
@@ -118,25 +117,6 @@ export async function originalEntry(review:QueryReview,group:number,index:number
   const row=fresh?.rows[group]?.[index];
   if(!row) throw new Error(stale);
   return row.id;
-}
-
-export function trialSummary(review:QueryReview,group:number){
-  const {summary:s,totalRows}=review.results[group], q=review.plans[group];
-  const parts:string[]=[];
-  if(q.types.includes('expense')) parts.push('净支出 '+formatFenCny(s.expenseFen));
-  if(q.types.includes('income')&&(!q.records||s.incomeFen)) parts.push('收入 '+formatFenCny(s.incomeFen));
-  if(q.types.includes('transfer')&&(!q.records||s.transferFen)) parts.push('转账 '+formatFenCny(s.transferFen));
-  if(s.loanCount) parts.push('借贷 '+formatFenCny(s.loanFen!));
-  if(s.refundCount) parts.push((q.types.includes('expense')?'已扣退款 ':'退款 ')+formatFenCny(s.refundFen));
-  if(s.reimbursementFen!=null) parts.push('报销到账 '+formatFenCny(s.reimbursementFen));
-  const summary=totalRows?parts.join('，'):'本组暂无计入的账单';
-  const days=s.recordDays;
-  const proof=trialFor(review)?.days[group];
-  if(!days) return summary;
-  const visits=proof?.visits?'，心愿体验 '+proof.visits+' 天，去重后 '+proof.distinct+' 天':'';
-  const months=proof?.months?'，分布在 '+proof.months+' 个月':'';
-  const caveat=proof?.distinct?'付款或提及不能单独证明参加。':'仅凭付款或提及，无法确认是否参加。';
-  return summary+'。打卡 '+days.habit+' 天'+visits+months+'，日记提及 '+days.diary+' 天。'+caveat;
 }
 
 /** 固定周期报表复用用户实际选定的起止日，不重新猜测提问的月份。 */

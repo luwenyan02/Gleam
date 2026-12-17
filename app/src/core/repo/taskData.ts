@@ -8,6 +8,7 @@ import type {Destination} from './readPlanner';
 import {readTaskLedger, type QueryReview} from './ledgerPlanner';
 import {readTaskLife,type LifeReview} from './lifePlanner';
 import {executeQueries} from './ledgerExecutor';
+import {trialFor} from './ledgerRecheck';
 import {isLifeResultCurrent,taskLifeProjection,type LifeSource} from './lifeEvidence';
 
 const sources:LifeSource[]=['diary','wish','memory','ledger'];
@@ -147,6 +148,7 @@ export async function readTaskData(name:string,input:object,q:LedgerRequest,dest
   const options=records?{raw,statistics:undefined}:ledgerInput(args);
   const {reply,queryResult:ledger}=await readTaskLedger({...q,...(records?{source:'records' as const}:{})},options.raw,destination,signal);
   const payload=ledgerProjection(ledger,options.statistics);
+  const snapshot=JSON.stringify(payload);
   const scope=payload.some(p=>'rows' in p)?' · 含逐笔明细':payload.some(p=>'clues' in p)?' · 含复核线索':'';
   const empty=ledger.results.flatMap((r,i)=>{
     if(r.summary.matched)return [];
@@ -155,7 +157,10 @@ export async function readTaskData(name:string,input:object,q:LedgerRequest,dest
   });
   const local=empty.length?[...empty,reply].join('\n'):reply;
   return {sourceIds:records?['ledger','diary','habits']:['ledger'],label:records?'活动与消费':'账单'+scope,local,ledger,payload,
-    verify:async current=>{if(JSON.stringify(await executeQueries(ledger.plans,current))!==JSON.stringify(ledger.results)) changed();}};
+    verify:async current=>{
+      if(JSON.stringify(await executeQueries(ledger.plans,current))!==JSON.stringify(ledger.results)||
+        JSON.stringify(payload)!==snapshot)changed();
+    }};
 }
 
 export function ledgerProjection(ledger:QueryReview,statistics?:ReadonlySet<string>){
@@ -182,7 +187,20 @@ export function ledgerProjection(ledger:QueryReview,statistics?:ReadonlySet<stri
     const limit=evidenceLimitMessage(group,mode);
     if(limit)return {summary:result.summary,omitted:limit};
     const preview=evidencePreview(group,mode);
-    if(mode==='detail')return {summary:result.summary,rows:JSON.parse(preview.bodies[0]).queries[0].rows};
+    if(mode==='detail'){
+      const rows=JSON.parse(preview.bodies[0]).queries[0].rows;
+      const retained=trialFor(ledger)?.rows[i].flatMap((r,j)=>r.excluded?[]:[j+1]);
+      // 仅扩充本轮的逐笔授权预览。保持原查账协议、摘要和去重线索的白名单不变。
+      result.rows.forEach(({netFen,reimburseStatus},index)=>{
+        if(retained){
+          rows[index].number=retained[index];
+          if(rows[index].refundFor!=null)rows[index].refundFor=retained[rows[index].refundFor-1];
+        }
+        if(netFen!==undefined)rows[index].netFen=netFen;
+        if(reimburseStatus)rows[index].reimburseStatus=reimburseStatus;
+      });
+      return {summary:result.summary,rows};
+    }
     return {summary:result.summary,clues:preview.bodies.flatMap(b=>JSON.parse(b).groups)};
   });
 }

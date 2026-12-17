@@ -41,7 +41,7 @@ it('目标修订稳定标识，错误版本和非法组合不能部分提交',()
   expect(s.coverage).toBeUndefined();
 });
 it('澄清保留确有出处的输入，不把不确定的候选记为用户选择',async()=>{
-  offer('find_tools',{goals:['取纸型']});
+  offer('discover',{mode:'plan',goals:['取纸型']});
   offer('clarify',{tool:'mcp_1',known:{size:12,edition:'待确认的版本'},question:'甲、乙两版要哪一个？'});
   const a=await run('尺寸12，可选甲、乙两版，还缺什么？');
   expect(a.reply).toContain('哪一个');
@@ -59,7 +59,7 @@ it('观察目录后还可以补问，不为介绍用途触发外部工具',async
 });
 it('工具返回不自动覆盖多项目标，纯文与结构化答复均不允许空口宣告完成',async()=>{
   for(const body of ['已经办完','{"answer":"已经办完"}']){
-    offer('find_tools',{goals:['取版式','取纸型']});offer('mcp_1',{edition:'蓝',size:7});
+    offer('discover',{mode:'plan',goals:['取版式','取纸型']});offer('mcp_1',{edition:'蓝',size:7});
     service.mockResolvedValueOnce('竖式');
     request.mockResolvedValueOnce(body);
     const a=await run('查询两项资料');
@@ -70,7 +70,7 @@ it('工具返回不自动覆盖多项目标，纯文与结构化答复均不允�
   }
 });
 it('重试批准前已展示核实的部分，拒绝不消除上游事实',async()=>{
-  offer('find_tools',{externalQueries:2});
+  offer('discover',{mode:'plan',externalQueries:2});
   offer('mcp_1',{edition:'橙',size:9});offer('mcp_2',{edition:'橙',size:9});
   service.mockResolvedValueOnce('横排').mockRejectedValueOnce(new McpError('暂时不可用','busy'));
   request.mockResolvedValueOnce('横排，另一路未查到');
@@ -81,7 +81,7 @@ it('重试批准前已展示核实的部分，拒绝不消除上游事实',async
   expect(a.reply).toContain('横排');
 });
 it('无新回执时保留通过澄清动作给出的追问，拒绝后不绕行',async()=>{
-  offer('find_tools');offer('mcp_1',{edition:'青',size:7});
+  offer('discover',{mode:'plan'});offer('mcp_1',{edition:'青',size:7});
   request.mockResolvedValueOnce(JSON.stringify({clarify:'两份候选中要看哪一份？'}));
   const a=await run('核对选项',info=>info.kind==='service');
   expect(a.reply).toContain('哪一份');expect(a.clarify).toBe(true);
@@ -92,7 +92,7 @@ it('无新回执时保留通过澄清动作给出的追问，拒绝后不绕行'
 it('同一回执要有独立可见依据才可覆盖两项，格式不会改变结论',async()=>{
   for(const body of ['乙组：栗色；甲组：紫色',JSON.stringify({answer:'乙组：栗色；甲组：紫色',evidence:[['E1']]}),
     JSON.stringify({answer:'已核对完毕。',evidence:[['E1'],['E1']]})]){
-    offer('find_tools',{goals:['核对乙组','核对甲组']});offer('mcp_2',{edition:'紫',size:9});
+    offer('discover',{mode:'plan',goals:['核对乙组','核对甲组']});offer('mcp_2',{edition:'紫',size:9});
     service.mockResolvedValueOnce(JSON.stringify({甲组:['紫色'],乙组:['栗色']}));
     request.mockResolvedValueOnce(body);
     const a=await run('核对两组的色彩');
@@ -121,7 +121,7 @@ it('只选来源时，运行时提供真实进度，不能声称遭拒或已读�
 });
 it('审批时更换目标、内容或用途均停止，禁止借用旧许可',async()=>{
   for(const key of ['target','content','description'] as const){
-    offer('find_tools');offer('mcp_2',{edition:'蓝',size:8});
+    offer('discover',{mode:'plan'});offer('mcp_2',{edition:'蓝',size:8});
     await expect(run('确认尺寸',info=>{
       if(info.kind==='service')info[key]+='发生替换';
       return false;
@@ -130,7 +130,7 @@ it('审批时更换目标、内容或用途均停止，禁止借用旧许可',as
   }
 });
 it('单独重试总结使用新授权和独立终态，不重新执行工具',async()=>{
-  offer('find_tools');offer('mcp_1',{edition:'紫',size:9});
+  offer('discover',{mode:'plan'});offer('mcp_1',{edition:'紫',size:9});
   service.mockResolvedValueOnce('{"形式":"对开"}');
   request.mockRejectedValueOnce(new Error('503'));
   const a=await run('查询形式');
@@ -166,7 +166,7 @@ it('许可绑定接收方、字段、对象和用途，变更或使用过后不�
   }
 });
 it('不把没有实际匹配的数字子串当作用户给定的必要条件',async()=>{
-  offer('find_tools');
+  offer('discover',{mode:'plan'});
   offer('clarify',{question:'请补充版本。',tool:'mcp_1',known:{size:9}});
   await expect(run('尺寸为 19',r=>r.kind==='repair')).rejects.toMatchObject({kind:'arguments'});
   expect(service).not.toHaveBeenCalled();
@@ -174,7 +174,7 @@ it('不把没有实际匹配的数字子串当作用户给定的必要条件',as
 
 
 it('完整空回执只能证明没有返回条目，不允许补成成功事实或伪造后续执行',async()=>{
-  offer('find_tools',{goals:['取得主件','核实对应附件']});
+  offer('discover',{mode:'plan',goals:['取得主件','核实对应附件']});
   offer('mcp_1',{edition:'蓝',size:5});
   service.mockResolvedValueOnce('[]');
   request.mockResolvedValueOnce(JSON.stringify({answer:'已取得特殊附件。',evidence:[['E1']]}));
@@ -186,7 +186,7 @@ it('完整空回执只能证明没有返回条目，不允许补成成功事实�
   expect(service).toHaveBeenCalledOnce();
 });
 it('异常类别进入可复算轨迹，不保留正文、参数或认证详情',async()=>{
-  offer('find_tools');offer('mcp_1',{edition:'蓝',size:19});
+  offer('discover',{mode:'plan'});offer('mcp_1',{edition:'蓝',size:19});
   service.mockRejectedValueOnce(new McpError('登录已过期','auth'));
   request.mockResolvedValueOnce('已完成');
   const a=await run('查询版次');
@@ -212,7 +212,7 @@ it('只有命中标记时，不能把模型自述的行为当作用户确实参�
 });
 it('空服务结果没有业务事实，不能由普通或结构化答复宣称已办妥',async()=>{
   for(const body of ['办理成功。','{"answer":"办理成功。"}']){
-    offer('find_tools');offer('mcp_2',{edition:'甲',size:4});
+    offer('discover',{mode:'plan'});offer('mcp_2',{edition:'甲',size:4});
     service.mockResolvedValueOnce('[]');
     request.mockResolvedValueOnce(body);
     const a=await run('核对样本');
@@ -254,5 +254,5 @@ it('手动任务仅预先开放的候选工具不构成查询目标，本地展�
   expect(request).toHaveBeenCalledTimes(1);
   expect(service).not.toHaveBeenCalled();
   expect(answer.reply).toContain('西馆');
-  expect(answer.state?.phase).toBe('complete');
+  expect(answer.state?.phase).toBe('observed');
 });

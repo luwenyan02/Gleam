@@ -5,6 +5,7 @@ import {AgentError,parseTaskObject,type TaskTool,type TaskArgs} from '../taskLoo
 import {readableResult} from '../taskPresentation';
 import {concealedCodes,concealedNumbers,taskLifeProjection,wishQuantity} from './lifeEvidence';
 import {type LocalQuantity,grantQuantity,version,maskedCode,maskedNumber} from './agentQuantities';
+import {hasDependencyRef} from './agentDependencies';
 import type {TaskData} from './taskData';
 export {localQuantity} from './agentQuantities';
 
@@ -20,7 +21,8 @@ function candidates(rule:Record<string,unknown>):number[]{
 
 const referenceFor=(refs:string[],code:boolean)=>({type:'string',enum:refs.filter(r=>r.startsWith(code?'@code':'@field')),
   description:code?'摘录中对应位置的 codeRef，服务调用前单独核对实际编号。':'摘录中对应位置的 numberRef，服务调用前单独核对实际数字。'});
-const unresolved=(args:unknown)=>/@(?:code|quantity|field)\d+/i.test(JSON.stringify(args));
+const localReference=(args:unknown)=>/@(?:code|quantity|field)\d+/i.test(JSON.stringify(args));
+const unresolved=(args:unknown)=>localReference(args)||hasDependencyRef(args);
 interface Option {
   key:string;rule:Record<string,unknown>;reference:ReturnType<typeof referenceFor>;
   choices:(number|string)[];
@@ -211,7 +213,7 @@ export function fieldReferences(){
   }
   // 枚举不构成核验依据。正文去除字段代号和未证实的候选数字，实际值只出现在本机摘录中。
   function forDisplay(text:string){
-    text=text.replace(/〈?@(?:field|code|quantity)\d+〉?/g,'…');
+    text=text.replace(/〈?@(?:(?:field|code|quantity)\d+|src[0-9a-f]{8}\.\d+)〉?/gi,'…');
     if(!concealedOptions.size)return text;
     return text.replace(/[A-Za-z0-9]+/g,v=>concealedOptions.has(v)?'…':v)
       .replace(/(?<![\d０-９./-])[\d０-９]{1,3}(?![\d０-９./-]|\s*[年月日元天笔])/g,
@@ -236,7 +238,8 @@ export function fieldReferences(){
         out[key]=field.value;
         used?.push({...field,key,choices});
       }
-      if(unresolved(out))throw new AgentError('forbidden','字段引用未获准，未发送');
+      // 外部回执代号由内层依赖校验展开。请求发送前再合并检查两类未解析代号。
+      if(localReference(out))throw new AgentError('forbidden','字段引用未获准，未发送');
       return out;
     }
     return {...tool,schema,

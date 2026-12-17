@@ -34,7 +34,7 @@ export interface Capability extends CapabilitySummary {
   service?:McpService; tool?:McpTool; skill?:PersonalSkill; example?:string; inputSchema?:Record<string,unknown>;
 }
 interface Discovery {
-  mode?:'show'|'select'|'plan'|'inputs'|'observe'; kind?:keyof typeof titles;
+  mode?:'show'|'plan'|'observe'; kind?:keyof typeof titles;
   kinds?:CapabilityKind[]; compare?:boolean; choose?:boolean; values?:unknown[];
   state?:'all'|'enabled'|'disabled'|'ready';
   query?:string; name?:string; service?:string; id?:string; page?:number;
@@ -56,9 +56,9 @@ export const discoverSchema={type:'function',function:{
   name:'discover',
   description:'查看本机能力与输入条件。show 在本机展示，observe 经核准返回摘要和覆盖情况供下一步选择。示例不会执行。',
   parameters:{type:'object',additionalProperties:false,
-    not:{required:['mode','values'],properties:{mode:{enum:['plan','inputs','select']}}},
+    not:{required:['mode','values'],properties:{mode:{enum:['plan']}}},
     properties:{
-    mode:{type:'string',enum:['show','select','plan','inputs','observe'],description:'show 展示用途、配置和示例。observe 查看摘要，不解锁。inputs 核对参数定义。select 按用途推荐。plan 为实际取数或使用技能选择候选，需另行授权。'},
+    mode:{type:'string',enum:['show','observe','plan'],description:'show 本机交付目录或示例。observe 核准摘要后选择。plan 申请候选工具定义和技能，执行另行核准。'},
     kind:{type:'string',enum:Object.keys(titles),description:'resource 个人数据来源，builtin 本机内置工具，proposal 草稿与提议，skill 个人技能，service MCP 服务，tool 外部工具，device 设备，search 联网。all 跨类别。'},
     kinds:{type:'array',minItems:1,maxItems:8,uniqueItems:true,items:{type:'string',enum:Object.keys(titles).filter(k=>k!=='all')},
       description:'跨类别比较时指定要覆盖的类别，代替 kind。'},
@@ -204,7 +204,9 @@ function present(items:Capability[],heading:string,info:Page & {coverage?:Covera
     others.forEach(append);
   }
   if(info.pages>1)lines.push('第 '+info.page+' / '+info.pages+' 页，每页最多 '+(info.pageSize??CATALOG_PAGE_SIZE)+' 项。');
-  lines.push('依据本机目录，未测试实时连接，未调用外部服务。');
+  const boundary='依据本机目录，未测试实时连接，未调用外部服务。';
+  if(context!==undefined&&items.length>1)lines.unshift(boundary);
+  else lines.push(boundary);
   return lines.join('\n');
 }
 
@@ -216,7 +218,8 @@ const named=(item:Capability,exact:string)=>normalized(item.name)===exact||
 /** 目录范围仅由结构化参数决定。原话仅在本机核对示例，摘要不含输入值。 */
 export function discover(catalog:readonly Capability[],args:unknown,exampleContext?:string,approved?:readonly string[]):CatalogPage {
   assertMcpArgs(discoverSchema.function.parameters,args);
-  const {mode:requested='show',state='all',query='',page=1,id,service,name,kinds,compare,choose,values}=args as Discovery;
+  const {mode:requested='show',state='all',query='',page:requestedPage,id,service,name,kinds,compare,choose,values}=args as Discovery;
+  const page=requestedPage??1;
   let {kind='all'}=args as Discovery;
   if(id && (!idPattern.test(id)&&!catalogLabel(id,64)||service) || service && !normalized(service))throw new Error('目录引用无效');
   if(kinds&&(kind!=='all'||id||service))throw new Error('请分别核对类别与指定条目');
@@ -258,7 +261,7 @@ export function discover(catalog:readonly Capability[],args:unknown,exampleConte
   const size=requested==='show'||requested==='observe'||local?CATALOG_PAGE_SIZE:PLAN_PAGE_SIZE;
   const info={page,total,pages:Math.max(1,Math.ceil(total/size)),...(size===CATALOG_PAGE_SIZE?{}:{pageSize:size})};
   const items=filtered.slice((page-1)*size,page*size);
-  const mode=requested!=='observe'&&(local||requested==='select'&&!items.length)?'show':requested;
+  const mode=requested!=='observe'&&local?'show':requested;
   const context=requested==='show'&&!values?exampleContext??'':undefined;
   const expected=kinds??(kind==='all'?[]:[kind]);
   const missingKinds=expected.filter(k=>!filtered.some(t=>t.kind===k));
@@ -294,7 +297,24 @@ export function discover(catalog:readonly Capability[],args:unknown,exampleConte
   if(kinds&&missingKinds.length)heading+='\n本次未匹配的类别有'+missingKinds.map(k=>titles[k]).join('、')+'。';
   if(values&&!check)heading+='\n请先指定一项可用工具，再核对条件。';
   if(requested==='observe'&&check)heading+='\n'+(check.proposed?'拟用条件符合定义，仍需核对原意。':check.valid?'已核对指定条件。':check.text);
-  if(kind==='all'&&!kinds&&mode==='show'&&!search&&!exact&&page===1&&!id&&state==='all'){
+  // 本机名册和按页核准的详情分开。仅名册可跨页，序号与实际列出的行一一对应。
+  let displayIds:string[]|undefined;
+  if(requested==='show'&&!unresolved&&!values&&!choose&&items.length>1&&
+    (total>size||items.some(t=>t.skill||t.service))){
+    const rows=requestedPage||kind==='all'?items:filtered.slice(0,3*CATALOG_PAGE_SIZE);
+    displayIds=rows.map(t=>t.id);
+    const list=rows.map((t,i)=>{
+      const sameName=items.some(c=>c!==t&&c.name===t.name);
+      const label=(t.serviceName&&!scope?t.serviceName+' · ':'')+t.name;
+      const status=sameName&&t.skill?t.status:t.status.split(' · ')[0];
+      const purpose=i<size&&(t.tool||sameName&&t.skill)?' · '+catalogLabel(t.description,20):'';
+      return (i+1)+'．'+label+'　'+status+purpose;
+    });
+    if(requestedPage&&info.pages>1)heading+=' 当前第 '+page+' 页。';
+    else if(rows.length<total)heading+=' 已列前 '+rows.length+' 项，余下从第 '+(rows.length/size+1)+' 页查看。';
+    heading+='\n'+list.join('\n')+'\n可按序号查看详情。';
+  }
+  if(kind==='all'&&!kinds&&mode==='show'&&!search&&!exact&&!requestedPage&&!id&&state==='all'){
     const overview=(Object.keys(titles) as (keyof typeof titles)[]).flatMap(part=>{
       const rows=catalog.filter(t=>t.kind===part);
       if(!rows.length)return [];
@@ -333,7 +353,7 @@ export function discover(catalog:readonly Capability[],args:unknown,exampleConte
       const alternative=shown.length===1?discover(catalog,{id:shown[0].id},context):undefined;
       const note=heading+'\n其他类别中有同名项目，请核对。';
       const text=alternative?note+'\n'+titles[shown[0].kind]+' · '+alternative.text:present(shown,note,info,context);
-      return {...result,mode:'show',text,displayIds:(alternative?.items??shown).map(t=>t.id)};
+      return {...result,mode:'show',text,displayIds:alternative?.displayIds??(alternative?.items??shown).map(t=>t.id)};
     }
   }
   // 未命中保留空集。仅在用户本机展示同类参考项，不进入选择、授权和待发送摘要。
@@ -345,7 +365,7 @@ export function discover(catalog:readonly Capability[],args:unknown,exampleConte
     const alternatives=similar.length?similar:pool;
     if(alternatives.length){
       const shown=alternatives.slice(0,CATALOG_PAGE_SIZE);
-      const note=similar.length?'以下是名称或说明相近的项目，请核对。':'可核对以下目录项。';
+      const note=similar.length?'以下是名称或说明相近的候选，未计入匹配。':'以下是同类参考，未计入匹配。';
       const text=present(shown,heading+'\n'+note+(shown.length<alternatives.length?'这里只列前 '+shown.length+' 项。':''),info,context);
       return {...result,text,displayIds:shown.map(t=>t.id)};
     }
@@ -369,8 +389,8 @@ export function discover(catalog:readonly Capability[],args:unknown,exampleConte
   const text=present(items,subject+heading,result,check&&mode==='show'?'':context,[],serviceMatches,check);
   if(mode==='show'&&!values&&kind==='service'&&total===1&&items.length&&(exact||search)){
     const owner=items[0];
-    const detail=discover(catalog,{id:owner.id},context);
-    if(detail.total)return {...result,text:detail.text,displayIds:detail.items.map(t=>t.id)};
+    const detail=discover(catalog,requestedPage?{id:owner.id,page}:{id:owner.id},context);
+    if(detail.total)return {...result,text:detail.text,displayIds:detail.displayIds??detail.items.map(t=>t.id)};
   }
-  return {...result,text};
+  return {...result,text,displayIds};
 }

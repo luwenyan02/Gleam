@@ -1,11 +1,11 @@
 import {resumeState} from './agentState';
-import {discover,type Capability} from '../agentCatalog';
 import {AgentError,type TaskTool} from '../taskLoop';
 import type {AgentOptions,ReviewRequest,TaskAnswer} from './taskAgent';
 import {ledgerProjection} from './taskData';
-import {recheck,trialFor,trialSummary} from './ledgerRecheck';
+import {recheck,trialFor,trialReply} from './ledgerRecheck';
 import {catalogLabel} from '../mcpCatalog';
 import {localOnly} from '../outbound';
+import {taskPreview} from '../taskPresentation';
 import {resources} from './agentRegistry';
 import {stripFieldRefs} from './agentFields';
 import {historicalFacts} from './agentHistoryCards';
@@ -27,14 +27,17 @@ type Confirm=(r:ReviewRequest,s:AbortSignal)=>Promise<boolean>;
 const invalid=():never=>{throw new AgentError('arguments','上次结果有多项或已失效，请重新选择范围');};
 
 const blocked=(turn:PriorTurn)=>turn.expired||turn.answer.usedOrigin||turn.answer.cancelled||localOnly(turn.question);
-const protectedTurn=({answer,private:hidden,historical}:PriorTurn)=>!!(hidden||historical||answer.localAppendix||
+const protectedTurn=({answer,private:hidden,historical,unanswered}:PriorTurn)=>!!(hidden||historical||unanswered||answer.localAppendix||
   answer.steps.length||answer.sources.length||answer.records.length||answer.references||answer.cited?.length||
-  answer.state?.pending||answer.catalog||answer.proposal||answer.skillDraft||answer.partial);
+  answer.state?.pending||answer.bindings?.length||answer.catalog||answer.proposal||answer.skillDraft||answer.partial);
 
 /** 只把当前相邻普通对话投影到上下文。敏感消息只提供可选引用，不自动发回正文。 */
-export function contextTools(history:NonNullable<AgentOptions['history']>,catalog:Capability[],snapshot:string,
-  confirm:Confirm,target:string,result:TaskAnswer){
+export function contextTools(history:NonNullable<AgentOptions['history']>,inspect:TaskTool['run']|undefined,snapshot:string,
+  confirm:Confirm,target:string,result:TaskAnswer,reviewAdjacent=false){
   const tools:TaskTool[]=[];
+  const checks:(()=>void)[]=[];
+  const quoted:TaskAnswer[]=[];
+  const checkHistory=()=>checks.forEach(check=>check());
   const disclosed:string[]=[];
   const candidates:Candidate[]=[];
   const historyFacts:ApprovedResult[]=[];
@@ -43,7 +46,7 @@ export function contextTools(history:NonNullable<AgentOptions['history']>,catalo
   let remaining=18000;
   for(const item of history.slice(-15).reverse()){
     const {answer,question}=item;
-    if(blocked(item)||protectedTurn(item))break;
+    if(reviewAdjacent||blocked(item)||protectedTurn(item))break;
     remaining-=question.length+answer.reply.length+160;
     if(remaining<0)break;
     if(answer.clarify&&clarifications.length*2===messages.length)clarifications.unshift({question,reply:answer.reply});
@@ -53,7 +56,7 @@ export function contextTools(history:NonNullable<AgentOptions['history']>,catalo
   if(clarifications.length)result.clarifications=clarifications.slice(-2);
   // 连续澄清只改变条件，不应遮住上一项需要核对的目标。普通聊天仍会隔断。
   const prior=history.at(-1-clarifications.length);
-  if(!prior||blocked(prior))return {tools,messages,external:false,canRecall:false,candidates,historyFacts};
+  if(!prior||blocked(prior))return {tools,messages,external:false,canRecall:false,candidates,historyFacts,checkHistory,quoted};
   const {answer}=prior;
   // 未核准前只给顺序和状态。跨来源逐次选择，每次都再次核准。
   const adjacent:PriorTurn[]=[];
@@ -63,18 +66,21 @@ export function contextTools(history:NonNullable<AgentOptions['history']>,catalo
       if(blocked(turn)||!protectedTurn(turn)&&!turn.answer.clarify)break;
       adjacent.unshift(turn);
     }
-  }
+  }else if(reviewAdjacent)adjacent.push(prior); // 手选记忆与普通对话分别核准，不隐式带入旧问答。
   let mergeable=0;
   for(const {answer:a} of [...adjacent].reverse()){
     if(!a.bindings?.length||a.records.length||a.cited?.length||a.showResults)break;
     mergeable++;
   }
-  const pending=prior.unanswered||answer.state?.phase==='waiting'||answer.clarify||
-    answer.catalog&&!answer.selection&&!answer.bindings?.length&&!answer.records.length&&!answer.partial;
-  const timeline=adjacent.map(({answer:a,historical,unanswered},i)=>(i+1)+(i===adjacent.length-1?'（刚才，默认） ':' ')+(
+  const pending=!!(prior.unanswered||answer.state?.phase==='waiting'||answer.clarify);
+  // 最近一次执行状态与最近一份依据分开标明。默认仍取上一轮，更早的依据需要选轮和确认。
+  const evidence=adjacent.map(({answer:a,historical,unanswered})=>!historical&&!unanswered&&
+    (a.state?a.state.outcomes.some(o=>o.ref&&(o.status==='received'||o.status==='empty')):a.records.length>0)).lastIndexOf(true);
+  const timeline=adjacent.map(({answer:a,historical,unanswered},i)=>(i+1)+(i===adjacent.length-1?'（刚才，默认） ':i===evidence?'（最近有依据） ':' ')+(
     unanswered?'未回答':historical?'历史文字':
     a.clarify?'等待补充':a.partial?'部分结果':a.proposal||a.skillDraft?'草稿':
-    a.records.length?'本机记录 '+a.records.length+' 组':a.sources.length?'有查询答复':a.selection||a.catalog?'能力目录':'对话')).join('，');
+    a.records.length?'本机记录 '+a.records.length+' 组':a.sources.length?'有查询答复':
+    a.state?.phase==='observed'&&a.catalog?'仅展示目录':a.catalog?'能力目录':'对话')).join('，');
   const recalled=new Map<PriorTurn,Set<number>>();
   let denied=false;
   function available(turn:PriorTurn,source=0){
@@ -88,16 +94,14 @@ export function contextTools(history:NonNullable<AgentOptions['history']>,catalo
   let reconcile:((text:string)=>string)|undefined;
   const selection=answer.selection;
   const ordinal={type:'integer',minimum:1};
-  if(selection&&!clarifications.length){
+  if(inspect&&selection?.ids.length&&!clarifications.length){
     tools.push({label:'核对上次目录',exclusive:true,
       schema:{type:'function',function:{name:'inspect_previous',description:'上一轮显示了本机目录。按当时展示顺序查看其中一项的用途和示例，序号从 1 开始。',
         parameters:{type:'object',properties:{index:ordinal},required:['index'],additionalProperties:false}}},
-      async run({index,...rest}){
+      async run({index,...rest},signal,retry){
         if(selection.snapshot!==snapshot)throw new AgentError('stale','上次目录已变化，请重新查看。');
         if(Object.keys(rest).length||typeof index!=='number'||!Number.isInteger(index)||!selection.ids[index-1])invalid();
-        const page=discover(catalog,{id:selection.ids[Number(index)-1]});
-        result.catalog=true;result.selection={ids:page.displayIds??page.items.map(c=>c.id),snapshot};
-        return {stop:page.text};
+        return inspect({id:selection.ids[Number(index)-1]},signal,retry);
       }});
   }
   // 只有展示过逐笔清单或正在试算才能按行调整。上轮汇总不能代替新分组或新查询。
@@ -106,17 +110,27 @@ export function contextTools(history:NonNullable<AgentOptions['history']>,catalo
     tools.push({label:'本机试算',exclusive:true,schema:{type:'function',function:{name:'trial',
       description:'仅对上次已显示的查账结果试算，序号均从 1 开始，不写入。多组时需明确组号。',
       parameters:{type:'object',additionalProperties:false,required:['op'],properties:{
-        op:{type:'string',enum:['inspect','exclude','restore','reset']},source:ordinal,group:ordinal,index:ordinal}}}},
-      async run({op,source,group,index,...rest},s){
+        op:{type:'string',enum:['inspect','exclude','restore','reset']},source:ordinal,group:ordinal,index:ordinal,
+        indices:{type:'array',minItems:1,maxItems:200,uniqueItems:true,items:ordinal,description:'同组多笔用原始行号列表，与 index 二选一。'}}}}},
+      async run({op,source,group,index,indices,...rest},s){
         if(Object.keys(rest).length||![source,group,index].every(x=>x===undefined||typeof x==='number'&&Number.isSafeInteger(x)&&x>=1))invalid();
         if(rows.length>1&&source===undefined)invalid();
         const row=rows[Number(source??1)-1];
         if(!row?.ledger) return invalid();
+        const g=group===undefined?(row.ledger.plans.length===1?0:-1):Number(group)-1;
+        const original=trialFor(row.ledger)?.original??row.ledger;
+        const projected=ledgerProjection(original)[g];
+        const selected=indices===undefined?(index===undefined?[]:[index]):indices;
+        if(indices!==undefined&&index!==undefined||!Array.isArray(selected)||selected.length>200)return invalid();
+        if(op==='exclude'||op==='restore'){
+          if(!selected.length||!projected||!('rows' in projected)||!Array.isArray(projected.rows)||
+            !selected.every(n=>Number.isSafeInteger(n)&&n>0&&projected.rows[n-1]?.number===n))invalid();
+        }else if(index!==undefined||indices!==undefined||group!==undefined)invalid();
         await row.verify(s);
         const edit=op==='inspect'||op==='reset'?{op} as const:
-          (op==='exclude'||op==='restore')&&index!=null?{op,index:Number(index)-1,group:group==null?undefined:Number(group)-1} as const:invalid();
+          op==='exclude'||op==='restore'?{op,indices:selected.map(n=>n-1),group:g} as const:invalid();
         const ledger=await recheck(row.ledger,edit,s);
-        const local=ledger.results.map((_,i)=>trialSummary(ledger,i)).join('\n');
+        const local=trialReply(ledger);
         result.records.push({...row,ledger,local,payload:ledgerProjection(ledger),verify:async signal=>{await recheck(ledger,{op:'inspect'},signal);}});
         result.steps.push('已在本机试算，原账未修改');
         return {stop:local};
@@ -163,8 +177,8 @@ export function contextTools(history:NonNullable<AgentOptions['history']>,catalo
         const references=scoped?[]:[...earlier,previous,...(turn==null?clarifications:[])];
         if(group!=null&&(item==null||typeof group!=='number'||!Number.isSafeInteger(group)||group<1))return invalid();
         if(item!==undefined&&(typeof item!=='number'||!Number.isSafeInteger(item)||item<1||source!=null||depth!==1))return invalid();
-        const collections:ObjectList[]=answer.objectLists?.slice()??localLists(answer.records,previous.reply,
-          answer.showResults?answer.sources.map(r=>r.text):[]);
+        const preview=taskPreview(answer);
+        const collections:ObjectList[]=answer.objectLists?.slice()??localLists(answer.records,previous.reply,preview?[preview]:[]);
         // 仅兼容本页旧版核对卡已经保存的显式次序，不从持久化的旧消息还原对象。
         if(!answer.objectLists&&answer.displayOrder?.length){
           collections.push({listRef:crypto.randomUUID(),local:false,revision:1,
@@ -178,6 +192,7 @@ export function contextTools(history:NonNullable<AgentOptions['history']>,catalo
         const choice=typeof item==='number'?selectObject(collections,item,group as number|undefined):undefined;
         if(item!==undefined&&!choice){
           result.clarify=true;
+          if(!group&&collections.length>1)return {stop:'有 '+collections.length+' 份清单，请说明第几组的第几项。'};
           return {stop:'无法唯一确定所选项目，请补充清单名和项目名称。'};
         }
         const focus=choice?.row.label;
@@ -188,7 +203,12 @@ export function contextTools(history:NonNullable<AgentOptions['history']>,catalo
         const periods=answer.showResults?[]:(scoped?cited:answer.records).flatMap(r=>r.period?[r.period]:
           r.ledger?.plans.map(({from,to})=>({from,to}))??[]);
         const visibleValues=scoped?undefined:answer.visibleValues?.filter(v=>previous.reply.includes(v));
-        const projections=()=>record||choice?[]:chosenTurns.flatMap(t=>t.historical?[]:historicalFacts(t.answer,adjacent.indexOf(t)+1));
+        // 单选只绑定这一项。未经本次完整引用、仅留文字或已经补查的旧轮次不能为新答复背书。
+        const reusable=()=>scoped||choice?[]:chosenTurns.filter(t=>{
+          const id=t.answer.state?.id;
+          return !t.historical&&!t.unanswered&&!(id&&adjacent.some(n=>n.answer.state?.replaces.includes(id)));
+        });
+        const projections=()=>reusable().flatMap(t=>historicalFacts(t.answer,adjacent.indexOf(t)+1));
         const facts=projections();
         const value={references,updated,pending:scoped?undefined:answer.state?.pending,
           historical:true,live:false,unanswered:chosen.unanswered,
@@ -197,12 +217,21 @@ export function contextTools(history:NonNullable<AgentOptions['history']>,catalo
           visibleValues:visibleValues?.length?visibleValues:undefined,
           periods:periods.length?periods:undefined,
           lists,sources:scoped?cited.map(r=>r.label):answer.sources.map(r=>r.label),external:!record&&!!answer.bindings?.length,
-          catalog:!scoped&&answer.selection?'已查看本机目录。使用实际服务仍需 find_tools。重新展示目录才用 discover。':undefined,
+          catalog:!scoped&&answer.selection?'已通过 discover 查看本机目录，未授权后续使用。':undefined,
           displayOrder:lists?.map(list=>list.map((name,i)=>({position:i+1,name}))),
           selectedItem:choice?{group,position:choice.row.displayIndex,name:choice.row.label,revision:choice.selected.revision}:undefined};
         const content=JSON.stringify(value);
-        const binding=()=>JSON.stringify([answer.objectLists,choice,answer.objectSnapshot,answer.state?.revision]);
+        const tracked=newer?[...chosenTurns,newer]:chosenTurns;
+        const owners=tracked.map(t=>t.answer);
+        const binding=()=>JSON.stringify([choice,...tracked.map(({answer:a,question})=>[
+          question,a.reply,a.localAppendix,a.objectLists,a.objectSnapshot,a.state?.revision,a.sources])]);
         const version=binding();
+        // 同一次同意仅对这些仍在本会话中的展示版本有效，包含多轮引用和后续更正。
+        const check=()=>{
+          if(tracked.some((t,i)=>blocked(t)||t.answer!==owners[i])||binding()!==version||
+            JSON.stringify(value)!==content||JSON.stringify(facts)!==JSON.stringify(projections()))
+            throw new AgentError('stale','引用资料已变化，请重新选择。');
+        };
         if(content.length>16000)return {stop:'上轮资料较多，请重新指定较小的查询范围。'};
         if(!await confirm({kind:'history',title:turn!=null?'引用第 '+turn+' 轮问答？':depth>1?'引用最近 '+depth+' 次对话？':'引用上一次对话？',target,content,
           description:'仅向模型发送以下历史信息。它不代表当前状态，重新查询或调用仍需单独核对。',accept:'引用一次',decline:'不引用'},s)){
@@ -212,13 +241,13 @@ export function contextTools(history:NonNullable<AgentOptions['history']>,catalo
         s.throwIfAborted();
         for(const r of cited)await r.verify(s);
         s.throwIfAborted();
-        if(chosenTurns.some(blocked)||binding()!==version||JSON.stringify(value)!==content||previous.reply!==visibleReply(answer)||
-          JSON.stringify(facts)!==JSON.stringify(projections()))
-          throw new AgentError('stale','引用资料已变化，请重新选择。');
+        check();
+        checks.push(check);
         for(const t of chosenTurns){
           const seen=recalled.get(t)??new Set<number>();
           seen.add(Number(source??0));recalled.set(t,seen);
         }
+        quoted.push(...reusable().flatMap(t=>visibleReply(t.answer)?[t.answer]:[]));
         historyFacts.push(...facts);
         if(!record)candidates.push(...objectCandidates(answer,collections));
         result.cited=[...new Set([...(result.cited??[]),...cited])];
@@ -232,7 +261,7 @@ export function contextTools(history:NonNullable<AgentOptions['history']>,catalo
         result.references=[...result.references??[],...references];
         if(!scoped&&result.state&&!result.state.parent)resumeState(result.state,current?.state??answer.state);
         const known=[...new Set(cited.flatMap(r=>r.sourceIds??[]))];
-        localScope=Array.isArray(sources)?sources:known.length?known:undefined;
+        localScope=Array.isArray(sources)?sources:known.length||reviewAdjacent?known:undefined;
         external=!!chosen.historical||!!answer.bindings?.length||!!answer.catalog&&!answer.records.length;
         if(!record&&(choice||collections.length===1)){
           const selected=choice?.selected??collections[0];
@@ -241,7 +270,7 @@ export function contextTools(history:NonNullable<AgentOptions['history']>,catalo
           if(!selected.local)result.objectSnapshot=snapshot;
           if(choice){
             selectedObject=choice;
-            if(selected.local)selectedSubject=focus;
+            if(selected.local)selectedSubject=cited.some(r=>r.subjects?.includes(choice.row.label))?focus:undefined;
             else externalFocus=focus;
           }
         }
@@ -257,7 +286,7 @@ export function contextTools(history:NonNullable<AgentOptions['history']>,catalo
         return {value:JSON.parse(content)};
       }});
   }
-  return {tools,messages,historyFacts,candidates,
+  return {tools,messages,historyFacts,candidates,checkHistory,quoted,
     get canRecall(){return !denied&&adjacent.some(t=>available(t)||t.answer.records.some((_,i)=>available(t,i+1)));},
     get external(){return external;},get selectedSubject(){return selectedSubject;},
     get reconcile(){return reconcile;},get selectedObject(){return selectedObject;},get externalFocus(){return externalFocus;},get localScope(){return localScope;},pending,timeline,disclosed};

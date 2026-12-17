@@ -116,9 +116,17 @@ export function coverGoals(state:TaskState,groups:unknown){
 }
 
 export function completeState(answer:TaskAnswer){
-  if(answer.state&&answer.partial&&!answer.clarify)
-    for(const t of answer.state.targets)if(t.status==='open')t.status='blocked';
-  if(answer.state)answer.state.phase=answer.cancelled?'cancelled':answer.clarify?'waiting':
-    answer.partial?'partial':'complete';
+  const state=answer.state;
+  if(!state)return answer;
+  // 目录展示只结束本轮，既不产生业务回执，也不凭规划笔记强制继续。
+  const open=state.targets.some(t=>t.status==='open'||t.status==='blocked');
+  const draft=answer.proposal||answer.skillDraft;
+  const display=answer.catalog&&!state.outcomes.length&&state.phase==='observed';
+  if(open&&!display&&(state.outcomes.length||answer.catalog)&&
+    !answer.clarify&&!answer.cancelled&&!draft)answer.partial=true;
+  if(answer.partial&&!answer.clarify)
+    for(const t of state.targets)if(t.status==='open')t.status='blocked';
+  state.phase=answer.cancelled?'cancelled':answer.clarify?'waiting':
+    answer.partial?'partial':display||draft&&answer.catalog&&open?'observed':'complete';
   return answer;
 }

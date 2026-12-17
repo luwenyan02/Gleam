@@ -34,6 +34,15 @@ it('概览中详情未覆盖工具时仍能看到一次实际用法，回指只�
   }
 });
 
+it('多项工具的名称与用途先于长详情，同页混合服务也能就近核对',()=>{
+  const list=catalog(Array.from({length:5},(_,i)=>tool(i)));
+  for(const filter of [{kind:'tool'},{query:'样本库'},{query:'样本库',page:1}]){
+    const view=discover(list,filter);
+    const beforeExample=view.text.split('样本值0')[0];
+    expect(beforeExample).toMatch(/item_4.*查阅第4组样本/);
+    expect(view.text).toContain('样本值0');
+  }
+});
 it('排除危险和不符合完整约束的枚举，缺少可验证值时保留占位符',()=>{
   const checked={...tool(0),inputSchema:{type:'object',properties:{
     area:{type:'string',enum:['https://private.invalid','甲','乙']},
@@ -105,15 +114,17 @@ it('数字必须整值匹配，排除约束不符或不安全的候选',()=>{
 
 it('按用途推荐只返回当页摘要，忽略示例原话，无候选时留在本机',()=>{
   const list=catalog([tool(0),optionsTool]);
-  const args={kind:'tool',mode:'select'};
+  const args={kind:'tool',mode:'observe'};
   const plan=discover(list,{kind:'tool',mode:'plan'});
   const page=discover(list,args,'南站点东区，2.5 个');
-  expect(page).toEqual({...plan,mode:'select'});
+  expect(page).toEqual(discover(list,args));
+  expect(page.items).toEqual(plan.items);
+  expect(page.summary.items).toEqual(plan.summary.items);
   expect(plan).toEqual(discover(list,{kind:'tool',mode:'plan'},'南站点东区，2.5 个'));
   expect(page.text+JSON.stringify(page.summary)).not.toMatch(/站点|样本值|私有|https|properties|example|2.5/);
   for(const filter of [{query:'不存在'},{page:2},{service:'未配置'}]){
     const miss=discover(list,{...args,...filter});
-    expect(miss.mode).toBe('show');
+    expect(miss.mode).toBe('observe');
     expect(miss.summary.items).toEqual([]);
   }
 });
@@ -170,7 +181,7 @@ it('唯一明确的短整数可与多项已声明的枚举在本机组成示例�
     expect(page.text).not.toMatch(/自定素材|取“18”|取“42”/);
     expect(page.summary).toEqual(discover(list,args).summary);
     expect(JSON.stringify(page.summary)).not.toContain('26');
-    for(const mode of ['plan','select'])expect(discover(list,{...args,mode},input)).toEqual(discover(list,{...args,mode}));
+    for(const mode of ['plan','observe'])expect(discover(list,{...args,mode},input)).toEqual(discover(list,{...args,mode}));
   }
 });
 

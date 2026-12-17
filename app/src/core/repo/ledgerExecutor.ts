@@ -272,6 +272,25 @@ function query(rows:LedgerItem[],q:LedgerPlan,names:Names,income:boolean,aliases
   const visible=events.slice(0,evidenceLimit);
   const paid=new Map<number,number>();
   visible.forEach((e,i)=>{if(kind(e)==='expense') paid.set(e.id,i);});
+  // 逐笔回执只使用本组可见的原单和关联退款。不按日期、商户或同额猜测关系。
+  const refunds=new Map<number,LedgerItem[]>();
+  const detail=q.analysis==='detail'&&visible.length===events.length;
+  const status=detail&&(q.types.includes('reimbursement')||q.where.some(f=>f.field==='reimburseStatus'));
+  if(detail)for(const e of visible){
+    if(!e.refundFlag||e.refundOfEntryId==null||!paid.has(e.refundOfEntryId))continue;
+    if(!refunds.has(e.refundOfEntryId))refunds.set(e.refundOfEntryId,[]);
+    refunds.get(e.refundOfEntryId)!.push(e);
+  }
+  function adjustment(e:LedgerItem,statusLabel:string){
+    if(!detail||kind(e)!=='expense')return;
+    const linked=refunds.get(e.id)??[];
+    const offset=!income&&e.reimburseStatus==='done'&&!!e.reimbursedAmount;
+    // 未选报销范围时，不用净额反推单笔报销。到账时间、账户及原件标识始终不附带。
+    if(!status&&offset)return;
+    const net=linked.length||offset?safe(summarizeLedgerEntries([e,...linked],
+      {reimburseMode:income?'income':'offset'}).expense):undefined;
+    return {netFen:net,reimburseStatus:status?statusLabel:undefined};
+  }
   // 活动复核图只画净支出，不把收入、借贷和转账的本金相加。
   const trial=review===true && q.records;
   const insights=trial
@@ -307,7 +326,7 @@ function query(rows:LedgerItem[],q:LedgerPlan,names:Names,income:boolean,aliases
       };
       const linkedTo=e.refundFlag && e.refundOfEntryId!=null ? paid.get(e.refundOfEntryId) : undefined;
       return {id:e.id,createdAt:e.createdAt,updatedAt:e.updatedAt,date:dayKey(e.occurredAt),amount:e.amount,clue,linkedTo,
-        kind:e.kind==='reimbursement'?'报销到账':typeName(e),
+        ...adjustment(e,info.reimburseStatus[1]),kind:e.kind==='reimbursement'?'报销到账':typeName(e),
         label:label.slice(0,60)};
     })};
 }
