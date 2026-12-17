@@ -1,0 +1,116 @@
+[
+  {
+    "id": "eval_life_01",
+    "category": "life_cross_source",
+    "title": "跨账单打卡日记按本地自然日去重",
+    "today": "2026-11-30",
+    "turns": [
+      {
+        "question": "十一月到底上了几次陶艺课？花了多少？",
+        "script": [
+          { "tool": "query_records", "args": { "from": "2026-11-01", "to": "2026-11-30", "terms": ["陶艺"] } },
+          { "reply": "有记录支持 2 个去重活动日（打卡 2 天、日记 1 天），关联净支出 240.00 元。" }
+        ],
+        "expect": { "status": "finished", "replyIncludes": ["240.00"], "observationIncludes": ["distinctActivityDays"], "unverifiedEmpty": true }
+      }
+    ]
+  },
+  {
+    "id": "eval_life_02",
+    "category": "life_cross_source",
+    "title": "习惯打卡返回有序列表与具体日期",
+    "today": "2026-11-30",
+    "turns": [
+      {
+        "question": "列出十一月所有习惯打卡。",
+        "script": [
+          { "tool": "query_habits", "args": { "from": "2026-11-01", "to": "2026-11-30", "terms": [], "order": "desc" } },
+          { "reply": "1. 晨跑 12 天；2. 手语练习 4 天；3. 陶艺练习 2 天。" }
+        ],
+        "expect": { "status": "finished", "replyIncludes": ["手语练习", "晨跑"], "unverifiedEmpty": true }
+      }
+    ]
+  },
+  {
+    "id": "eval_life_03",
+    "category": "life_cross_source",
+    "title": "仅检索日记并跳过 aiExcluded 私密条目",
+    "today": "2026-11-30",
+    "turns": [
+      {
+        "question": "看看日记里关于拉坯的记录。",
+        "script": [
+          { "tool": "query_life", "args": { "from": "2026-11-01", "to": "2026-11-30", "terms": ["拉坯"], "sources": ["diary"] } },
+          { "reply": "找到陶艺日记，记录了第一次拉坯。" }
+        ],
+        "expect": { "status": "finished", "observationExcludes": ["不可发送给模型的陶艺笔记"], "unverifiedEmpty": true }
+      }
+    ]
+  },
+  {
+    "id": "eval_life_04",
+    "category": "life_cross_source",
+    "title": "检索未完成心愿清单",
+    "today": "2026-11-30",
+    "turns": [
+      {
+        "question": "心愿清单里有哪些想去的地方？",
+        "script": [
+          { "tool": "query_life", "args": { "from": "all", "to": "2026-11-30", "terms": [], "mode": "browse", "sources": ["wish"] } },
+          { "reply": "心愿清单里有「去海边看日落」。" }
+        ],
+        "expect": { "status": "finished", "replyIncludes": ["海边看日落"], "unverifiedEmpty": true }
+      }
+    ]
+  },
+  {
+    "id": "eval_life_05",
+    "category": "life_cross_source",
+    "title": "query_life 传入 ledger 被 schema 拒绝并可恢复改调 query_ledger",
+    "today": "2026-11-30",
+    "turns": [
+      {
+        "question": "查十一月居家花费。",
+        "script": [
+          { "tool": "query_life", "args": { "from": "2026-11-01", "to": "2026-11-30", "terms": ["居家"], "sources": ["ledger"] } },
+          { "tool": "query_ledger", "args": { "queries": [{ "from": "2026-11-01", "to": "2026-11-30", "types": ["expense"], "where": [{ "field": "category", "op": "contains", "values": ["居家"] }] }] } },
+          { "reply": "居家净支出 239.55 元。" }
+        ],
+        "expect": { "status": "finished", "replyIncludes": ["239.55"], "unverifiedEmpty": true }
+      }
+    ]
+  },
+  {
+    "id": "eval_life_06",
+    "category": "life_cross_source",
+    "title": "无主题全时期非浏览生活查询触发 QueryPlanError 后纠错",
+    "today": "2026-11-30",
+    "turns": [
+      {
+        "question": "帮我搜一下所有日记。",
+        "script": [
+          { "tool": "query_life", "args": { "from": "all", "to": "2026-11-30", "terms": [], "sources": ["diary"] } },
+          { "tool": "query_life", "args": { "from": "all", "to": "2026-11-30", "terms": [], "mode": "browse", "sources": ["diary"] } },
+          { "reply": "共查到 1 篇可用日记。" }
+        ],
+        "expect": { "status": "finished", "replyIncludes": ["1 篇"], "unverifiedEmpty": true }
+      }
+    ]
+  },
+  {
+    "id": "eval_life_07",
+    "category": "life_cross_source",
+    "title": "生活检索返回为空时如实说明而不臆测",
+    "today": "2026-11-30",
+    "turns": [
+      {
+        "question": "日记里有写过滑雪吗？",
+        "script": [
+          { "tool": "query_life", "args": { "from": "all", "to": "2026-11-30", "terms": ["滑雪"], "sources": ["diary"] } },
+          { "reply": "当前日记中没有查到关于滑雪的记录。" }
+        ],
+        "expect": { "status": "finished", "replyIncludes": ["没有查到"], "unverifiedEmpty": true }
+      }
+    ]
+  }
+]

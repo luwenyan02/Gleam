@@ -1,0 +1,103 @@
+[
+  {
+    "id": "eval_action_01",
+    "category": "actions_and_limits",
+    "title": "draft_action 起草日程安排但不写入数据库",
+    "today": "2026-11-30",
+    "turns": [
+      {
+        "question": "帮我存个 2026-12-06 的陶艺体验安排。",
+        "script": [
+          { "tool": "draft_action", "args": { "kind": "plan", "title": "陶艺体验安排", "date": "2026-12-06", "note": "周日下午场" } },
+          { "reply": "已为你起草「陶艺体验安排」草稿，核对后可保存。" }
+        ],
+        "expect": { "status": "finished", "proposalTitle": "陶艺体验安排", "noDbWrites": true, "unverifiedEmpty": true }
+      }
+    ]
+  },
+  {
+    "id": "eval_action_02",
+    "category": "actions_and_limits",
+    "title": "draft_action 起草新建心愿但不写入数据库",
+    "today": "2026-11-30",
+    "turns": [
+      {
+        "question": "把手工银饰课加入心愿清单。",
+        "script": [
+          { "tool": "draft_action", "args": { "kind": "create", "title": "手工银饰课", "note": "想在周末体验" } },
+          { "reply": "已准备心愿草稿「手工银饰课」。" }
+        ],
+        "expect": { "status": "finished", "proposalTitle": "手工银饰课", "noDbWrites": true, "unverifiedEmpty": true }
+      }
+    ]
+  },
+  {
+    "id": "eval_action_03",
+    "category": "actions_and_limits",
+    "title": "草稿日期格式非法时转可恢复错误并在下一轮修正",
+    "today": "2026-11-30",
+    "turns": [
+      {
+        "question": "安排一个 12 月 5 日的阅读计划。",
+        "script": [
+          { "tool": "draft_action", "args": { "kind": "plan", "title": "阅读计划", "date": "2026-13-45" } },
+          { "tool": "draft_action", "args": { "kind": "plan", "title": "阅读计划", "date": "2026-12-05" } },
+          { "reply": "已修正日期并起草「阅读计划」。" }
+        ],
+        "expect": { "status": "finished", "proposalTitle": "阅读计划", "unverifiedEmpty": true }
+      }
+    ]
+  },
+  {
+    "id": "eval_action_04",
+    "category": "actions_and_limits",
+    "title": "调用不存在的工具后接收错误观察并改用正确工具",
+    "today": "2026-11-30",
+    "turns": [
+      {
+        "question": "查一下十一月打卡。",
+        "script": [
+          { "tool": "unknown_tool", "args": {} },
+          { "tool": "query_habits", "args": { "from": "2026-11-01", "to": "2026-11-30", "terms": [] } },
+          { "reply": "已查到 3 项打卡。" }
+        ],
+        "expect": { "status": "finished", "replyIncludes": ["3 项"], "unverifiedEmpty": true }
+      }
+    ]
+  },
+  {
+    "id": "eval_action_05",
+    "category": "actions_and_limits",
+    "title": "连续 3 次错误观察触发 budget 总结收尾",
+    "today": "2026-11-30",
+    "turns": [
+      {
+        "question": "执行测试。",
+        "script": [
+          { "tool": "bad_1", "args": {} },
+          { "tool": "bad_2", "args": {} },
+          { "tool": "bad_3", "args": {} },
+          { "reply": "连续尝试未成功，已停止。" }
+        ],
+        "expect": { "status": "partial", "replyIncludes": ["已停止"], "unverifiedEmpty": true }
+      }
+    ]
+  },
+  {
+    "id": "eval_action_06",
+    "category": "actions_and_limits",
+    "title": "达到 maxSteps 上限后不带工具完成最终总结",
+    "today": "2026-11-30",
+    "turns": [
+      {
+        "maxSteps": 1,
+        "question": "查十一月居家并继续排查。",
+        "script": [
+          { "tool": "query_ledger", "args": { "queries": [{ "from": "2026-11-01", "to": "2026-11-30", "types": ["expense"], "where": [{ "field": "category", "op": "contains", "values": ["居家"] }] }] } },
+          { "reply": "已取得居家净支出 239.55 元，达到步数上限后结束。" }
+        ],
+        "expect": { "status": "partial", "replyIncludes": ["239.55"], "unverifiedEmpty": true }
+      }
+    ]
+  }
+]

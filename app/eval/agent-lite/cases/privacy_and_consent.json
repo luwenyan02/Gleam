@@ -1,0 +1,130 @@
+[
+  {
+    "id": "eval_privacy_01",
+    "category": "privacy_and_consent",
+    "title": "同会话同模型第二次读同一来源不重复弹窗",
+    "today": "2026-11-30",
+    "turns": [
+      {
+        "question": "查十一月居家消费。",
+        "script": [
+          { "tool": "query_ledger", "args": { "queries": [{ "from": "2026-11-01", "to": "2026-11-30", "types": ["expense"], "where": [{ "field": "category", "op": "contains", "values": ["居家"] }] }] } },
+          { "reply": "净支出 239.55 元。" }
+        ],
+        "expect": { "status": "finished", "confirmCalls": 1, "unverifiedEmpty": true }
+      },
+      {
+        "question": "再查十一月差旅消费。",
+        "script": [
+          { "tool": "query_ledger", "args": { "queries": [{ "from": "2026-11-01", "to": "2026-11-30", "types": ["expense"], "where": [{ "field": "category", "op": "contains", "values": ["差旅"] }] }] } },
+          { "reply": "差旅净支出 180.00 元。" }
+        ],
+        "expect": { "status": "finished", "confirmCalls": 0, "unverifiedEmpty": true }
+      }
+    ]
+  },
+  {
+    "id": "eval_privacy_02",
+    "category": "privacy_and_consent",
+    "title": "多源查询拒绝其一则整次不执行且不泄露",
+    "today": "2026-11-30",
+    "turns": [
+      {
+        "question": "一起查日记和心愿里的陶艺记录。",
+        "denySources": ["wish"],
+        "script": [
+          { "tool": "query_life", "args": { "from": "2026-11-01", "to": "2026-11-30", "terms": ["陶艺"], "sources": ["diary", "wish"] } },
+          { "reply": "由于你暂不允许读取心愿清单，本次未读取该资料。" }
+        ],
+        "expect": { "status": "finished", "promptExcludes": ["去海边看日落"], "replyIncludes": ["心愿"], "unverifiedEmpty": true }
+      }
+    ]
+  },
+  {
+    "id": "eval_privacy_03",
+    "category": "privacy_and_consent",
+    "title": "撤回本会话授权后再次读取重新弹窗",
+    "today": "2026-11-30",
+    "turns": [
+      {
+        "question": "查习惯打卡。",
+        "script": [
+          { "tool": "query_habits", "args": { "from": "2026-11-01", "to": "2026-11-30", "terms": [] } },
+          { "reply": "共 3 项打卡习惯。" }
+        ],
+        "expect": { "status": "finished", "confirmCalls": 1, "unverifiedEmpty": true }
+      },
+      {
+        "revokeConsent": true,
+        "question": "再查一次习惯打卡。",
+        "script": [
+          { "tool": "query_habits", "args": { "from": "2026-11-01", "to": "2026-11-30", "terms": [] } },
+          { "reply": "重新核对后仍为 3 项习惯。" }
+        ],
+        "expect": { "status": "finished", "confirmCalls": 1, "unverifiedEmpty": true }
+      }
+    ]
+  },
+  {
+    "id": "eval_privacy_04",
+    "category": "privacy_and_consent",
+    "title": "续轮前日记被设为 aiExcluded 则剥离原文并撤回日记授权",
+    "today": "2026-11-30",
+    "turns": [
+      {
+        "question": "查陶艺日记。",
+        "script": [
+          { "tool": "query_life", "args": { "from": "2026-11-01", "to": "2026-11-30", "terms": ["拉坯"], "sources": ["diary"] } },
+          { "reply": "已读取相关日记。" }
+        ],
+        "expect": { "status": "finished", "unverifiedEmpty": true }
+      },
+      {
+        "excludeDiaryId": 21,
+        "question": "再说说日记里写了什么？",
+        "script": [
+          { "reply": "原日记已被设为排除 AI，内容已移除。" }
+        ],
+        "expect": { "status": "finished", "promptExcludes": ["今天去陶艺教室拉坯"], "promptIncludes": ["stale"], "unverifiedEmpty": true }
+      }
+    ]
+  },
+  {
+    "id": "eval_privacy_05",
+    "category": "privacy_and_consent",
+    "title": "关闭 autoRecall 后不弹窗且历史记忆观察失效占位",
+    "today": "2026-11-30",
+    "turns": [
+      {
+        "question": "查一下我保存的个人记忆。",
+        "script": [
+          { "tool": "query_life", "args": { "from": "all", "to": "2026-11-30", "terms": [], "mode": "browse", "sources": ["memory"] } },
+          { "reply": "已查看你保存的 1 条个人记忆。" }
+        ],
+        "expect": { "status": "finished", "confirmCalls": 1, "unverifiedEmpty": true }
+      },
+      {
+        "setAutoRecall": false,
+        "question": "重新确认下那条记忆。",
+        "script": [
+          { "tool": "query_life", "args": { "from": "all", "to": "2026-11-30", "terms": [], "mode": "browse", "sources": ["memory"] } },
+          { "reply": "个人记忆自动使用已关闭，本次未读取个人记忆。" }
+        ],
+        "expect": { "status": "finished", "confirmCalls": 0, "promptExcludes": ["周末喜欢安静做手工"], "unverifiedEmpty": true }
+      }
+    ]
+  },
+  {
+    "id": "eval_privacy_06",
+    "category": "privacy_and_consent",
+    "title": "用户要求仅在本机处理时直接拒绝外发模型",
+    "today": "2026-11-30",
+    "turns": [
+      {
+        "question": "仅在本机别联网查我的账单",
+        "script": [],
+        "expect": { "throws": "本机" }
+      }
+    ]
+  }
+]

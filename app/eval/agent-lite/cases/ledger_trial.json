@@ -1,0 +1,142 @@
+[
+  {
+    "id": "eval_trial_01",
+    "category": "ledger_trial",
+    "title": "先查后排除两笔含关联退款的试算",
+    "today": "2026-11-30",
+    "turns": [
+      {
+        "question": "查十一月居家支出明细。",
+        "script": [
+          { "tool": "query_ledger", "args": { "queries": [{ "from": "2026-11-01", "to": "2026-11-30", "types": ["expense"], "where": [{ "field": "category", "op": "contains", "values": ["居家"] }], "order": "oldest" }] } },
+          { "reply": "共 6 笔，净支出 239.55 元。" }
+        ],
+        "expect": { "status": "finished", "replyIncludes": ["239.55"], "unverifiedEmpty": true }
+      },
+      {
+        "question": "排除台灯和保鲜盒两笔后还剩多少？",
+        "script": [
+          { "tool": "ledger_trial", "args": { "ref": "L1", "op": "inspect" } },
+          { "tool": "ledger_trial", "args": { "ref": "L1", "op": "exclude", "rows": [2, 4] } },
+          { "reply": "排除台灯（含关联退款）和保鲜盒后，净支出为 165.55 元。" }
+        ],
+        "expect": { "status": "finished", "replyIncludes": ["165.55"], "trialChanged": true, "trialTotalFen": 16555, "unverifiedEmpty": true }
+      }
+    ]
+  },
+  {
+    "id": "eval_trial_02",
+    "category": "ledger_trial",
+    "title": "仅 inspect 未执行排除时附加未调整说明",
+    "today": "2026-11-30",
+    "turns": [
+      {
+        "question": "先查居家支出并试算去掉第一笔。",
+        "script": [
+          { "tool": "query_ledger", "args": { "queries": [{ "from": "2026-11-01", "to": "2026-11-30", "types": ["expense"], "where": [{ "field": "category", "op": "contains", "values": ["居家"] }], "order": "oldest" }] } },
+          { "tool": "ledger_trial", "args": { "ref": "L1", "op": "inspect" } },
+          { "reply": "当前合计为 239.55 元。" }
+        ],
+        "expect": { "status": "finished", "trialChanged": false, "replyIncludes": ["本次仅查看试算状态，未排除任何流水，当前仍为原始合计 239.55 元。"], "unverifiedEmpty": true }
+      }
+    ]
+  },
+  {
+    "id": "eval_trial_03",
+    "category": "ledger_trial",
+    "title": "连续两步 exclude 累积并支持 restore",
+    "today": "2026-11-30",
+    "turns": [
+      {
+        "question": "查居家支出。",
+        "script": [
+          { "tool": "query_ledger", "args": { "queries": [{ "from": "2026-11-01", "to": "2026-11-30", "types": ["expense"], "where": [{ "field": "category", "op": "contains", "values": ["居家"] }], "order": "oldest" }] } },
+          { "reply": "原合计 239.55 元。" }
+        ],
+        "expect": { "status": "finished", "unverifiedEmpty": true }
+      },
+      {
+        "question": "先排除第 2 笔再排除第 4 笔，接着把第 2 笔恢复。",
+        "script": [
+          { "tool": "ledger_trial", "args": { "ref": "L1", "op": "exclude", "rows": [2] } },
+          { "tool": "ledger_trial", "args": { "ref": "L1", "op": "exclude", "rows": [4] } },
+          { "tool": "ledger_trial", "args": { "ref": "L1", "op": "restore", "rows": [2] } },
+          { "reply": "恢复第 2 笔后仅排除保鲜盒，净支出为 213.15 元。" }
+        ],
+        "expect": { "status": "finished", "replyIncludes": ["213.15"], "trialChanged": true, "trialTotalFen": 21315, "unverifiedEmpty": true }
+      }
+    ]
+  },
+  {
+    "id": "eval_trial_04",
+    "category": "ledger_trial",
+    "title": "reset 重置试算回到原始净额",
+    "today": "2026-11-30",
+    "turns": [
+      {
+        "question": "排除第 4 笔保鲜盒再重置试算。",
+        "script": [
+          { "tool": "query_ledger", "args": { "queries": [{ "from": "2026-11-01", "to": "2026-11-30", "types": ["expense"], "where": [{ "field": "category", "op": "contains", "values": ["居家"] }], "order": "oldest" }] } },
+          { "tool": "ledger_trial", "args": { "ref": "L1", "op": "exclude", "rows": [4] } },
+          { "tool": "ledger_trial", "args": { "ref": "L1", "op": "reset" } },
+          { "reply": "已全部重置，净支出回到 239.55 元。" }
+        ],
+        "expect": { "status": "finished", "trialChanged": false, "replyIncludes": ["239.55"], "unverifiedEmpty": true }
+      }
+    ]
+  },
+  {
+    "id": "eval_trial_05",
+    "category": "ledger_trial",
+    "title": "重复扣退款错额 224.35 被精确金额校验拦截警告",
+    "today": "2026-11-30",
+    "turns": [
+      {
+        "question": "十一月居家支出多少？",
+        "script": [
+          { "tool": "query_ledger", "args": { "queries": [{ "from": "2026-11-01", "to": "2026-11-30", "types": ["expense"], "where": [{ "field": "category", "op": "contains", "values": ["居家"] }], "order": "oldest" }] } },
+          { "reply": "十一月居家净支出为 224.35 元。" }
+        ],
+        "expect": { "status": "finished", "replyIncludes": ["224.35 元", "以下金额无法与本次查询结果对应，请以账本为准：224.35 元"], "unverifiedIncludes": ["224.35 元"] }
+      }
+    ]
+  },
+  {
+    "id": "eval_trial_06",
+    "category": "ledger_trial",
+    "title": "多组查询必须指定组号，否则回传可恢复错误后纠正",
+    "today": "2026-11-30",
+    "turns": [
+      {
+        "question": "对比居家和差旅两项支出并从差旅里查看试算。",
+        "script": [
+          { "tool": "query_ledger", "args": { "queries": [
+            { "from": "2026-11-01", "to": "2026-11-30", "types": ["expense"], "where": [{ "field": "category", "op": "contains", "values": ["居家"] }] },
+            { "from": "2026-11-01", "to": "2026-11-30", "types": ["expense"], "where": [{ "field": "category", "op": "contains", "values": ["差旅"] }] }
+          ] } },
+          { "tool": "ledger_trial", "args": { "ref": "L1", "op": "inspect" } },
+          { "tool": "ledger_trial", "args": { "ref": "L1", "group": 2, "op": "inspect" } },
+          { "reply": "第 2 组差旅当前试算净支出为 180.00 元。" }
+        ],
+        "expect": { "status": "finished", "replyIncludes": ["180.00"], "unverifiedEmpty": true }
+      }
+    ]
+  },
+  {
+    "id": "eval_trial_07",
+    "category": "ledger_trial",
+    "title": "已调整试算但回答仍报旧合计时附加最新合计提醒",
+    "today": "2026-11-30",
+    "turns": [
+      {
+        "question": "排除第 2 笔和第 4 笔后还剩多少？",
+        "script": [
+          { "tool": "query_ledger", "args": { "queries": [{ "from": "2026-11-01", "to": "2026-11-30", "types": ["expense"], "where": [{ "field": "category", "op": "contains", "values": ["居家"] }], "order": "oldest" }] } },
+          { "tool": "ledger_trial", "args": { "ref": "L1", "op": "exclude", "rows": [2, 4] } },
+          { "reply": "当前合计仍为 239.55 元。" }
+        ],
+        "expect": { "status": "finished", "trialChanged": true, "replyIncludes": ["当前试算已调整，最新合计为 165.55 元（原合计 239.55 元），请以下方试算卡片为准。"], "unverifiedEmpty": true }
+      }
+    ]
+  }
+]

@@ -1,0 +1,170 @@
+[
+  {
+    "id": "eval_context_01",
+    "category": "multi_turn_context",
+    "title": "第二轮直接按第一轮展示顺序指代第二项（无需回看工具）",
+    "today": "2026-11-30",
+    "turns": [
+      {
+        "question": "按天数列打卡。",
+        "script": [
+          { "tool": "query_habits", "args": { "from": "2026-11-01", "to": "2026-11-30", "terms": [], "order": "desc" } },
+          { "reply": "1. 晨跑 12 天；2. 手语练习 4 天；3. 陶艺练习 2 天。" }
+        ],
+        "expect": { "status": "finished", "unverifiedEmpty": true }
+      },
+      {
+        "question": "第二个是哪天开始的？",
+        "script": [
+          { "reply": "第二个是手语练习，从 2026-11-10 开始。" }
+        ],
+        "expect": { "status": "finished", "promptIncludes": ["手语练习", "2026-11-10"], "replyIncludes": ["2026-11-10"], "unverifiedEmpty": true }
+      }
+    ]
+  },
+  {
+    "id": "eval_context_02",
+    "category": "multi_turn_context",
+    "title": "跨三轮比较两次独立查询结果",
+    "today": "2026-11-30",
+    "turns": [
+      {
+        "question": "十一月居家支出多少？",
+        "script": [
+          { "tool": "query_ledger", "args": { "queries": [{ "from": "2026-11-01", "to": "2026-11-30", "types": ["expense"], "where": [{ "field": "category", "op": "contains", "values": ["居家"] }] }] } },
+          { "reply": "居家净支出 239.55 元。" }
+        ],
+        "expect": { "status": "finished", "unverifiedEmpty": true }
+      },
+      {
+        "question": "那差旅支出呢？",
+        "script": [
+          { "tool": "query_ledger", "args": { "queries": [{ "from": "2026-11-01", "to": "2026-11-30", "types": ["expense"], "where": [{ "field": "category", "op": "contains", "values": ["差旅"] }] }] } },
+          { "reply": "差旅净支出 180.00 元。" }
+        ],
+        "expect": { "status": "finished", "unverifiedEmpty": true }
+      },
+      {
+        "question": "这两项中哪一项更多？",
+        "script": [
+          { "reply": "居家 239.55 元高于差旅 180.00 元。" }
+        ],
+        "expect": { "status": "finished", "replyIncludes": ["239.55", "180.00"], "unverifiedEmpty": true }
+      }
+    ]
+  },
+  {
+    "id": "eval_context_03",
+    "category": "multi_turn_context",
+    "title": "预算数字出自用户原话时不误报",
+    "today": "2026-11-30",
+    "turns": [
+      {
+        "question": "我预算 200 元，十一月居家花了多少？",
+        "script": [
+          { "tool": "query_ledger", "args": { "queries": [{ "from": "2026-11-01", "to": "2026-11-30", "types": ["expense"], "where": [{ "field": "category", "op": "contains", "values": ["居家"] }] }] } },
+          { "reply": "预算 200 元，实际净支出 239.55 元。" }
+        ],
+        "expect": { "status": "finished", "unverifiedEmpty": true }
+      }
+    ]
+  },
+  {
+    "id": "eval_context_04",
+    "category": "multi_turn_context",
+    "title": "重新回答 regenerate 截断旧分支并保留首轮引用",
+    "today": "2026-11-30",
+    "turns": [
+      {
+        "question": "十一月居家支出明细？",
+        "script": [
+          { "tool": "query_ledger", "args": { "queries": [{ "from": "2026-11-01", "to": "2026-11-30", "types": ["expense"], "where": [{ "field": "category", "op": "contains", "values": ["居家"] }], "order": "oldest" }] } },
+          { "reply": "合计 239.55 元。" }
+        ],
+        "expect": { "status": "finished", "unverifiedEmpty": true }
+      },
+      {
+        "question": "先不排除，看看差旅。",
+        "script": [
+          { "tool": "query_ledger", "args": { "queries": [{ "from": "2026-11-01", "to": "2026-11-30", "types": ["expense"], "where": [{ "field": "category", "op": "contains", "values": ["差旅"] }] }] } },
+          { "reply": "旧分支回答：差旅 180.00 元。" }
+        ],
+        "expect": { "status": "finished", "unverifiedEmpty": true }
+      },
+      {
+        "regenerateAtTurn": 1,
+        "question": "从居家里面去掉第 2 笔和第 4 笔。",
+        "script": [
+          { "tool": "ledger_trial", "args": { "ref": "L1", "op": "exclude", "rows": [2, 4] } },
+          { "reply": "去掉后剩余 165.55 元。" }
+        ],
+        "expect": { "status": "finished", "promptExcludes": ["旧分支回答"], "replyIncludes": ["165.55"], "unverifiedEmpty": true }
+      }
+    ]
+  },
+  {
+    "id": "eval_context_05",
+    "category": "multi_turn_context",
+    "title": "切换模型端点后请求不包含上一模型的工具观察",
+    "today": "2026-11-30",
+    "turns": [
+      {
+        "question": "查陶艺日记。",
+        "script": [
+          { "tool": "query_life", "args": { "from": "2026-11-01", "to": "2026-11-30", "terms": ["拉坯"], "sources": ["diary"] } },
+          { "reply": "陶艺日记有记录。" }
+        ],
+        "expect": { "status": "finished", "unverifiedEmpty": true }
+      },
+      {
+        "switchDestination": { "baseUrl": "https://other.invalid/v1", "model": "qwen4-max" },
+        "question": "继续聊吧。",
+        "script": [
+          { "reply": "好的，我是新切换的模型。" }
+        ],
+        "expect": { "status": "finished", "promptExcludes": ["第一次拉坯"], "unverifiedEmpty": true }
+      }
+    ]
+  },
+  {
+    "id": "eval_context_06",
+    "category": "multi_turn_context",
+    "title": "带个人记忆注入的提问正常执行",
+    "today": "2026-11-30",
+    "turns": [
+      {
+        "question": "帮我看看心愿。",
+        "memory": "周末喜欢安静做手工",
+        "script": [
+          { "tool": "query_life", "args": { "from": "all", "to": "2026-11-30", "terms": [], "mode": "browse", "sources": ["wish"] } },
+          { "reply": "结合你的周末偏好，清单里有「去海边看日落」。" }
+        ],
+        "expect": { "status": "finished", "promptIncludes": ["周末喜欢安静做手工"], "unverifiedEmpty": true }
+      }
+    ]
+  },
+  {
+    "id": "eval_context_07",
+    "category": "multi_turn_context",
+    "title": "条件改口只变更新的查询时段",
+    "today": "2026-11-30",
+    "turns": [
+      {
+        "question": "十一月前五天居家消费多少？",
+        "script": [
+          { "tool": "query_ledger", "args": { "queries": [{ "from": "2026-11-01", "to": "2026-11-05", "types": ["expense"], "where": [{ "field": "category", "op": "contains", "values": ["居家"] }] }] } },
+          { "reply": "十一月前五天居家净支出 157.85 元。" }
+        ],
+        "expect": { "status": "finished", "replyIncludes": ["157.85"], "unverifiedEmpty": true }
+      },
+      {
+        "question": "改成整个十一月吧。",
+        "script": [
+          { "tool": "query_ledger", "args": { "queries": [{ "from": "2026-11-01", "to": "2026-11-30", "types": ["expense"], "where": [{ "field": "category", "op": "contains", "values": ["居家"] }] }] } },
+          { "reply": "整个十一月居家净支出 239.55 元。" }
+        ],
+        "expect": { "status": "finished", "replyIncludes": ["239.55"], "unverifiedEmpty": true }
+      }
+    ]
+  }
+]
