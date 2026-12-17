@@ -11,7 +11,7 @@ import { bindFinanceInsights, financeInsightsHtml } from './financeInsightsView'
 import { focusTrialEntry, trialFor } from '../../core/repo/ledgerRecheck';
 import { bindTrial, trialList, trialHeadline } from './ledgerRecheckView';
 export { recheckLedgerTurn } from './ledgerRecheckView';
-import { queryEvidence } from './lifeChatSession';
+import { queryEvidence, taskEvidence } from './lifeChatSession';
 
 const fields={any:'关键词',category:'分类',merchant:'商家',account:'账户',tag:'标签',note:'备注',
   fromAccount:'转出账户',toAccount:'转入账户',loanKind:'借贷类型',reimburseStatus:'报销状态'};
@@ -178,16 +178,23 @@ function queryDetails(q:LedgerPlan,r:QueryResult,disabled:boolean){
 export function queryResultsHtml(message:LifeChatMessage,index:number,disabled:boolean,latest:boolean){
   const review=queryEvidence.get(message);
   if(!review) return '';
+  const liteTrials=taskEvidence.get(message)?.liteTrials;
   return review.results.map((r,i)=>{
     const q=review.plans[i],audit=review.audit?.[i];
     const trial=trialFor(review);
+    const liteTrial=liteTrials?.find(t=>t.group===i+1);
     const action=!trial && latest && i===review.results.length-1 && review.results.some(x=>x.totalRows>0) && !audit;
-    const title=trial?'本机试算'+(review.results.length>1?' · 第 '+(i+1)+' 组':''):review.results.length>1?'第 '+(i+1)+' 组':audit?'账单复核结果':q.records?'拾光记录':'本机查询';
+    const title=liteTrial?(liteTrial.changed?'本机试算 · 试算已调整':'本机试算 · 仅查看 · 未调整')+(review.results.length>1?' · 第 '+(i+1)+' 组':''):trial?'本机试算'+(review.results.length>1?' · 第 '+(i+1)+' 组':''):review.results.length>1?'第 '+(i+1)+' 组':audit?'账单复核结果':q.records?'拾光记录':'本机查询';
     const heading=trial || q.records&&!audit?title:title+' · '+r.totalRows+' 条记录';
-    return `<section class="life-ledger-result" data-query-results="${index}" data-query-group="${i}" ${audit?'data-query-audit':''}>
+    const cardAttr=liteTrial?`data-lite-trial-card="${liteTrial.changed?'adjusted':'inspected'}"`:'';
+    const badge=liteTrial?`<span class="lite-trial-badge">${liteTrial.changed?'试算已调整':'仅查看 · 未调整'}</span>`:'';
+    const liteTotals=liteTrial?`<small>当前试算净支出 ${formatFenCny(liteTrial.totalFen)}（原合计 ${formatFenCny(liteTrial.originalTotalFen)}）</small>`:'';
+    return `<section class="life-ledger-result" data-query-results="${index}" data-query-group="${i}" ${audit?'data-query-audit':''} ${cardAttr}>
       <div class="life-ledger-result-head"><strong>${heading}</strong>
+      ${badge}
       ${action?`<button class="chip" data-audit-previous ${disabled?'disabled':''}>复核匹配</button>`:''}</div>
       <small>${audit||trial?'仅作试算，原账单未改动':review.sentMode==='detail'?'本轮已授权逐笔分析':review.sentMode==='audit'?'本轮已授权发送匹配线索':'明细仅本机可见'}</small>
+      ${liteTotals}
       ${trial?`<div class="life-ledger-result-scope">${esc(scope(q))}</div>${trialHeadline(review,i)}
         ${financeInsightsHtml(r.insights,disabled)}${breakdown(q,r)}
         <div data-trial-list>${trialList(review,i,disabled)}</div>`:audit?auditGroups(r,audit,disabled):`<div class="life-ledger-result-scope">${esc(scope(q))}</div>

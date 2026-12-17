@@ -1,6 +1,8 @@
 import {localOnly} from '../../core/outbound';
 import {turnScope,scopes} from '../../core/agentTurn';
 import {taskEvidence} from './lifeChatSession';
+import {getGrantedLiteSources,resetLiteSession,revokeLiteSessionConsent} from '../../core/agentLite/runLiteTask';
+import {nativeToolEndpoint,restoreToolMode} from '../../core/aiChatOptions';
 import {receipt,referredLife,recheckHistory} from './taskHistory';
 import {browseCatalog,reviewTask,chooseOrigin,showDirections} from './taskPanel';
 import { openAssistantAction } from './assistantAction';
@@ -249,7 +251,20 @@ function renderChat(host: HTMLElement, launch: Launch): void {
   observer.observe(document.body, { childList: true, subtree: true });
   const subpage = host.closest('.subpage');
   subpage?.addEventListener(SUBPAGE_CLOSE_EVENT, dispose, { once: true });
-  const off = on('settings-changed', () => { void refreshRecipient(); void getSetting('life.aiEnabled').then(enabled => { if (!enabled) { controller?.abort(); voiceLayouts.cancel(); stopVoice?.(); } }); });
+  let lastLiteFlag: boolean | undefined;
+  void getSetting('life.agentLite').then(v => { lastLiteFlag = v; });
+  const off = on('settings-changed', () => {
+    void refreshRecipient();
+    void getSetting('life.aiEnabled').then(enabled => { if (!enabled) { controller?.abort(); voiceLayouts.cancel(); stopVoice?.(); } });
+    void getSetting('life.agentLite').then(enabled => {
+      if (disposed) return;
+      if (lastLiteFlag !== undefined && lastLiteFlag !== enabled && draft.messages.length > 0) {
+        status('智能体模式已切换，建议点击右上角「新聊天」以免新旧上下文混用。');
+      }
+      lastLiteFlag = enabled;
+      void refreshRecipient();
+    });
+  });
   const offSource = on('life-changed', () => { void refreshSource().catch(() => {}); });
 
   host.classList.add('life-chat-page');
@@ -269,6 +284,7 @@ function renderChat(host: HTMLElement, launch: Launch): void {
       <div class="life-chat-photos" id="life-chat-photos"></div>
       <input id="lchat-file" type="file" accept="image/jpeg,image/png,image/webp" multiple hidden>
       <button type="button" class="chat-memory-pick" data-chat-unpick hidden aria-label="取消本次指定的记忆"><span></span><b aria-hidden="true">×</b></button>
+      <button type="button" class="chat-memory-pick chat-lite-consent" data-lite-revoke-consent hidden aria-label="撤回本会话资料授权"><span></span><b aria-hidden="true">撤回</b></button>
       ${keepsake ? keepsakeComposer(keepsake) : ''}
       <button class="task-mode" data-task-mode hidden aria-label="取消指定任务"><span></span> ×</button><label class="sr-only" for="life-chat-input">和拾光说说</label><textarea id="life-chat-input" rows="1" maxlength="8000" placeholder="想说什么，都可以…"></textarea>
       <div class="chat-compose-tools"><button data-life-chat-photo aria-label="添加照片" title="添加照片">${chatIcon('photo')}<span>照片</span></button><button data-chat-voice aria-label="实时语音" title="实时语音">${chatIcon('voice')}<span>语音聊</span></button><button data-chat-memory aria-label="个人记忆" title="个人记忆">${chatIcon('idea')}<span>记忆</span></button><button data-chat-organize aria-label="整理成记录" title="整理成记录">${chatIcon('bookmark')}<span>整理</span></button><button data-chat-task aria-label="任务与技能" title="任务与技能">${chatIcon('spark')}<span>任务</span></button><button class="btn primary life-chat-send" data-life-chat-send aria-label="发送" title="发送">${chatIcon('send')}</button><button class="btn ghost life-chat-stop" data-life-chat-stop aria-label="停止" title="停止" hidden>${chatIcon('stop')}</button></div>
@@ -288,21 +304,51 @@ function renderChat(host: HTMLElement, launch: Launch): void {
   const turnModes=new WeakMap<LifeChatMessage,TaskMode>();
   let mode:TaskMode|undefined;
   const recipient=host.querySelector<HTMLElement>('[data-agent-dest]')!;
-  let address='',requestVersion=0;
+  const liteRevokeBtn=host.querySelector<HTMLButtonElement>('[data-lite-revoke-consent]')!;
+  let currentDestination: { baseUrl: string; model: string } | undefined;
+  const LITE_SOURCE_LABELS: Record<string, string> = {
+    ledger: '账单', diary: '日记', habits: '打卡', wish: '心愿', memory: '记忆',
+  };
+  function paintLiteConsent(){
+    if(disposed)return;
+    const granted=currentDestination?getGrantedLiteSources(sessionKey,currentDestination):[];
+    liteRevokeBtn.hidden=!granted.length;
+    if(granted.length){
+      liteRevokeBtn.querySelector('span')!.textContent='本会话已授权：'+granted.map(s=>LITE_SOURCE_LABELS[s]??s).join('、');
+    }
+  }
+  liteRevokeBtn.onclick=()=>{
+    revokeLiteSessionConsent(sessionKey);
+    paintLiteConsent();
+    showToast('已撤回本会话资料授权');
+  };
+  let address='',requestVersion=0,liteFallbackHint='';
   function paintRecipient(){
     const local=['local','trial','lookup'].includes(mode?.scope??'')||localOnly(input.value)||navigator.onLine===false;
-    const text=local?'仅在本机处理':address;
+    const text=local?'仅在本机处理':liteFallbackHint?address+' · 未核验原生工具（暂走旧模式）':address;
     recipient.textContent=text;
     recipient.title=text;
     recipient.hidden=!text;
+    paintLiteConsent();
   }
   async function refreshRecipient(){
     const version=++requestVersion;
-    const dest=await getLifeAiDestination().catch(()=>undefined);
+    const [dest,liteEnabled]=await Promise.all([
+      getLifeAiDestination().catch(()=>undefined),
+      getSetting('life.agentLite').catch(()=>false),
+    ]);
     if(disposed||version!==requestVersion)return;
+    currentDestination=dest;
     address='';
+    liteFallbackHint='';
     if(dest){
+      await restoreToolMode(dest);
+      if(disposed||version!==requestVersion)return;
       try{address=dest.model+' · '+new URL(dest.baseUrl).host;}catch{address='请检查 AI 接口地址';}
+      if(liteEnabled && !nativeToolEndpoint(dest.baseUrl,dest.model)){
+        liteFallbackHint='当前模型尚未核验原生工具协议，agent-lite 暂走旧模式，请点击右上角「AI 设置」核验。';
+        if(!sending)status(liteFallbackHint,true);
+      }
     }
     paintRecipient();
   }
@@ -994,9 +1040,10 @@ function renderChat(host: HTMLElement, launch: Launch): void {
       const text = task.running ? (task.agentStep || (streamedReply ? '正在回复…' : '拾光正在想…'))
         : task.saveFailed ? '回复暂存在本次运行中，请勿关闭应用；可重新打开重试保存。'
           : task.cancelled ? '已取消本次任务，消息仍保留在本机。'
-          : checkpoint?.status === 'stopped' ? '已停止，已收到的内容仍保留在本机。'
-            : checkpoint ? task.error instanceof Error ? task.error.message : '回复中断，可重试。' : '';
-      status(text, !task.running && needsAiConfig(task.error));
+            : checkpoint?.status === 'stopped' ? '已停止，已收到的内容仍保留在本机。'
+              : checkpoint ? task.error instanceof Error ? task.error.message : '回复中断，可重试。' : task.agentNotice || liteFallbackHint || '';
+      status(text, (!task.running && needsAiConfig(task.error)) || (!task.running && !checkpoint && !task.cancelled && !!(task.agentNotice || liteFallbackHint)));
+      paintLiteConsent();
       setBusy(task.running);
       if (task.running) {
         if (streamBubble?.classList.replace('chat-incomplete', 'chat-streaming')) streamBubble.setAttribute('aria-label', '正在回复');
@@ -1105,7 +1152,7 @@ function renderChat(host: HTMLElement, launch: Launch): void {
     finally { if (!disposed) setBusy(false); }
   })(); };
   header.querySelector<HTMLButtonElement>('[data-chat-history]')!.onclick = () => { void showHistory(); };
-  header.querySelector('[data-chat-start]')!.addEventListener('click', () => { void switchSession(`chat:session:${crypto.randomUUID()}`); });
+  header.querySelector('[data-chat-start]')!.addEventListener('click', () => { resetLiteSession(draft.key); void switchSession(`chat:session:${crypto.randomUUID()}`); });
   header.querySelector('[data-chat-settings]')!.addEventListener('click', openAiSettings);
   host.querySelector('[data-chat-organize]')!.addEventListener('click', () => { if (draft.summaryProposal) openSummary(); else void summarize(); });
   host.querySelector('[data-chat-config-error]')!.addEventListener('click', openAiSettings);

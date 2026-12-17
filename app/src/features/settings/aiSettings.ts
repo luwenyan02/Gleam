@@ -1,7 +1,7 @@
 import './settings.css';
 import { esc } from '../../core/esc';
 import { emit, on } from '../../core/store';
-import { getSetting } from '../../core/repo/settingsRepo';
+import { getSetting, setSetting } from '../../core/repo/settingsRepo';
 import { testAiConnection, listAiModels, verifyNativeTools } from '../../core/repo/aiRepo';
 import { nativeToolEndpoint, rememberToolMode, restoreToolMode, toolProbeEndpoint } from '../../core/aiChatOptions';
 import { AI_PROVIDERS, buildModelChoices, matchProviderId, modelPreset } from './providers';
@@ -65,7 +65,7 @@ async function refresh(): Promise<void> {
   if (token !== settingsRefreshToken || !el.isConnected) return;
   // [AI] AI 记账配置（OpenAI 兼容接口 + 自动入账阈值）
   const loaded = await Promise.all([
-    initializeAiProviderProfiles(), getSetting('ai.modelCatalogCache'), isAiRemembered(),
+    initializeAiProviderProfiles(), getSetting('ai.modelCatalogCache'), isAiRemembered(), getSetting('life.agentLite'),
   ]).catch(() => undefined);
   if (!loaded) {
     const saved = await isAiRemembered().catch(() => false);
@@ -75,7 +75,7 @@ async function refresh(): Promise<void> {
     syncVoiceConnectionTest(el);
     return;
   }
-  const [config, modelCache, remembered] = loaded;
+  const [config, modelCache, remembered, agentLite] = loaded;
   const { baseUrl: aiBase, model: aiModel, apiKey: aiKey, threshold: aiThreshold, providerId } = config;
   if (!el.isConnected) return;
 
@@ -147,6 +147,12 @@ async function refresh(): Promise<void> {
             <button class="chip" data-act="ai-test-tools">${nativeTools ? '重新核验' : '核验原生工具'}</button>
           </div>` : '<p class="settings-status">请先配置 HTTPS 地址和模型。</p>'}
       </details>
+      <label class="voice-key-source"><input type="checkbox" id="ai-agent-lite" aria-describedby="ai-agent-lite-note"${agentLite ? ' checked' : ''}>实验：精简本机智能体（agent-lite）</label>
+      <p class="settings-status" id="ai-agent-lite-note">${agentLite && !nativeTools
+        ? '已开启开关，但当前模型尚未核验原生工具协议，聊天暂沿用旧模式。请点击上方「核验原生工具」。'
+        : agentLite
+        ? '已启用。本会话内同一模型不重复授权读取本机资料；暂不接管个人技能与 MCP 服务。'
+        : '关闭时沿用原智能体路径。开启后使用线性记录与固定本机工具（需先核验原生工具协议）。'}</p>
     </section>
 
     ${voiceSettings}`;
@@ -301,6 +307,13 @@ export function initAiSettings(): void {
       el.addEventListener('change', (e) => {
         const t = e.target as HTMLInputElement;
         if (t.id === 'ai-remember') { rememberAi(el, t.checked); return; }
+        if (t.id === 'ai-agent-lite') {
+          void setSetting('life.agentLite', t.checked).then(() => {
+            emit('settings-changed', { key: 'life.agentLite' });
+            showToast(t.checked ? '已开启 agent-lite 实验模式' : '已关闭 agent-lite 实验模式');
+          });
+          return;
+        }
         if (handleVoiceSettingsChange(t)) return;
         if (handleAiKeyChange(t)) return;
         const value = t.value.trim();

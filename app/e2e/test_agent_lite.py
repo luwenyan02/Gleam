@@ -1,0 +1,346 @@
+"""agent-lite 浏览器全流程回归：试算排除/仅查看、错额提示、线性引用、多源拒签、aiExcluded 失效、重答截断、草稿撤销与未核验提示。"""
+import json
+import os
+from datetime import datetime, timezone
+from pathlib import Path
+from urllib.parse import urlsplit
+
+from playwright.sync_api import expect, sync_playwright
+
+from test_life_ai import open_life, read_rows
+
+URL = os.environ.get('GLEAM_E2E_URL', 'http://127.0.0.1:4617/')
+OUT = Path(__file__).parents[2] / '.tmp/tests/e2e/agent-lite'
+MODEL_URL = 'https://dashscope.aliyuncs.com/compatible-mode/v1/chat/completions'
+
+
+def tc(cid, name, args):
+    return {
+        'id': cid,
+        'type': 'function',
+        'function': {'name': name, 'arguments': json.dumps(args, ensure_ascii=False)},
+    }
+
+
+def seed_lite(page, theme='light'):
+    page.evaluate(
+        """async theme => {
+          document.documentElement.dataset.theme = theme;
+          sessionStorage.setItem('gleam-secret:ai.apiKey', 'synthetic-lite-key');
+          const db = await new Promise(resolve => {
+            const req = indexedDB.open('GleamDB');
+            req.onsuccess = () => resolve(req.result);
+          });
+          const tx = db.transaction(['settings', 'categories', 'entries', 'habits', 'habitChecks', 'lifeNotes'], 'readwrite');
+          const stamp = +new Date(2026, 10, 10, 12);
+          const set = (key, value) => tx.objectStore('settings').put({ key, value, updatedAt: stamp });
+          set('life.aiEnabled', true);
+          set('life.autoRecall', true);
+          set('life.agentLite', true);
+          set('ai.baseUrl', 'https://dashscope.aliyuncs.com/compatible-mode/v1');
+          set('ai.model', 'qwen4-max');
+          set('life.wishes', [{
+            id: crypto.randomUUID(), title: '保密心愿：海边灯塔', category: '想去', who: '', note: '私有心愿备注',
+            createdAt: stamp, updatedAt: stamp, planned: true, archived: false, bills: [], visits: [],
+          }]);
+          tx.objectStore('categories').put({ id: 9101, name: '居家', kind: 'expense', icon: 'home', sortOrder: 1 });
+          const addEntry = (id, day, amount, note, extra = {}) => tx.objectStore('entries').put({
+            id, type: 'expense', amount, categoryId: 9101, accountId: 1, note,
+            reimburseStatus: 'none', deletedAt: 0, createdAt: stamp, updatedAt: stamp,
+            occurredAt: +new Date(2026, 10, day, 12), ...extra,
+          });
+          addEntry(1251, 2, 11025, '收纳箱');
+          addEntry(1252, 4, 6280, '台灯');
+          addEntry(1253, 5, 1520, '台灯部分退款', { refundFlag: true, refundOfEntryId: 1252 });
+          addEntry(1255, 6, 2640, '保鲜盒');
+          addEntry(1257, 8, 2380, '防滑垫');
+          addEntry(1262, 10, 3150, '晾衣架');
+
+          tx.objectStore('habits').put({ id: 301, name: '晨跑', icon: 'run', color: '#4caf50', createdAt: stamp, updatedAt: stamp });
+          tx.objectStore('habits').put({ id: 302, name: '手语练习', icon: 'hand', color: '#ff9800', createdAt: stamp, updatedAt: stamp });
+          for (let d = 1; d <= 12; d++) {
+            tx.objectStore('habitChecks').put({ id: 700 + d, habitId: 301, day: `2026-11-${String(d).padStart(2, '0')}`, checkAt: stamp });
+          }
+          for (const d of [10, 12, 14, 16]) {
+            tx.objectStore('habitChecks').put({ id: 800 + d, habitId: 302, day: `2026-11-${String(d).padStart(2, '0')}`, checkAt: stamp });
+          }
+          tx.objectStore('lifeNotes').put({
+            id: 501, kind: 'diary', title: '陶艺记事', body: '拉坯记录：青瓷釉料A3。',
+            occurredAt: +new Date(2026, 10, 5, 20), createdAt: stamp, updatedAt: stamp, deletedAt: 0,
+          });
+          await new Promise((ok, fail) => { tx.oncomplete = ok; tx.onabort = () => fail(tx.error); });
+          db.close();
+        }""",
+        theme,
+    )
+
+
+def run(browser, width):
+    dark = width == 390
+    ctx = browser.new_context(
+        viewport={'width': width, 'height': 844},
+        color_scheme='dark' if dark else 'light',
+        timezone_id='Asia/Shanghai',
+        service_workers='block',
+        reduced_motion='reduce',
+        has_touch=width < 500,
+        is_mobile=width < 500,
+    )
+    page = ctx.new_page()
+    page.clock.set_fixed_time(datetime(2026, 11, 30, 6, tzinfo=timezone.utc))
+    page.set_default_timeout(9000)
+    errors, requests = [], []
+    page.on('pageerror', lambda e: errors.append(str(e)))
+
+    script = []
+
+    def push_script(items):
+        script.clear()
+        script.extend(items)
+
+    def intercept(route):
+        req = route.request
+        if urlsplit(req.url)[:2] == urlsplit(URL)[:2] and req.method == 'GET':
+            return route.continue_()
+        headers = {'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': '*'}
+        if req.method == 'OPTIONS':
+            return route.fulfill(status=204, headers=headers)
+        if req.method != 'POST' or '/chat/completions' not in req.url:
+            errors.append(f'非预期请求：{req.method} {req.url}')
+            return route.abort()
+        payload = req.post_data_json
+        requests.append({'url': req.url, 'payload': payload, 'raw': req.post_data})
+        assert '保密心愿' not in req.post_data
+        assert script, f'脚本响应耗尽，收到：{payload.get("messages", [])[-1:]}'
+        handler = script.pop(0)
+        msg = handler(payload) if callable(handler) else handler
+        reason = 'tool_calls' if 'tool_calls' in msg else 'stop'
+        route.fulfill(headers=headers, json={'choices': [{'message': msg, 'finish_reason': reason}]})
+
+    ctx.route('**/*', intercept)
+    open_life(page)
+    seed_lite(page, 'dark' if dark else 'light')
+
+    page.locator('[data-life-chat]').click()
+    chat = page.locator('#sp-life-chat')
+    sheet = page.locator('#sheet.open')
+    send_btn = chat.locator('[data-life-chat-send]')
+    input_box = chat.locator('#life-chat-input')
+
+    def send(text):
+        input_box.fill(text)
+        send_btn.click()
+
+    def approve_once(expected_title_frag):
+        expect(sheet).to_contain_text(expected_title_frag)
+        sheet.locator('[data-task-yes]').click()
+        expect(sheet).to_have_count(0)
+
+    def check_layout(tag):
+        page.wait_for_timeout(150)
+        assert page.evaluate('document.documentElement.scrollWidth <= innerWidth + 1'), (width, tag)
+        assert chat.locator('#life-chat-messages').evaluate('el => el.scrollWidth <= el.clientWidth + 1'), (width, tag)
+
+    # 1. 两轮试算排除（同会话不重复弹窗，inspect + exclude 卡片显示「试算已调整」）
+    push_script([
+        {'tool_calls': [tc('c1', 'query_ledger', {'queries': [{'from': '2026-11-01', 'to': '2026-11-30', 'types': ['expense'], 'where': [], 'order': 'oldest'}]})]},
+        {'content': '十一月居家共 6 笔记录，净支出 239.55 元。'},
+    ])
+    send('十一月居家花了多少？')
+    approve_once('账单')
+    expect(chat.locator('.life-chat-bubble.assistant').last).to_contain_text('239.55 元')
+    expect(chat.locator('[data-lite-revoke-consent]')).to_be_visible()
+    expect(chat.locator('[data-lite-revoke-consent]')).to_contain_text('账单')
+    check_layout('after-turn1')
+
+    entries_before = read_rows(page, 'entries')
+    push_script([
+        {'tool_calls': [tc('c2', 'ledger_trial', {'ref': 'L1', 'op': 'inspect'})]},
+        {'tool_calls': [tc('c3', 'ledger_trial', {'ref': 'L1', 'op': 'exclude', 'rows': [2, 4]})]},
+        {'content': '已排除第 2 笔和第 4 笔（含关联退款），剩余 165.55 元。'},
+    ])
+    send('去掉台灯和保鲜盒后剩多少？')
+    expect(chat.locator('.life-chat-bubble.assistant').last).to_contain_text('165.55 元')
+    card = chat.locator('[data-lite-trial-card="adjusted"]').last
+    expect(card).to_be_visible()
+    expect(card).to_contain_text('试算已调整')
+    expect(card).to_contain_text('¥165.55')
+    assert read_rows(page, 'entries') == entries_before
+    check_layout('trial-adjusted')
+
+    # 2. 新聊天 -> 仅 inspect 未排除（卡片标「仅查看 · 未调整」+ 末尾统一附提示）
+    chat.locator('[data-chat-start]').click()
+    expect(chat.locator('.chat-welcome')).to_be_visible()
+    expect(chat.locator('[data-lite-revoke-consent]')).to_be_hidden()
+    push_script([
+        {'tool_calls': [tc('c4', 'query_ledger', {'queries': [{'from': '2026-11-01', 'to': '2026-11-30', 'types': ['expense'], 'where': [], 'order': 'oldest'}]})]},
+        {'tool_calls': [tc('c5', 'ledger_trial', {'ref': 'L1', 'op': 'inspect'})]},
+        {'content': '当前合计 239.55 元。'},
+    ])
+    send('把台灯那笔排除试试')
+    approve_once('账单')
+    last_bubble = chat.locator('.life-chat-bubble.assistant').last
+    expect(last_bubble).to_contain_text('本次仅查看试算状态，未排除任何流水，当前仍为原始合计 239.55 元。')
+    expect(chat.locator('[data-lite-trial-card="inspected"]').last).to_contain_text('仅查看 · 未调整')
+
+    # 3. 重复扣退款错额 224.35 触发不可追溯警告
+    push_script([
+        {'content': '十一月净支出 224.35 元。'},
+    ])
+    send('那十一月净支出是多少？')
+    last_bubble = chat.locator('.life-chat-bubble.assistant').last
+    expect(last_bubble).to_contain_text('224.35 元')
+    expect(last_bubble).to_contain_text('以下金额无法与本次查询结果对应，请以账本为准：224.35 元')
+
+    # 4. 三轮顺序引用（无 recall_previous）+ 撤回授权
+    chat.locator('[data-chat-start]').click()
+    expect(chat.locator('.chat-welcome')).to_be_visible()
+    push_script([
+        {'tool_calls': [tc('h1', 'query_habits', {'from': '2026-11-01', 'to': '2026-11-30', 'terms': [], 'order': 'desc'})]},
+        {'content': '1. 晨跑 12 天；2. 手语练习 4 天。'},
+    ])
+    send('按天数列打卡')
+    approve_once('习惯打卡')
+    expect(chat.locator('.life-chat-bubble.assistant').last).to_contain_text('手语练习')
+
+    def check_followup_order(payload):
+        tool_names = [t['function']['name'] for t in payload.get('tools', [])]
+        assert 'recall_previous' not in tool_names
+        assert '手语练习' in json.dumps(payload['messages'], ensure_ascii=False)
+        return {'content': '第二个是手语练习，从 2026-11-10 开始。'}
+
+    push_script([check_followup_order])
+    send('第二个是哪天开始的？')
+    expect(chat.locator('.life-chat-bubble.assistant').last).to_contain_text('2026-11-10')
+
+    # 撤回本会话授权后再读习惯应重新弹窗
+    chat.locator('[data-lite-revoke-consent]').click()
+    expect(chat.locator('[data-lite-revoke-consent]')).to_be_hidden()
+    push_script([
+        {'tool_calls': [tc('h2', 'query_habits', {'from': '2026-11-01', 'to': '2026-11-30', 'terms': [], 'order': 'desc'})]},
+        {'content': '再次读取后：共 2 项习惯。'},
+    ])
+    send('再列一次打卡')
+    approve_once('习惯打卡')
+    expect(chat.locator('.life-chat-bubble.assistant').last).to_contain_text('共 2 项习惯')
+
+    # 5. 多源逐一拒绝：diary 同意、wish 拒绝 -> 整次不读 wish 且网络无心愿隐私
+    def check_wish_rejected(payload):
+        tool_msg = [m for m in payload['messages'] if m.get('role') == 'tool'][-1]['content']
+        assert 'wish' in tool_msg and '拒绝' in tool_msg
+        return {'content': '由于你拒绝读取心愿清单，本次未查阅心愿。'}
+
+    push_script([
+        {'tool_calls': [tc('l1', 'query_life', {'from': '2026-11-01', 'to': '2026-11-30', 'terms': ['陶艺'], 'sources': ['diary', 'wish']})]},
+        check_wish_rejected,
+    ])
+    send('查一下陶艺日记和心愿')
+    expect(sheet).to_contain_text('日记')
+    sheet.locator('[data-task-yes]').click()
+    expect(sheet).to_contain_text('心愿清单')
+    sheet.locator('[data-task-no]').click()
+    expect(sheet).to_have_count(0)
+    expect(chat.locator('.life-chat-bubble.assistant').last).to_contain_text('拒绝读取心愿')
+
+    # 6. 日记设为 aiExcluded 后续轮请求剥离原文
+    push_script([
+        {'tool_calls': [tc('d1', 'query_life', {'from': '2026-11-01', 'to': '2026-11-30', 'terms': ['拉坯'], 'sources': ['diary']})]},
+        {'content': '已记录陶艺拉坯信息（占位版本1）。'},
+    ])
+    send('看下陶艺日记')
+    expect(chat.locator('.life-chat-bubble.assistant').last).to_contain_text('占位版本1')
+
+    page.evaluate("""() => new Promise(ok => {
+      const req = indexedDB.open('GleamDB');
+      req.onsuccess = () => {
+        const db = req.result;
+        const tx = db.transaction('lifeNotes', 'readwrite');
+        const store = tx.objectStore('lifeNotes');
+        const g = store.get(501);
+        g.onsuccess = () => { store.put({ ...g.result, aiExcluded: true, updatedAt: Date.now() }); };
+        tx.oncomplete = () => { db.close(); ok(); };
+      };
+    })""")
+
+    def check_diary_stripped(payload):
+        body_text = json.dumps(payload['messages'], ensure_ascii=False)
+        assert '青瓷釉料A3' not in body_text
+        assert 'stale' in body_text
+        return {'content': '该日记已设为排除 AI，已不再发送原文。'}
+
+    push_script([check_diary_stripped])
+    send('刚才日记里的釉料编号是什么？')
+    expect(chat.locator('.life-chat-bubble.assistant').last).to_contain_text('排除 AI')
+
+    # 7. 重新回答截断
+    push_script([{'content': '重答后的清晰结论。'}])
+    chat.locator('[data-chat-regenerate]').click()
+    expect(chat.locator('.life-chat-bubble.assistant').last).to_contain_text('重答后的清晰结论')
+
+    def check_regenerated_history(payload):
+        body_text = json.dumps(payload['messages'], ensure_ascii=False)
+        assert '重答后的清晰结论' in body_text
+        assert '已不再发送原文' not in body_text
+        return {'content': '已基于重答继续。'}
+
+    push_script([check_regenerated_history])
+    send('基于新回答继续')
+    expect(chat.locator('.life-chat-bubble.assistant').last).to_contain_text('已基于重答继续')
+
+    # 8. draft_action 草稿、确认与撤销
+    push_script([
+        {'tool_calls': [tc('a1', 'draft_action', {'kind': 'plan', 'title': '周末陶瓷展', 'date': '2026-12-20', 'note': '下午场'})]},
+        {'content': '已为你起草周末陶瓷展的安排，请点击下方按钮核对后保存。'},
+    ])
+    send('帮我存个周末陶瓷展的安排')
+    expect(chat.locator('.life-chat-bubble.assistant').last).to_contain_text('起草周末陶瓷展')
+
+    def plans():
+        row = next((r for r in read_rows(page, 'settings') if r.get('key') == 'life.assistantPlans'), None)
+        return row['value'] if row else []
+
+    assert plans() == []
+    chat.locator('[data-task-plan]').last.click()
+    sheet.locator('[data-action-commit]').wait_for()
+    sheet.locator('[data-action-commit]').click()
+    sheet.locator('[data-action-undo]').wait_for()
+    assert len(plans()) == 1 and plans()[0]['title'] == '周末陶瓷展'
+    sheet.locator('[data-action-undo]').click()
+    expect(sheet).to_have_count(0)
+    assert plans() == []
+
+    # 9. 未核验原生工具模型在 AI 设置与聊天页均显示可见提示
+    chat.locator('[data-chat-settings]').click()
+    ai = page.locator('#sp-ai-settings')
+    expect(ai.locator('#ai-agent-lite')).to_be_checked()
+    ai.locator('#ai-model-pick').click()
+    page.locator('.picker-panel').get_by_text('自定义输入…').click()
+    ai.locator('#ai-model').fill('unverified-custom-model')
+    ai.locator('#ai-model').dispatch_event('change')
+    expect(ai.locator('#ai-agent-lite-note')).to_contain_text('尚未核验原生工具协议')
+    check_layout('settings-fallback-hint')
+    ai.locator('.sub-head [data-act="back"]').click()
+    expect(chat.locator('#life-chat-status')).to_contain_text('尚未核验原生工具协议')
+    check_layout('chat-fallback-hint')
+
+    if width == 390:
+        OUT.mkdir(parents=True, exist_ok=True)
+        page.screenshot(path=str(OUT / f'agent-lite-{width}.png'), animations='disabled')
+
+    assert not errors, errors
+    ctx.close()
+
+
+def main():
+    with sync_playwright() as pw:
+        browser = pw.chromium.launch()
+        try:
+            for width in (360, 390, 430, 1280):
+                run(browser, width)
+        finally:
+            browser.close()
+    print('agent-lite E2E 通过：360/390(暗色)/430/1280 四视口全绿')
+
+
+if __name__ == '__main__':
+    main()

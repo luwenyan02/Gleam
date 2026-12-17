@@ -1,4 +1,6 @@
 import {getLifeNote} from '../../core/repo/lifeRepo';
+import {runLiteTask} from '../../core/agentLite/runLiteTask';
+import {nativeToolEndpoint,restoreToolMode} from '../../core/aiChatOptions';
 import {runPersonalTask,type AgentOptions,type TaskAnswer} from '../../core/repo/taskAgent';
 import {getExtensions} from '../../core/repo/extensionRepo';
 import {isolated,canReviewText,newTurn,waitingForInput} from '../../core/agentTurn';
@@ -134,6 +136,7 @@ export interface ChatReply {
   saveFailed: boolean;
   captureFeedback?: string;
   agentStep?: string;
+  agentNotice?: string;
   cancelled?: boolean;
   ledgerReview?: LifeLedgerReview;
   done: Promise<void>;
@@ -245,10 +248,31 @@ export function startChatReply(
           }
           if(memory)await assertTurnFresh(memory);
         };
-        const assets=await getExtensions();
+        const [assets, liteEnabled] = await Promise.all([getExtensions(), getSetting('life.agentLite')]);
+        await restoreToolMode(destination);
         const user=draft.messages[messageIndex];
         if(user.unanswered&&!regenerate&&!memory&&!hasMaterial(user)&&!options.ledgerAnalysis&&!options.photos?.length&&
           !localOnly(question)&&!draft.aiExcluded)failedQuestion=user;
+        if (liteEnabled && !agent.skillId) {
+          if (nativeToolEndpoint(destination.baseUrl, destination.model)) {
+            return runLiteTask({
+              ...agent,
+              signal,
+              sessionKey: draft.key,
+              turnCursor: messageIndex,
+              regenerate,
+              question,
+              destination,
+              check,
+              memory: memory?.item.text,
+              onStep: input.onAgentStep,
+            });
+          }
+          const fallbackTask = await runPersonalTask({...agent,question,signal,destination,check,assets,history,memory:memory?.item.text,
+            manualMemory:memory?.automatic===false,onDelta:input.onDelta,onStep:input.onAgentStep});
+          fallbackTask.liteFallbackNotice = '当前模型尚未核验原生工具协议，本次暂沿用旧模式（可在「AI 配置 → 工具调用」核验）。';
+          return fallbackTask;
+        }
         return runPersonalTask({...agent,question,signal,destination,check,assets,history,memory:memory?.item.text,
           manualMemory:memory?.automatic===false,onDelta:input.onDelta,onStep:input.onAgentStep});
       };
@@ -301,6 +325,7 @@ export function startChatReply(
       if(task){
         taskEvidence.set(draft.messages.at(-1)!,task);
         owners.set(task,owner);
+        if(task.liteFallbackNotice) reply.agentNotice = task.liteFallbackNotice;
       }
       if (options.ledgerReview && options.expectedDestination) reportEvidence.set(draft.messages.at(-1)!,{
         review:options.ledgerReview,destination:{...options.expectedDestination},
