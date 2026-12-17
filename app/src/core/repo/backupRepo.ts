@@ -59,7 +59,9 @@ export function countDump(dump: TableDump): Record<string, number> {
  * 不修改入参 dump（settings 行浅拷贝后替换 value）。
  */
 export function sanitizeDumpForBackup(dump: TableDump): TableDump {
-  const settings = (dump.settings ?? []).map((row) => {
+  const settings = (dump.settings ?? [])
+    .filter((row) => (row as { key?: string })?.key !== 'life.agentLite')
+    .map((row) => {
     const r = row as { key: string; value: unknown };
     if (r.key === 'cloud.email.token' || r.key === 'cloud.email.authCode') return { ...r, value: '' };
     if (r.key === 'cloud.email') {
@@ -146,6 +148,8 @@ async function applyRestore(dump: Partial<TableDump>, onProgress?: (progress: Re
     await db.settings.put({ key: 'life.aiEnabled', value: false, updatedAt: now() });
     // 语音凭据只属于原生安全存储；不采用任何备份中夹带的明文 Key。
     await db.settings.delete('voice.bailian.apiKey');
+    // 实验智能体开关仅本机有效，不从外部备份包恢复。
+    if (!snapshotIncludesExtensions) await db.settings.delete('life.agentLite');
   });
   // 调用身份已在主库中解除。仅于事务提交后回收旧密钥，失败不冒充整库恢复失败。
   await Promise.allSettled(retired.map(service => forgetMcpKey(service)));

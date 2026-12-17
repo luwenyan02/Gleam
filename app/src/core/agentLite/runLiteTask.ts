@@ -1,0 +1,330 @@
+import type { ActionProposal } from '../actionProposal';
+import { nativeToolEndpoint, restoreToolMode } from '../aiChatOptions';
+import { isObject } from '../mcpSchema';
+import { assertModelSend } from '../outbound';
+import { requestToolTurn } from '../repo/aiRepo';
+import { recheck, trialReply } from '../repo/ledgerRecheck';
+import { guard, type Destination } from '../repo/readPlanner';
+import { getSetting } from '../repo/settingsRepo';
+import type { AgentOptions, TaskAnswer } from '../repo/taskAgent';
+import { AgentError, type ToolRequest } from '../taskLoop';
+import { createSessionConsent, type SessionConsent } from './consent';
+import { runLiteLoop, type LiteObservation, type LiteSource } from './loop';
+import { applyMoneyCheck } from './money';
+import { createToolsContext, createLiteTools, type LiteTrialSnapshot, type ToolsContext } from './tools';
+import { createLiteTranscript, type LiteTranscript, type ToolRecordMeta } from './transcript';
+
+const SYSTEM_PROMPT = [
+  '你是拾光，本地优先的个人记账与生活记录助手。本机提供查账、生活记录、打卡、试算和代办草稿工具。',
+  '账本口径：人民币以分核算；转账与借贷不算日常收支；支出按口径扣除关联退款；涉及试算调整后必须以最新 totalFen 为准。',
+  '缺少关键条件时可直接向用户提问；如果工具提示用户拒绝或未授权某项资料，请基于其余已获准内容或如实说明，不得编造数据。',
+].join('\n');
+
+const SOURCE_NAMES: Record<LiteSource, string> = {
+  ledger: '账单',
+  diary: '日记',
+  habits: '习惯打卡',
+  wish: '心愿清单',
+  memory: '个人记忆',
+};
+
+const TOOL_STEPS: Record<string, string> = {
+  query_ledger: '核对本机账单',
+  query_life: '检索本机生活记录',
+  query_habits: '统计习惯打卡',
+  query_records: '核对活动与消费记录',
+  ledger_trial: '执行本机试算',
+  draft_action: '起草代办事项',
+};
+
+interface LiteSessionState {
+  consent: SessionConsent;
+  transcript: LiteTranscript;
+  ledgerRefs: ToolsContext['ledgerRefs'];
+  refSeq: number;
+}
+
+const sessions = new Map<string, LiteSessionState>();
+
+function getOrCreateSession(sessionKey: string, destination: Destination): LiteSessionState {
+  let state = sessions.get(sessionKey);
+  if (!state) {
+    state = {
+      consent: createSessionConsent(destination),
+      transcript: createLiteTranscript(),
+      ledgerRefs: new Map(),
+      refSeq: 0,
+    };
+    sessions.set(sessionKey, state);
+  }
+  return state;
+}
+
+export function getGrantedLiteSources(sessionKey: string, destination: Destination): LiteSource[] {
+  const state = sessions.get(sessionKey);
+  return state ? state.consent.grantedList(destination) : [];
+}
+
+export function revokeLiteSessionConsent(sessionKey: string): void {
+  sessions.get(sessionKey)?.consent.revoke();
+}
+
+export function resetLiteSession(sessionKey: string): void {
+  sessions.delete(sessionKey);
+}
+
+export interface LiteTaskOptions extends Pick<
+  AgentOptions,
+  'question' | 'today' | 'destination' | 'signal' | 'stopSignal' | 'check' | 'onStep' | 'confirm' | 'memory'
+> {
+  sessionKey: string;
+  turnCursor?: number;
+  regenerate?: boolean;
+  autoRecall?: boolean;
+  maxSteps?: number;
+  timeoutMs?: number;
+  requestFn?: (destination: Destination, input: ToolRequest) => Promise<unknown>;
+}
+
+function summarizeObservation(tool: string, value: unknown): string {
+  if (!isObject(value)) return JSON.stringify({ compressed: true, tool });
+  if (tool === 'query_ledger' && Array.isArray(value.groups)) {
+    return JSON.stringify({
+      compressed: true,
+      tool,
+      ref: value.ref,
+      groups: value.groups.map((g) => (isObject(g) ? { group: g.group, summary: g.summary } : g)),
+    });
+  }
+  if (tool === 'ledger_trial') {
+    return JSON.stringify({
+      compressed: true,
+      tool,
+      ref: value.ref,
+      group: value.group,
+      changed: value.changed,
+      totalFen: value.totalFen,
+      originalTotalFen: value.originalTotalFen,
+    });
+  }
+  return JSON.stringify({ compressed: true, tool, note: '历史详细内容已压缩，如需查看明细可重新查询' });
+}
+
+export async function runLiteTask(opts: LiteTaskOptions): Promise<TaskAnswer> {
+  assertModelSend(opts.question);
+  await restoreToolMode(opts.destination);
+  if (!nativeToolEndpoint(opts.destination.baseUrl, opts.destination.model)) {
+    throw new AgentError('protocol', '当前模型未核验原生工具协议，暂不可使用精简模式');
+  }
+
+  const session = getOrCreateSession(opts.sessionKey, opts.destination);
+  const turnCursor = opts.turnCursor ?? 0;
+  if (opts.regenerate) {
+    session.transcript.truncateFromTurn(turnCursor);
+    for (const [ref, entry] of session.ledgerRefs.entries()) {
+      if (entry.createdTurnCursor >= turnCursor) session.ledgerRefs.delete(ref);
+    }
+  }
+
+  const linkedController = new AbortController();
+  const abortLinked = () => linkedController.abort();
+  opts.signal.addEventListener('abort', abortLinked, { once: true });
+  opts.stopSignal?.addEventListener('abort', abortLinked, { once: true });
+  if (opts.signal.aborted || opts.stopSignal?.aborted) linkedController.abort();
+
+  const steps: string[] = [];
+  let proposal: ActionProposal | undefined;
+  let currentObsMeta: { sourceKeys: LiteSource[]; verify?: (s?: AbortSignal) => Promise<void> } | undefined;
+  const completedDataMeta: Array<{ sourceKeys: LiteSource[]; verify?: (s?: AbortSignal) => Promise<void> }> = [];
+
+  const ctx = createToolsContext({
+    today: opts.today,
+    question: opts.question,
+    destination: opts.destination,
+    autoRecall: opts.autoRecall ?? (await getSetting('life.autoRecall')),
+    turnCursor,
+    ledgerRefs: session.ledgerRefs,
+    nextRef: () => `L${++session.refSeq}`,
+    onObservation: (info) => {
+      const src = info.sourceKey as LiteSource;
+      if (!currentObsMeta) currentObsMeta = { sourceKeys: [src], verify: info.verify };
+      else {
+        currentObsMeta.sourceKeys.push(src);
+        currentObsMeta.verify = info.verify;
+      }
+    },
+    onProposal: (p) => {
+      proposal = p;
+    },
+  });
+
+  const dataToolNames = new Set(['query_ledger', 'query_life', 'query_habits', 'query_records']);
+  const tools = createLiteTools(ctx).map((tool) => ({
+    ...tool,
+    async run(args: Record<string, unknown>, sig: AbortSignal) {
+      const name = tool.schema.function.name;
+      opts.onStep?.(TOOL_STEPS[name] ?? name);
+      steps.push(TOOL_STEPS[name] ?? name);
+      currentObsMeta = undefined;
+      const out = await tool.run(args, sig);
+      if (dataToolNames.has(name)) {
+        completedDataMeta.push(currentObsMeta ?? { sourceKeys: [] });
+      }
+      currentObsMeta = undefined;
+      return out;
+    },
+  }));
+
+  const userContent = opts.memory ? `[参考个人记忆：${opts.memory}]\n\n${opts.question}` : opts.question;
+  const initialUserMsg = { role: 'user', content: userContent };
+  const requestFn = opts.requestFn ?? requestToolTurn;
+
+  try {
+    const beforeModelRequest = async (sig: AbortSignal) => {
+      sig.throwIfAborted();
+      assertModelSend(opts.question);
+      await guard(opts.destination, sig, opts.check);
+      ctx.autoRecall = opts.autoRecall ?? (await getSetting('life.autoRecall'));
+      await session.transcript.revalidate(sig, {
+        autoRecall: ctx.autoRecall,
+        onInvalidate: (src) => session.consent.revoke(src),
+      });
+    };
+
+    const request = async (loopMessages: unknown[], loopTools: unknown[], sig: AbortSignal) => {
+      // loopMessages[0] 为占位系统提示词，由 transcript.buildRequestMessages 组装完整跨轮历史
+      const currentTurnSlice = loopMessages.slice(1) as Array<Record<string, unknown>>;
+      const built = session.transcript.buildRequestMessages(SYSTEM_PROMPT, currentTurnSlice, opts.destination, 60_000);
+      opts.onStep?.(loopTools.length ? '思考下一步' : '整理回复');
+      const out = await requestFn(opts.destination, {
+        messages: built,
+        tools: loopTools,
+        parallel: false,
+        signal: sig,
+        check: () => beforeModelRequest(sig),
+      });
+      if (!isObject(out)) throw new AgentError('format', '模型回复格式无效');
+      return {
+        content: typeof out.content === 'string' ? out.content : undefined,
+        tool_calls: Array.isArray(out.tool_calls) ? out.tool_calls : undefined,
+      };
+    };
+
+    const authorize = async (source: LiteSource, sig: AbortSignal): Promise<boolean> => {
+      if (session.consent.isGranted(source, opts.destination)) return true;
+      const ans = await opts.confirm(
+        {
+          kind: 'read',
+          title: `允许本次聊天读取${SOURCE_NAMES[source]}？`,
+          target: `${opts.destination.model} · ${opts.destination.baseUrl}`,
+          content: `本会话内向当前模型（${opts.destination.model}）开放读取「${SOURCE_NAMES[source]}」资料。切换模型、关闭页面或点击「撤回授权」后立即失效。`,
+          description: '同一会话同一模型不重复弹窗；原件修改、删除或设为「排除 AI」时会自动撤销对应内容。',
+          accept: '允许本会话读取',
+          decline: '暂不允许',
+        },
+        sig,
+      );
+      if (!ans) throw new DOMException('已取消任务', 'AbortError');
+      if (ans === 'yes') {
+        session.consent.grant(source, opts.destination);
+        return true;
+      }
+      return false;
+    };
+
+    const loopRes = await runLiteLoop({
+      messages: [{ role: 'system', content: SYSTEM_PROMPT }, initialUserMsg],
+      tools,
+      beforeModelRequest,
+      request,
+      authorize,
+      signal: linkedController.signal,
+      maxSteps: opts.maxSteps ?? 8,
+      timeoutMs: opts.timeoutMs ?? 120_000,
+    });
+
+    // 把本轮新生成的观察元信息与 callId 关联，供后续轮次失效复核与压缩
+    const turnToolMeta: Record<string, ToolRecordMeta> = {};
+    let metaCursor = 0;
+    for (const obs of loopRes.observations) {
+      const entry = !obs.isError && dataToolNames.has(obs.tool) ? completedDataMeta[metaCursor++] : undefined;
+      turnToolMeta[obs.callId] = {
+        toolName: obs.tool,
+        sourceKeys: entry?.sourceKeys ?? [],
+        verify: entry?.verify,
+        summaryText: summarizeObservation(obs.tool, obs.value),
+      };
+    }
+
+    if (loopRes.status === 'stopped') {
+      return { reply: '', steps, sources: [], records: [], cancelled: true };
+    }
+
+    if (loopRes.status === 'failed') {
+      if (!ctx.records.length) {
+        if (loopRes.error instanceof Error) throw loopRes.error;
+        throw new Error('智能体执行失败，请稍后重试');
+      }
+      const errMsg = loopRes.error instanceof Error ? loopRes.error.message : '本次请求中断';
+      return {
+        reply: `${errMsg}。已查到的部分依据保留在下方。`,
+        steps,
+        sources: ctx.records.map((r) => ({ label: r.label, text: r.local })),
+        records: ctx.records,
+        partial: true,
+        proposal,
+      };
+    }
+
+    const trials: LiteTrialSnapshot[] = [...ctx.turnTrials.values()];
+    for (const t of trials) {
+      const matched = ctx.records.find((r) => r.ledger && r.ledger.plans === t.review.plans);
+      if (matched) {
+        matched.ledger = t.review;
+        matched.local = trialReply(t.review);
+        matched.verify = async (s) => {
+          await recheck(t.review, { op: 'inspect' }, s);
+        };
+      } else {
+        ctx.records.push({
+          label: '本机试算',
+          local: trialReply(t.review),
+          ledger: t.review,
+          payload: null,
+          verify: async (s) => {
+            await recheck(t.review, { op: 'inspect' }, s);
+          },
+        });
+      }
+    }
+
+    const historicalObs = session.transcript.getValidToolValues(opts.destination);
+    const baseReply = loopRes.reply || (loopRes.status === 'budget' ? '已达到本轮步数或时间上限，以上为目前核对到的结果。' : '本次未返回正文回答。');
+    const checked = applyMoneyCheck({
+      reply: baseReply,
+      userQuestion: opts.question,
+      observations: [...historicalObs, ...loopRes.observations.filter((o: LiteObservation) => !o.isError)],
+      trials,
+    });
+
+    // 记录完整一轮到线性历史（保存最终核验后的 assistant 回复）
+    const turnMsgs = loopRes.messages.slice(1) as Array<Record<string, unknown>>;
+    if (turnMsgs.length && turnMsgs.at(-1)?.role === 'assistant') {
+      turnMsgs[turnMsgs.length - 1] = { ...turnMsgs.at(-1)!, content: checked.reply };
+    }
+    session.transcript.appendTurn(turnCursor, opts.destination, turnMsgs, turnToolMeta);
+
+    return {
+      reply: checked.reply,
+      steps,
+      sources: ctx.records.map((r) => ({ label: r.label, text: r.local })),
+      records: ctx.records,
+      partial: loopRes.status === 'budget',
+      proposal,
+      ...(trials.length ? { liteTrials: trials } : {}),
+    };
+  } finally {
+    opts.signal.removeEventListener('abort', abortLinked);
+    opts.stopSignal?.removeEventListener('abort', abortLinked);
+  }
+}

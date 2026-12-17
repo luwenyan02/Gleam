@@ -1,0 +1,171 @@
+import 'fake-indexeddb/auto';
+import { beforeEach, describe, expect, it } from 'vitest';
+import { db } from '../src/core/db';
+import { setSetting } from '../src/core/repo/settingsRepo';
+import type { Entry } from '../src/core/types';
+import { createLiteTools, createToolsContext } from '../src/core/agentLite/tools';
+import { LiteToolError } from '../src/core/agentLite/loop';
+
+const destination = { baseUrl: 'https://example.invalid/v1', model: 'test-model' };
+const at = (day: number) => +new Date(2026, 10, day, 12, 0, 0);
+
+function entry(id: number, day: number, amount: number, note: string, extra: Partial<Entry> = {}): Entry {
+  return {
+    id,
+    createdAt: 1,
+    updatedAt: 1,
+    deletedAt: 0,
+    occurredAt: at(day),
+    amount,
+    type: 'expense',
+    reimburseStatus: 'none',
+    accountId: 1,
+    categoryId: 1,
+    merchantId: 1,
+    note,
+    ...extra,
+  };
+}
+
+describe('agent-lite query_ledger & ledger_trial', () => {
+  beforeEach(async () => {
+    await db.delete();
+    await db.open();
+    await setSetting('life.aiEnabled', true);
+    await setSetting('ai.baseUrl', destination.baseUrl);
+    await setSetting('ai.model', destination.model);
+    await db.accounts.add({ id: 1, name: '日常卡', type: 'debit', balance: 500000, createdAt: 1, updatedAt: 1 });
+    await db.categories.add({ id: 1, name: '居家日用', type: 'expense', icon: 'home', createdAt: 1, updatedAt: 1 });
+    await db.merchants.add({ id: 1, name: '优品超市', useCount: 1, createdAt: 1, updatedAt: 1 });
+    await db.entries.bulkAdd([
+      entry(1251, 2, 11025, '客厅收纳箱'),
+      entry(1252, 4, 6280, '台灯与插排'),
+      entry(1253, 5, 1520, '插排退货退款', { refundFlag: true, refundOfEntryId: 1252 }),
+      entry(1255, 6, 2640, '厨房保鲜盒'),
+      entry(1257, 8, 2380, '浴室防滑垫'),
+      entry(1262, 10, 3150, '阳台晾衣架'),
+    ]);
+  });
+
+  function setupTools() {
+    const ctx = createToolsContext({
+      today: '2026-11-30',
+      question: '核对十一月居家消费',
+      destination,
+    });
+    const tools = createLiteTools(ctx);
+    const byName = new Map(tools.map((t) => [t.schema.function.name, t]));
+    return { ctx, byName };
+  }
+
+  it('query_ledger 返回带行号、备注与关联退款的行列表，且默认不附带未请求统计', async () => {
+    const { byName } = setupTools();
+    const signal = new AbortController().signal;
+    const ledger = byName.get('query_ledger')!;
+    const out = (await ledger.run(
+      { queries: [{ from: '2026-11-01', to: '2026-11-30', types: ['expense'], where: [], order: 'oldest' }] },
+      signal,
+    )) as {
+      ref: string;
+      groups: Array<{
+        group: number;
+        summary: Record<string, unknown>;
+        rows: Array<Record<string, unknown>>;
+      }>;
+    };
+
+    expect(out.ref).toBe('L1');
+    expect(out.groups).toHaveLength(1);
+    const g1 = out.groups[0];
+    expect(g1.summary.expenseFen).toBe(23955);
+    expect(g1.summary.averageFen).toBeUndefined();
+    expect(g1.summary.largestFen).toBeUndefined();
+    expect(g1.summary.smallestFen).toBeUndefined();
+    expect(g1.rows).toHaveLength(6);
+    expect(g1.rows[1]).toMatchObject({ n: 2, amountFen: 6280, note: '台灯与插排' });
+    expect(g1.rows[2]).toMatchObject({ n: 3, amountFen: -1520, linkedRefundOf: 2, note: '插排退货退款' });
+  });
+
+  it('ledger_trial 支持 inspect/exclude/restore/reset、连续累积、幂等以及不改动原账表', async () => {
+    const { byName } = setupTools();
+    const signal = new AbortController().signal;
+    await byName.get('query_ledger')!.run(
+      { queries: [{ from: '2026-11-01', to: '2026-11-30', types: ['expense'], where: [], order: 'oldest' }] },
+      signal,
+    );
+    const trial = byName.get('ledger_trial')!;
+
+    const inspectRes = (await trial.run({ ref: 'L1', op: 'inspect' }, signal)) as Record<string, unknown>;
+    expect(inspectRes).toMatchObject({
+      ref: 'L1',
+      group: 1,
+      op: 'inspect',
+      changed: false,
+      totalFen: 23955,
+      originalTotalFen: 23955,
+      excluded: [],
+      linkedRefundsExcluded: [],
+    });
+
+    const exclFirst = (await trial.run({ ref: 'L1', op: 'exclude', rows: [2] }, signal)) as Record<string, unknown>;
+    expect(exclFirst).toMatchObject({ changed: true, totalFen: 19195, originalTotalFen: 23955 });
+
+    const exclSecond = (await trial.run({ ref: 'L1', op: 'exclude', rows: [4] }, signal)) as Record<string, unknown>;
+    expect(exclSecond).toMatchObject({
+      changed: true,
+      totalFen: 16555,
+      originalTotalFen: 23955,
+    });
+    expect((exclSecond.excluded as Array<{ n: number }>).map((r) => r.n)).toEqual([2, 4]);
+    expect(exclSecond.linkedRefundsExcluded).toEqual([
+      expect.objectContaining({ n: 3, amountFen: -1520, linkedToN: 2 }),
+    ]);
+
+    // 重复排除同一行，changed 为 false
+    const dupExcl = (await trial.run({ ref: 'L1', op: 'exclude', rows: [2] }, signal)) as Record<string, unknown>;
+    expect(dupExcl).toMatchObject({ changed: false, totalFen: 16555 });
+
+    // 恢复行 2（连带恢复行 3），仍排除行 4 -> 23955 - 2640 = 21315
+    const restored = (await trial.run({ ref: 'L1', op: 'restore', rows: [2] }, signal)) as Record<string, unknown>;
+    expect(restored).toMatchObject({ changed: true, totalFen: 21315 });
+
+    const reset = (await trial.run({ ref: 'L1', op: 'reset' }, signal)) as Record<string, unknown>;
+    expect(reset).toMatchObject({ changed: true, totalFen: 23955, excluded: [], linkedRefundsExcluded: [] });
+
+    const resetAgain = (await trial.run({ ref: 'L1', op: 'reset' }, signal)) as Record<string, unknown>;
+    expect(resetAgain).toMatchObject({ changed: false, totalFen: 23955 });
+
+    // 验证 Dexie 原表未改
+    const dbRows = await db.entries.toArray();
+    expect(dbRows).toHaveLength(6);
+    expect(dbRows.every((r) => r.deletedAt === 0)).toBe(true);
+    expect(dbRows.find((r) => r.id === 1252)?.amount).toBe(6280);
+  });
+
+  it('同额异物不串台；多组查询未传 group 报错；中途改账报失效', async () => {
+    await db.entries.add(entry(1299, 12, 6280, '另一笔同额日用品'));
+    const { byName } = setupTools();
+    const signal = new AbortController().signal;
+    await byName.get('query_ledger')!.run(
+      {
+        queries: [
+          { from: '2026-11-01', to: '2026-11-10', types: ['expense'], where: [], order: 'oldest' },
+          { from: '2026-11-11', to: '2026-11-30', types: ['expense'], where: [], order: 'oldest' },
+        ],
+      },
+      signal,
+    );
+    const trial = byName.get('ledger_trial')!;
+
+    await expect(trial.run({ ref: 'L1', op: 'exclude', rows: [1] }, signal)).rejects.toBeInstanceOf(LiteToolError);
+
+    const g1Excl = (await trial.run({ ref: 'L1', group: 1, op: 'exclude', rows: [2] }, signal)) as Record<string, unknown>;
+    expect(g1Excl).toMatchObject({ group: 1, changed: true, totalFen: 19195 });
+    const g2Inspect = (await trial.run({ ref: 'L1', group: 2, op: 'inspect' }, signal)) as Record<string, unknown>;
+    expect(g2Inspect).toMatchObject({ group: 2, changed: false, totalFen: 6280 });
+
+    // 中途修改数据库账单，再次试算应报错且不返回旧金额
+    await db.entries.update(1299, { amount: 7000, updatedAt: 99 });
+    await expect(trial.run({ ref: 'L1', group: 2, op: 'inspect' }, signal)).rejects.toBeInstanceOf(LiteToolError);
+  });
+});

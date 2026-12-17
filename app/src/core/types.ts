@@ -553,6 +553,8 @@ export const SETTING_DEFAULTS = {
   'life.autoRemember': true as boolean,
   'life.autoDiary': true as boolean,
   'life.autoRecall': true as boolean,
+  /** 实验开关：本机精简通用智能体（agent-lite），仅本地生效，不随备份导出。 */
+  'life.agentLite': false as boolean,
   /* ── [R06] 云备份设置键 ── */
   /** Android QQ 邮箱配置；SMTP 授权码仅存 SecretStore。 */
   'cloud.email': { username: '', recipient: '' } as { username: string; recipient: string },

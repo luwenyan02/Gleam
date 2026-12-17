@@ -1,3 +1,4 @@
+import type { LiteTrialSnapshot } from '../agentLite/tools';
 import {createTrace,type TraceEvent} from '../agentTrace';
 import {deliverGoals,deliverAvailableGoals} from './agentDelivery';
 import {completeState,requestIdentity,pendingConditions,type TaskState} from './agentState';
@@ -66,6 +67,7 @@ export interface TaskAnswer {
   cited?:TaskData[];
   showResults?:boolean; retrySummary?:(signal:AbortSignal)=>Promise<string|undefined>;
   skill?:string; place?:string; proposal?:ActionProposal; bindings?:SkillBinding[]; cancelled?:boolean;
+  liteTrials?:LiteTrialSnapshot[]; liteFallbackNotice?:string;
 }
 
 const localGuide='账本按计划中的期间和筛选条件查询。分组照录 groups 中的 key 和 expenseFen，由本机还原名称。合计查完整区间，不用分项冒充总额。空结果不能证明零元，统计口径不能证明事件。打卡按天。';

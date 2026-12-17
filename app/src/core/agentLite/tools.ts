@@ -1,0 +1,510 @@
+import { parseActionProposal, proposalSchema, type ActionProposal } from '../actionProposal';
+import { db } from '../db';
+import { clueText, evidenceLimitMessage } from '../ledgerEvidence';
+import { taskQueryTool } from '../ledgerPlan';
+import { lifeTool } from '../lifeSearchPlan';
+import type { LifeSource as LifeSearchSource } from '../repo/lifeEvidence';
+import { recordTool } from '../recordPlan';
+import { dayKey } from '../repo/entryRepo';
+import { recheck, trialFor, type TrialEdit } from '../repo/ledgerRecheck';
+import type { QueryReview } from '../repo/ledgerPlanner';
+import { matchingLifeDays } from '../repo/recordDays';
+import { readTaskData, type TaskData } from '../repo/taskData';
+import type { Destination } from '../repo/readPlanner';
+import { LiteToolError, type LiteSource, type LiteTool } from './loop';
+
+export interface LiteTrialExcludedItem {
+  n: number;
+  amountFen: number;
+  note: string;
+}
+
+export interface LiteTrialLinkedItem {
+  n: number;
+  amountFen: number;
+  linkedToN?: number;
+  note: string;
+}
+
+export interface LiteTrialSnapshot {
+  ref: string;
+  group: number;
+  changed: boolean;
+  excluded: LiteTrialExcludedItem[];
+  linkedRefundsExcluded: LiteTrialLinkedItem[];
+  totalFen: number;
+  originalTotalFen: number;
+  review: QueryReview;
+}
+
+export interface ToolsContext {
+  today: string;
+  question: string;
+  destination: Destination;
+  autoRecall: boolean;
+  turnCursor: number;
+  ledgerRefs: Map<string, { review: QueryReview; createdTurnCursor: number; originalRecord: TaskData }>;
+  nextRef: () => string;
+  records: TaskData[];
+  turnStartRemoved: Map<string, Set<number>>;
+  turnTrials: Map<string, LiteTrialSnapshot>;
+  onObservation?: (info: { sourceKey: string; label: string; verify: (signal?: AbortSignal) => Promise<void> }) => void;
+  onProposal?: (proposal: ActionProposal) => void;
+}
+
+export function createToolsContext(options: {
+  today: string;
+  question: string;
+  destination: Destination;
+  autoRecall?: boolean;
+  ledgerRefs?: ToolsContext['ledgerRefs'];
+  nextRef?: () => string;
+  turnCursor?: number;
+  onObservation?: ToolsContext['onObservation'];
+  onProposal?: ToolsContext['onProposal'];
+}): ToolsContext {
+  let seq = 0;
+  return {
+    today: options.today,
+    question: options.question,
+    destination: options.destination,
+    autoRecall: options.autoRecall ?? true,
+    turnCursor: options.turnCursor ?? 0,
+    ledgerRefs: options.ledgerRefs ?? new Map(),
+    nextRef: options.nextRef ?? (() => `L${++seq}`),
+    records: [],
+    turnStartRemoved: new Map(),
+    turnTrials: new Map(),
+    onObservation: options.onObservation,
+    onProposal: options.onProposal,
+  };
+}
+
+function sameSet(a: ReadonlySet<number>, b: ReadonlySet<number>): boolean {
+  if (a.size !== b.size) return false;
+  for (const v of a) if (!b.has(v)) return false;
+  return true;
+}
+
+function sanitizeLedgerSummary(
+  summary: QueryReview['results'][number]['summary'],
+  types: readonly string[],
+  statistics: ReadonlySet<string>,
+) {
+  const {
+    largestFen,
+    smallestFen,
+    averageFen,
+    first,
+    latest,
+    averageGapDays,
+    groups,
+    ...rest
+  } = summary;
+  const pickTypes = (obj: object) =>
+    Object.fromEntries(
+      Object.entries(obj).filter(([key, value]) => {
+        const typeKey = types.find((t) => key === `${t}Fen` || key === `${t}Count`);
+        return typeKey || value !== 0 || !/(Fen|Count)$/.test(key);
+      }),
+    );
+  return {
+    ...pickTypes(rest),
+    ...(groups ? { groups: groups.map(pickTypes) } : {}),
+    ...(statistics.has('extremes') ? { largestFen, smallestFen } : {}),
+    ...(statistics.has('mean') ? { averageFen } : {}),
+    ...(statistics.has('timing') ? { first, latest, averageGapDays } : {}),
+  };
+}
+
+async function projectLedgerGroup(
+  review: QueryReview,
+  groupIndex: number,
+  statistics: ReadonlySet<string>,
+) {
+  const plan = review.plans[groupIndex];
+  const result = review.results[groupIndex];
+  const summary = sanitizeLedgerSummary(result.summary, plan.types, statistics);
+  if (!result.summary.matched) {
+    return {
+      group: groupIndex + 1,
+      status: 'empty',
+      from: plan.from,
+      to: plan.to,
+      summary,
+      rows: [],
+    };
+  }
+  const detailOverLimit = plan.analysis === 'detail' ? evidenceLimitMessage({ ...review, plans: [plan], results: [result] }, 'detail') : '';
+  const showRows = !detailOverLimit && (result.totalRows <= 50 || (plan.analysis === 'detail' && result.rows.length === result.totalRows));
+  if (!showRows) {
+    return {
+      group: groupIndex + 1,
+      summary,
+      omitted: detailOverLimit || `共 ${result.totalRows} 笔流水，请缩小日期或关键词范围查看逐笔行号`,
+      totalRows: result.totalRows,
+    };
+  }
+
+  const ids = result.rows.map((r) => r.id);
+  const [entries, accounts] = await db.transaction('r', [db.entries, db.accounts], async () => [
+    await db.entries.bulkGet(ids),
+    await db.accounts.toArray(),
+  ]);
+  const accountNames = accounts.map((a) => a.name);
+  const rowIndexById = new Map<number, number>();
+  result.rows.forEach((r, idx) => {
+    if (r.kind !== '支出退款' && r.kind !== '收入冲回') rowIndexById.set(r.id, idx + 1);
+  });
+
+  const rows = result.rows.map((row, idx) => {
+    const raw = entries[idx];
+    const isRefund = !!raw?.refundFlag || row.kind === '支出退款' || row.kind === '收入冲回';
+    const safeNote = raw?.note ? clueText(raw.note, accountNames) : undefined;
+    const refundTarget = raw?.refundFlag && raw.refundOfEntryId != null
+      ? rowIndexById.get(raw.refundOfEntryId)
+      : row.linkedTo != null
+      ? row.linkedTo + 1
+      : undefined;
+    return {
+      n: idx + 1,
+      date: row.date,
+      kind: row.kind,
+      amountFen: isRefund ? -row.amount : row.amount,
+      ...(row.clue.category ? { category: row.clue.category } : {}),
+      ...(row.clue.merchant ? { merchant: row.clue.merchant } : {}),
+      note: safeNote || row.label,
+      ...(refundTarget != null ? { linkedRefundOf: refundTarget } : {}),
+      ...(row.netFen !== undefined ? { netFen: row.netFen } : {}),
+    };
+  });
+
+  return { group: groupIndex + 1, summary, totalRows: result.totalRows, rows };
+}
+
+export function createLiteTools(ctx: ToolsContext): LiteTool[] {
+  const queryLedger: LiteTool = {
+    schema: taskQueryTool,
+    sources: () => ['ledger'],
+    async run(args, signal) {
+      const record = await readTaskData(
+        'query_ledger',
+        args,
+        { today: ctx.today, question: ctx.question, context: [] },
+        ctx.destination,
+        signal,
+      );
+      ctx.records.push(record);
+      ctx.onObservation?.({ sourceKey: 'ledger', label: record.label, verify: record.verify });
+      const review = record.ledger!;
+      const ref = ctx.nextRef();
+      ctx.ledgerRefs.set(ref, { review, createdTurnCursor: ctx.turnCursor, originalRecord: record });
+      const stats = new Set<string>(Array.isArray(args.statistics) ? args.statistics.filter((x): x is string => typeof x === 'string') : []);
+      const groups = await Promise.all(review.results.map((_, i) => projectLedgerGroup(review, i, stats)));
+      return { ref, groups };
+    },
+  };
+
+  const lifeSchemaBase = lifeTool(['diary', 'wish', 'memory'], false);
+  const queryLife: LiteTool = {
+    schema: {
+      ...lifeSchemaBase,
+      function: {
+        ...lifeSchemaBase.function,
+        description: '检索本机日记、心愿和个人记忆（只读）。账单请使用 query_ledger。',
+      },
+    },
+    sources: (args) => {
+      const raw = Array.isArray(args.sources) ? args.sources : [];
+      return [...new Set(raw)].filter(
+        (s): s is LiteSource => (s === 'diary' || s === 'wish' || (s === 'memory' && ctx.autoRecall)),
+      );
+    },
+    async run(args, signal) {
+      const rawSources = Array.isArray(args.sources) ? args.sources.filter((s): s is LifeSearchSource => typeof s === 'string') : [];
+      const wantedMemory = rawSources.includes('memory');
+      const memoryBlocked = wantedMemory && !ctx.autoRecall;
+      const activeSources = rawSources.filter((s) => s !== 'memory' || ctx.autoRecall);
+      if (!activeSources.length) {
+        return {
+          memoryOff: true,
+          items: [],
+          note: '个人记忆自动使用已关闭，本次未读取个人记忆。',
+        };
+      }
+      const nextArgs = { ...args, sources: activeSources };
+      const record = await readTaskData(
+        'query_life',
+        nextArgs,
+        { today: ctx.today, question: ctx.question, context: [] },
+        ctx.destination,
+        signal,
+      );
+      ctx.records.push(record);
+      for (const src of activeSources) {
+        ctx.onObservation?.({ sourceKey: src, label: record.label, verify: record.verify });
+      }
+      const payload = (record.payload && typeof record.payload === 'object' ? record.payload : {}) as Record<string, unknown>;
+      return {
+        ...payload,
+        ...(memoryBlocked ? { memoryOff: true, note: '个人记忆自动使用已关闭，已跳过记忆仅检索其余来源。' } : {}),
+      };
+    },
+  };
+
+  const queryHabits: LiteTool = {
+    schema: {
+      type: 'function',
+      function: {
+        name: 'query_habits',
+        description: '按打卡天数与日期列出习惯打卡记录（只读），未指定习惯名时 terms 填空数组。',
+        parameters: {
+          type: 'object',
+          required: ['from', 'to', 'terms'],
+          additionalProperties: false,
+          properties: {
+            from: { type: 'string', description: 'YYYY-MM-DD 或 all' },
+            to: { type: 'string', description: '截止日 YYYY-MM-DD' },
+            order: { type: 'string', enum: ['asc', 'desc'], description: '按打卡天数升序或降序，默认降序' },
+            terms: { type: 'array', maxItems: 12, items: { type: 'string', maxLength: 32 } },
+          },
+        },
+      },
+    },
+    sources: () => ['habits'],
+    async run(args, signal) {
+      const record = await readTaskData(
+        'query_habits',
+        args,
+        { today: ctx.today, question: ctx.question, context: [] },
+        ctx.destination,
+        signal,
+      );
+      ctx.records.push(record);
+      ctx.onObservation?.({ sourceKey: 'habits', label: record.label, verify: record.verify });
+      const base = record.payload as { items: Array<{ name: string; days: number; first?: string; latest?: string }>; omitted: number };
+      const from = String(args.from);
+      const to = String(args.to);
+      const datesByName = new Map<string, string[]>();
+      await db.transaction('r', [db.habits, db.habitChecks], async () => {
+        const habits = await db.habits.toArray();
+        for (const item of base.items) {
+          const habit = habits.find((h) => h.name === item.name);
+          if (!habit) continue;
+          const checks = await db.habitChecks
+            .where('[habitId+day]')
+            .between([habit.id, from === 'all' ? '' : from], [habit.id, to], true, true)
+            .toArray();
+          const uniqueDays = [...new Set(checks.map((c) => c.day))].sort();
+          datesByName.set(item.name, uniqueDays);
+        }
+      });
+      return {
+        items: base.items.map((item) => {
+          const allDates = datesByName.get(item.name) ?? [];
+          const dates = allDates.slice(0, 90);
+          return {
+            ...item,
+            dates,
+            ...(allDates.length > dates.length ? { datesOmitted: allDates.length - dates.length } : {}),
+          };
+        }),
+        omitted: base.omitted,
+      };
+    },
+  };
+
+  const queryRecords: LiteTool = {
+    schema: recordTool,
+    sources: () => ['ledger', 'diary', 'habits'],
+    async run(args, signal) {
+      const record = await readTaskData(
+        'query_records',
+        args,
+        { today: ctx.today, question: ctx.question, context: [] },
+        ctx.destination,
+        signal,
+      );
+      ctx.records.push(record);
+      for (const src of ['ledger', 'diary', 'habits'] as const) {
+        ctx.onObservation?.({ sourceKey: src, label: record.label, verify: record.verify });
+      }
+      const review = record.ledger!;
+      const plan = review.plans[0];
+      const result = review.results[0];
+      const end = new Date(plan.to + 'T00:00:00');
+      end.setDate(end.getDate() + 1);
+      const fromMs = plan.from === 'all' ? Number.MIN_SAFE_INTEGER : +new Date(plan.from + 'T00:00:00');
+      const life = await matchingLifeDays(plan, { from: fromMs, to: +end }, signal);
+      const ledgerDates = await (async () => {
+        const activeRows = result.rows.filter((r) => r.kind !== '支出退款' && r.kind !== '收入冲回');
+        if (result.rows.length === result.totalRows) return new Set(activeRows.map((r) => r.date));
+        const ids = activeRows.map((r) => r.id);
+        const rows = await db.entries.bulkGet(ids);
+        return new Set(rows.filter((e): e is NonNullable<typeof e> => !!e && !e.refundFlag).map((e) => dayKey(e.occurredAt)));
+      })();
+      const unionDates = new Set([...ledgerDates, ...life.habit, ...life.diary]);
+      const summary = sanitizeLedgerSummary(result.summary, plan.types, new Set());
+      return {
+        from: plan.from,
+        to: plan.to,
+        ...summary,
+        distinctActivityDays: unionDates.size,
+      };
+    },
+  };
+
+  const ledgerTrial: LiteTool = {
+    schema: {
+      type: 'function',
+      function: {
+        name: 'ledger_trial',
+        description: '对已查询账单 ref（如 L1）进行本机试算：查看、排除或恢复指定 1-based 行号，不改变原账。每次均返回完整当前状态与合计。',
+        parameters: {
+          type: 'object',
+          required: ['ref', 'op'],
+          additionalProperties: false,
+          properties: {
+            ref: { type: 'string', minLength: 1, maxLength: 16, description: '账单引用编号，如 L1' },
+            op: { type: 'string', enum: ['inspect', 'exclude', 'restore', 'reset'] },
+            group: { type: 'integer', minimum: 1, description: '1-based 组号；多组查询时必填' },
+            rows: {
+              type: 'array',
+              minItems: 1,
+              maxItems: 200,
+              uniqueItems: true,
+              items: { type: 'integer', minimum: 1 },
+              description: '要排除或恢复的 1-based 行号列表；inspect 和 reset 时省略',
+            },
+          },
+        },
+      },
+    },
+    sources: () => [],
+    async run(args, signal) {
+      const ref = String(args.ref ?? '');
+      const op = args.op as 'inspect' | 'exclude' | 'restore' | 'reset';
+      const entry = ctx.ledgerRefs.get(ref);
+      if (!entry) throw new LiteToolError(`未找到账单引用 ${ref}，请先调用 query_ledger 查询。`);
+
+      const currentReview = entry.review;
+      const groupCount = currentReview.results.length;
+      const rawGroup = args.group as number | undefined;
+      if (groupCount > 1 && rawGroup === undefined) {
+        throw new LiteToolError(`引用 ${ref} 包含 ${groupCount} 组查询，请指定 1-based 组号 group。`);
+      }
+      const g = rawGroup ?? 1;
+      if (!Number.isSafeInteger(g) || g < 1 || g > groupCount) {
+        throw new LiteToolError(`组号无效：${String(rawGroup)}，有效范围为 1 至 ${groupCount}。`);
+      }
+      const groupIdx = g - 1;
+      const groupTotalRows = (trialFor(currentReview)?.original ?? currentReview).results[groupIdx]?.totalRows ?? 0;
+
+      const rawRows = args.rows as number[] | undefined;
+      if ((op === 'inspect' || op === 'reset') && rawRows !== undefined) {
+        throw new LiteToolError(`${op} 操作不需要传 rows 参数。`);
+      }
+      if (op === 'exclude' || op === 'restore') {
+        if (!Array.isArray(rawRows) || !rawRows.length) {
+          throw new LiteToolError(`${op} 操作必须提供至少一个 1-based 行号 rows。`);
+        }
+        if (rawRows.some((n) => !Number.isSafeInteger(n) || n < 1 || n > groupTotalRows)) {
+          throw new LiteToolError(`行号越界，本组有效行号为 1 至 ${groupTotalRows}。`);
+        }
+      }
+
+      const key = `${ref}:${g}`;
+      const prevRemoved = new Set(trialFor(currentReview)?.removed ?? []);
+      if (!ctx.turnStartRemoved.has(key)) ctx.turnStartRemoved.set(key, new Set(prevRemoved));
+
+      const edit: TrialEdit =
+        op === 'inspect' || op === 'reset'
+          ? { op }
+          : { op, group: groupIdx, indices: rawRows!.map((n) => n - 1) };
+
+      let nextReview: QueryReview;
+      try {
+        nextReview = await recheck(currentReview, edit, signal);
+      } catch (err) {
+        throw new LiteToolError(err instanceof Error ? err.message : '账本或查询条件已变化，请重新查询');
+      }
+
+      ctx.ledgerRefs.set(ref, { ...entry, review: nextReview });
+      const trial = trialFor(nextReview)!;
+      const afterRemoved = trial.removed;
+      const changed = !sameSet(prevRemoved, afterRemoved);
+      const turnChanged = !sameSet(ctx.turnStartRemoved.get(key)!, afterRemoved);
+
+      const lines = trial.rows[groupIdx] ?? [];
+      const rowNumById = new Map<number, number>();
+      lines.forEach((line, idx) => {
+        if (line.origin === line.id) rowNumById.set(line.id, idx + 1);
+      });
+
+      const excluded: LiteTrialExcludedItem[] = [];
+      const linkedRefundsExcluded: LiteTrialLinkedItem[] = [];
+      const remainingRows: Array<{ n: number; date: string; amountFen: number; note: string }> = [];
+
+      lines.forEach((line, idx) => {
+        const n = idx + 1;
+        const isRefund = line.kind === '支出退款' || line.kind === '收入冲回';
+        const signedFen = isRefund ? -line.amount : line.amount;
+        if (line.excluded) {
+          if (line.origin === line.id) excluded.push({ n, amountFen: signedFen, note: line.label });
+          else linkedRefundsExcluded.push({ n, amountFen: signedFen, linkedToN: rowNumById.get(line.origin), note: line.label });
+        } else {
+          remainingRows.push({ n, date: line.date, amountFen: signedFen, note: line.label });
+        }
+      });
+
+      const totalFen = nextReview.results[groupIdx].summary.expenseFen;
+      const originalTotalFen = trial.original.results[groupIdx].summary.expenseFen;
+
+      ctx.turnTrials.set(key, {
+        ref,
+        group: g,
+        changed: turnChanged,
+        excluded,
+        linkedRefundsExcluded,
+        totalFen,
+        originalTotalFen,
+        review: nextReview,
+      });
+
+      return {
+        ref,
+        group: g,
+        op,
+        changed,
+        excluded,
+        linkedRefundsExcluded,
+        totalFen,
+        originalTotalFen,
+        remainingRows,
+      };
+    },
+  };
+
+  const draftAction: LiteTool = {
+    schema: {
+      ...proposalSchema,
+      function: {
+        ...proposalSchema.function,
+        name: 'draft_action',
+      },
+    },
+    sources: () => [],
+    async run(args) {
+      let proposal: ActionProposal;
+      try {
+        proposal = parseActionProposal(args);
+      } catch (err) {
+        throw new LiteToolError(err instanceof Error ? err.message : '代办草稿参数无效');
+      }
+      ctx.onProposal?.(proposal);
+      return { drafted: true, proposal };
+    },
+  };
+
+  return [queryLedger, queryLife, queryHabits, queryRecords, ledgerTrial, draftAction];
+}
