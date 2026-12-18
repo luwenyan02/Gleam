@@ -36,7 +36,7 @@ async function aiAction(el: HTMLElement, operation: () => Promise<void>, forgett
       await operation();
       return;
     }
-    if (failedSettingWrites.size) throw new Error('AI 配置保存失败，请重新填写后重试');
+    if (failedSettingWrites.size) throw new Error('AI 配置保存失败，请重新填写');
     await waitForAiKeyWrites(); await operation();
   }
   catch (error) { showToast(error instanceof Error ? error.message : 'AI 配置操作失败，请重试', 3600); }
@@ -47,7 +47,7 @@ function rememberAi(el: HTMLElement, enabled: boolean): void {
   void aiAction(el, async () => {
     await setRememberAi(enabled);
     emit('settings-changed', { key: 'ai.apiKey' });
-    showToast(enabled ? '已开启，下次打开可继续使用' : '已清除本浏览器保存的 AI 密钥和平台配置');
+    showToast(enabled ? '已记住 AI 配置' : '已清除本浏览器的 AI 密钥和平台配置');
   }, !enabled);
 }
 
@@ -69,8 +69,8 @@ async function refresh(): Promise<void> {
   if (!loaded) {
     const saved = await isAiRemembered().catch(() => false);
     if (token !== settingsRefreshToken || !el.isConnected) return;
-    el.innerHTML = `<section class="card"><h3 class="card-title">AI 记账</h3><p role="alert">平台配置暂时无法读取或保存，原设置未清除，请重试。</p><button class="chip" data-act="ai-reload">重新加载</button>
-      ${saved ? '<button class="chip" data-act="ai-forget">清除本浏览器保存的全部 AI 密钥并重新配置</button>' : ''}</section>${voiceSettings}`;
+    el.innerHTML = `<section class="card"><h3 class="card-title">AI 记账</h3><p role="alert">配置读写失败，原设置未清除。</p><button class="chip" data-act="ai-reload">重新加载</button>
+      ${saved ? '<button class="chip" data-act="ai-forget">清除本浏览器全部 AI 密钥并重设</button>' : ''}</section>${voiceSettings}`;
     syncVoiceConnectionTest(el);
     return;
   }
@@ -108,19 +108,19 @@ async function refresh(): Promise<void> {
         <label>平台
           <button id="ai-provider" class="ai-pick-btn" type="button">${esc(providerLabel)}</button>
         </label>
-        <label>API 地址<input id="ai-base" type="url" value="${esc(aiBase)}" placeholder="https://api.openai.com（OpenAI 兼容）" autocomplete="off"></label>
+        <label>API 地址（兼容 OpenAI）<input id="ai-base" type="url" value="${esc(aiBase)}" placeholder="https://api.openai.com" autocomplete="off"></label>
         <label>选择模型
           <button id="ai-model-pick" class="ai-pick-btn" type="button">${esc(modelLabel)}</button>
         </label>
-        <label id="ai-custom-model"${showCustomModel ? '' : ' hidden'}>自定义模型名<input id="ai-model" type="text" value="${esc(aiModel)}" placeholder="如 qwen3.8-flash / kimi-k3" autocomplete="off"></label>
+        <label id="ai-custom-model"${showCustomModel ? '' : ' hidden'}>自定义模型名<input id="ai-model" type="text" value="${esc(aiModel)}" placeholder="如 qwen3.8-flash" autocomplete="off"></label>
         <div class="field"><span>识别类型</span><span class="sub" id="ai-model-capability">${selectedModel ? selectedModel.vision ? '图片、文字' : '文字' : '以接口为准'}</span></div>
         <label>API Key${aiKeyInputHtml(aiKey, { providerId, baseUrl: aiBase })}</label>
         ${canRememberAi() ? `
           <div class="ai-opt-block">
             <label class="ai-check"><input type="checkbox" id="ai-remember" aria-describedby="ai-remember-note"${remembered ? ' checked' : ''}><span>在此浏览器记住 AI 配置</span></label>
             <p class="ai-hint" id="ai-remember-note">${remembered
-              ? '关闭后将清除本浏览器保存的密钥与配置。'
-              : '关闭此页后需重填，开启后在本机加密保存。'}</p>
+              ? '取消勾选会清除本浏览器的密钥和配置。'
+              : '未勾选仅本页有效，勾选后加密保存。'}</p>
           </div>` : ''}
         <label>自动入账阈值
           <div class="ai-thres"><input id="ai-thres" type="range" min="50" max="100" step="5" value="${aiThreshold}"><span class="num" id="ai-thres-val">${aiThreshold}%</span></div>
@@ -199,7 +199,7 @@ export function initAiSettings(): void {
           btn.textContent = '获取中…';
           const currentBase = el.querySelector<HTMLInputElement>('#ai-base')?.value ?? '';
           void listAiModels(buildModelChoices(currentBase, '', null).map(model => model.value))
-           .then((ms) => showToast(ms.length ? `已获取 ${ms.length} 个模型，请点击「选择模型」查看` : '该平台未返回可用模型，请手动填写模型名'))
+           .then((ms) => showToast(ms.length ? `已获取 ${ms.length} 个模型，点「选择模型」查看` : '未获取到模型，请手动填写模型名'))
             .catch((err) => showToast(err instanceof Error ? err.message : String(err)))
             .finally(() => void refresh());
         } else if (t.closest('#ai-provider')) {

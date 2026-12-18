@@ -121,8 +121,8 @@ export function mountCloudBackup(host: HTMLElement, hooks: CloudBackupHooks): vo
       `<button class="chip${kind === val ? ' active' : ''}" data-cb-prov="${val}">${label}</button>`;
     const webHint = !Capacitor.isNativePlatform() && kind === 'webdav'
       ? `<p class="tiny cb-hint">${isJianguoyunWebdav(webdavCfg.server)
-        ? '坚果云不允许浏览器跨域直连，请在 Android 端使用'
-        : '浏览器版直连需要 WebDAV 服务器允许 CORS；如服务不支持，请在 Android 端使用'}</p>`
+        ? '坚果云不支持网页直连，请用安卓版。'
+        : '需允许跨域访问（CORS）。'}</p>`
       : '';
     const form = provKind === 'webdav'
       ? fieldRows(WEBDAV_FIELDS, { ...webdavCfg, password: webdavPassword ?? '' } as unknown as Record<string, string>)
@@ -137,16 +137,16 @@ export function mountCloudBackup(host: HTMLElement, hooks: CloudBackupHooks): vo
         ${chip('none', '不启用')}${chip('webdav', 'WebDAV')}${chip('s3', 'S3 兼容')}${emailEnabled ? chip('email', 'QQ 邮箱') : ''}
       </div>
       ${kind === 'email' ? '<div id="email-backup"></div>' : kind === 'none' ? `
-        <p class="cb-hint">选择通道后可上传备份。</p>
-        <details class="backup-details"><summary>支持的服务与凭证保存</summary><p>WebDAV：坚果云、群晖、Nextcloud；S3 兼容：R2、MinIO、OSS。上传 .skbak 备份，恢复需确认。</p><p>${secretStore.kind === 'android-keystore' ? '凭证由 Android 系统加密保存。' : '浏览器版凭证只在当前标签页会话中保留。'}</p></details>
+        <p class="cb-hint">选择服务后即可上传。</p>
+        <details class="backup-details"><summary>服务与凭证说明</summary><p>WebDAV 支持群晖、Nextcloud 等。</p><p>坚果云请用安卓版。</p><p>S3 兼容 R2、MinIO 和 OSS。</p><p>${secretStore.kind === 'android-keystore' ? '凭证由 Android 系统加密保存。' : '凭证仅保存在当前标签页。'}</p></details>
       ` : `
         <div class="cb-form">${form}</div>
         <div class="btn-row cb-actions">
           <button class="btn ghost" data-cb-act="test">测试连接</button>
           <button class="btn primary" data-cb-act="upload">上传到云端</button>
         </div>
-        <p class="cb-hint">修改配置后点「测试连接」保存。</p>
-        <details class="backup-details"><summary>上传与凭证说明</summary><p>上传 .skbak 备份，口令加密可备份个人记忆、技能和 MCP 配置。${secretStore.kind === 'android-keystore' ? '凭证由 Android 系统加密保存。' : '浏览器版凭证仅保留在当前标签页会话。'}</p></details>
+        <p class="cb-hint">点「测试连接」保存配置。</p>
+        <details class="backup-details"><summary>上传与凭证说明</summary><p>记忆和能力扩展仅随加密备份迁移。</p><p>${secretStore.kind === 'android-keystore' ? '凭证由 Android 系统加密保存。' : '凭证仅保存在当前标签页。'}</p></details>
         <div class="cb-list" id="cb-list"><p class="sub cb-list-state">正在加载云端列表…</p></div>
       `}`;
 
@@ -196,7 +196,7 @@ async function loadList(host: HTMLElement, token: number): Promise<void> {
     const provider = await buildCurrentProvider();
     if (!provider) {
       if (token === mountToken && box.isConnected) {
-        box.innerHTML = '<p class="sub cb-list-state">填写配置并「测试连接」后，这里会列出云端备份</p>';
+        box.innerHTML = '<p class="sub cb-list-state">连接后可查看云端备份。</p>';
       }
       return;
     }
@@ -211,7 +211,7 @@ async function loadList(host: HTMLElement, token: number): Promise<void> {
 
 function renderList(box: HTMLElement, files: CloudFile[]): void {
   if (!files.length) {
-    box.innerHTML = '<p class="sub cb-list-state">云端还没有备份，点「上传到云端」生成第一份</p>';
+    box.innerHTML = '<p class="sub cb-list-state">暂无云端备份。</p>';
     return;
   }
   const shown = files.slice(0, LIST_LIMIT);
@@ -268,7 +268,7 @@ async function runTest(host: HTMLElement): Promise<void> {
     if (result?.directoryReady === false) {
       showToast('连接成功，备份目录将在首次上传时创建');
       const box = host.querySelector<HTMLElement>('#cb-list');
-      if (box) box.innerHTML = '<p class="sub cb-list-state">连接成功，首次上传时将创建备份目录</p>';
+      if (box) box.innerHTML = '<p class="sub cb-list-state">连接成功，首次上传时自动创建目录</p>';
     } else {
       showToast('连接成功，配置已保存');
       void loadList(host, mountToken);

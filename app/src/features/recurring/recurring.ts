@@ -114,7 +114,7 @@ async function refresh(): Promise<void> {
         <div><p class="label">每月固定支出</p><p class="big num expense">${formatFenCny(summary.monthlyTotal)}</p></div>
         <div><p class="label">每月固定收入</p><p class="big num income">${formatFenCny(summary.monthlyIncomeTotal)}</p></div>
       </div>
-      <p class="sub">${summary.enabledCount} 项已启用 · 到期自动处理或提醒确认</p>
+      <p class="sub">${summary.enabledCount} 项启用 · 到期入账或提醒</p>
     </section>`;
 
   /* 规则列表 */
@@ -142,10 +142,10 @@ async function refresh(): Promise<void> {
   }).join('');
   const listHtml = rules.length ? `
     <section class="card list" aria-label="周期账列表">${rowsHtml}</section>
-    <p class="tiny" style="text-align:center">入账后进入首页流水与对应收支统计 · 点行编辑</p>` : `
+    <p class="tiny" style="text-align:center">点记录可编辑，入账后同步到首页和报表。</p>` : `
     <section class="card" aria-label="周期账列表">
       <div class="rc-empty">
-        <p class="sub">还没有周期账<br>工资、房租等固定收支，设置后按期入账</p>
+        <p class="sub">工资、房租可按期入账。</p>
         <button class="btn primary" data-act="new">新建周期账</button>
       </div>
     </section>`;
@@ -153,7 +153,7 @@ async function refresh(): Promise<void> {
   const legacy = rules.filter(rule => hasInitialCatchUp(rule));
   const backfillHtml = legacy.length ? `<section class="card" aria-label="旧周期账补记">
     <h3 class="card-title">检查漏记</h3>
-    <p class="tiny">核对旧规则在创建时漏掉的到期记录，确认后补记。</p>
+    <p class="tiny">核对旧规则的漏记项，确认后补记。</p>
     ${legacy.map(rule => `<div class="field"><span>${esc(rule.name)}</span><button class="chip" data-backfill="${rule.id}" ${checkingBackfill.has(rule.id) ? 'disabled' : ''}>检查补记</button></div>`).join('')}
   </section>` : '';
   el.innerHTML = pendingHtml + backfillHtml + sumHtml + listHtml;
@@ -513,7 +513,7 @@ async function openPendingSheet(): Promise<void> {
             <button class="icon-btn" data-act="close" aria-label="关闭">${iconHtml('ic-close')}</button>
           </div>
           <div class="sheet-scroll">
-            <p class="tiny" style="padding:0 0 6px">核对金额后入账，关闭后可稍后处理</p>
+            <p class="tiny" style="padding:0 0 6px">核对后入账，也可稍后处理。</p>
             ${pendingQueue.map((p, i) => `
               <div class="field">
                 <span>${esc(p.name)}<i class="rc-due">${p.transferToAccountId != null ? '转账' : p.type === 'income' ? '收入' : '支出'} · ${mdText(p.dueAt)} 到期 · ${esc(acctName.get(p.accountId) ?? '账户已删除')}${p.transferToAccountId != null ? ` → ${esc(acctName.get(p.transferToAccountId) ?? '账户已删除')}` : ''}</i></span>

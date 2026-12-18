@@ -38,7 +38,7 @@ function choices(services: McpService[], bindings: SkillBinding[]): Candidate[] 
     const service = services.find(s => s.id === binding.serviceId);
     rows.push({
       binding, checked: true, params: Object.keys(binding.mapping ?? {}),
-      label: service?.name ?? '原服务已移除', status: '待修复，取消勾选可解除',
+      label: service?.name ?? '原服务已移除', status: '待修复，取消勾选可解绑',
     });
   }
   return rows;
@@ -52,7 +52,7 @@ function bindPicker(panel: HTMLElement, rows: Candidate[]) {
       <small class="sub">${esc(item.label)}${item.status ? ' · ' + item.status : ''}</small></span>
     </label>
     ${item.params.length ? '<details data-ext-map><summary>参数说明（可选）</summary></details>' : ''}
-  </div>`).join('') || '<p class="sub">当前可使用拾光本机能力。需要外部工具时，可先在「MCP 服务」里选择工具。</p>';
+  </div>`).join('') || '<p class="sub">如需外部工具，请先在「MCP 服务」中选择。</p>';
   filterTools(panel, '搜索服务或工具名称');
   const inputs = [...panel.querySelectorAll<HTMLInputElement>('[data-binding]')];
   // 按需展开映射，未展开时保留原有内容。
@@ -65,8 +65,8 @@ function bindPicker(panel: HTMLElement, rows: Candidate[]) {
     input.onchange = update;
     details.ontoggle = () => {
       if (!details.open || details.querySelector('input')) return;
-      details.insertAdjacentHTML('beforeend', `<p class="sub">告诉模型从哪里取值。请勿填写密钥。</p>${row.params.map(k =>
-        `<label class="ext-label">${esc(k)}<textarea rows="1" data-param maxlength="500" placeholder="如，从心愿名称提取">${esc(row.binding.mapping?.[k])}</textarea></label>`).join('')}`);
+      details.insertAdjacentHTML('beforeend', `<p class="sub">说明取值来源，勿填密钥。</p>${row.params.map(k =>
+        `<label class="ext-label">${esc(k)}<textarea rows="1" data-param maxlength="500" placeholder="例如从心愿名称提取">${esc(row.binding.mapping?.[k])}</textarea></label>`).join('')}`);
     };
   });
   return () => inputs.flatMap((input, i) => {
@@ -105,9 +105,9 @@ export function editSkill(
   const previous = draft && 'id' in draft ? draft : undefined;
   editExtension({
     title: previous ? '编辑技能 · v' + previous.version : imported ? '导入技能' : '新建技能',
-    name: draft?.name ?? '', placeholder: '如，周末借书', onSaved,
+    name: draft?.name ?? '', placeholder: '例如周末借书', onSaved,
     content: `<label class="ext-label">什么时候用
-        <textarea id="ext-description" rows="2" maxlength="500" placeholder="如，想从心愿清单里挑一本书">${esc(draft?.description)}</textarea>
+        <textarea id="ext-description" rows="2" maxlength="500" placeholder="例如从心愿清单里选书时">${esc(draft?.description)}</textarea>
       </label>
       <label class="ext-label">怎样做
         <textarea id="ext-instructions" rows="4" maxlength="16000" placeholder="先看我的待读清单，按兴趣推荐两本并说明原因。">${esc(draft?.instructions)}</textarea>
@@ -116,7 +116,7 @@ export function editSkill(
         <textarea aria-label="参考资料" id="ext-references" rows="4" maxlength="64000" placeholder="粘贴文字资料，随加密备份迁移">${esc(draft?.references)}</textarea>
       </details>
       <label class="ext-check"><input type="checkbox" id="ext-enabled" ${draft?.enabled !== false ? 'checked' : ''}>允许聊天选用</label>
-      ${imported ? '<p class="sub ext-note">已导入文字，未运行附带脚本。请先检查内容，再选择是否启用。</p>' : ''}
+      ${imported ? '<p class="sub ext-note">仅导入文字，未运行脚本。启用前请检查内容。</p>' : ''}
       <h4>关联工具</h4>
       <div data-ext-bindings></div>
       ${previous ? historyHtml(previous) + '<button class="ext-delete" data-ext-delete>删除技能</button>' : ''}`,
@@ -139,7 +139,7 @@ export function editSkill(
     });
     if (!previous) return;
     el.querySelector<HTMLButtonElement>('[data-ext-delete]')!.onclick = () => commit(async () => {
-      if (!await confirmDialog({ title: '删除此技能？', message: '将同时删除历史版本，已配置的服务不受影响。', okText: '删除', danger: true }) || signal.aborted) return;
+      if (!await confirmDialog({ title: '删除此技能？', message: '历史版本也会删除，服务不受影响。', okText: '删除', danger: true }) || signal.aborted) return;
       await deleteSkill(previous.id, previous);
       return { message: '已删除技能' };
     });
@@ -147,7 +147,7 @@ export function editSkill(
       btn.onclick = () => commit(async () => {
         const version = Number(btn.dataset.extRollback);
         if (!await confirmDialog({
-          title: '恢复到 v' + version + '？', message: '同时恢复文字、启用状态与工具关联。未保存的修改将丢弃。', okText: '恢复',
+          title: '恢复到 v' + version + '？', message: '恢复内容、启用状态和工具关联。未保存的修改将丢失。', okText: '恢复',
         }) || signal.aborted) return;
         await rollbackSkill(previous.id, version, previous);
         return { id: previous.id, message: '已恢复为所选内容' };

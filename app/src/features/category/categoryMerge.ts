@@ -26,7 +26,7 @@ export async function openCategoryMerge(kind: CategoryKind, host: HTMLElement): 
           <p class="sub">${source ? `原分类：${esc(categoryPath(source, categories))}` : '先选原分类，再选要保留的分类。'}</p>
           <div class="card list">${choices.length ? choices.map(cat => `<button class="row cm-merge-choice" data-merge-category="${cat.id}">
             <span class="e-ic sm">${iconHtml(categoryIcon(cat, categories.find(row => row.id === cat.parentId)?.name), 18)}</span>
-            <span>${esc(categoryPath(cat, categories))}</span><span class="chev">${iconHtml('ic-right', 15)}</span></button>`).join('') : '<p class="sub">没有同层级的目标分类，请先创建目标分类。</p>'}</div>
+            <span>${esc(categoryPath(cat, categories))}</span><span class="chev">${iconHtml('ic-right', 15)}</span></button>`).join('') : '<p class="sub">请先新建同级分类。</p>'}</div>
           ${source ? '<button class="btn ghost" data-merge-back>重新选择原分类</button>' : ''}
         </div>`;
       el.querySelector('[data-merge-close]')!.addEventListener('click', closeSheet, { signal: events.signal });

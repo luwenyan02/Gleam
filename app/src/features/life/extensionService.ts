@@ -27,7 +27,7 @@ function toolHtml(tool: McpTool, index: number) {
   const props = tool.inputSchema.properties;
   const fields = props && typeof props === 'object' ? Object.keys(props) : [];
   const compatible=supportsMcpSchema(tool.inputSchema);
-  const state=!compatible ? '参数约束不兼容，暂不可调用' : tool.readOnlyHint ? '服务声明只读' : '未声明只读，使用前需核对';
+  const state=!compatible ? '参数不兼容，暂不可用' : tool.readOnlyHint ? '服务声明只读' : '未声明只读，使用前请核对';
   return `<div class="ext-tool">
     <label class="ext-check">
       <input type="checkbox" data-tool="${index}" ${tool.enabled ? 'checked' : ''} ${!compatible && !tool.enabled ? 'disabled' : ''}>
@@ -49,7 +49,7 @@ export function editMcp(previous?: McpService, onSaved?: (id?: string) => void) 
   let checking: AbortController | undefined;
   editExtension({
     title: previous ? '编辑 MCP 服务' : '添加 MCP 服务',
-    name: previous?.name ?? '', placeholder: '如，公共馆藏', onSaved,
+    name: previous?.name ?? '', placeholder: '例如图书馆', onSaved,
     content: `<label class="ext-label">服务地址 · Streamable HTTP
         <input id="ext-url" type="url" autocomplete="off" autocapitalize="off" spellcheck="false"
           maxlength="2048" value="${esc(previous?.url)}" placeholder="https://example.com/mcp">
@@ -80,7 +80,7 @@ export function editMcp(previous?: McpService, onSaved?: (id?: string) => void) 
     };
     const drawTools = () => {
       list.innerHTML = tools.length ? `<h4>选择工具 · ${tools.length}</h4>
-        <p class="sub">只勾选确认可信的只读工具。已跳过声明写入的工具。</p>
+        <p class="sub">只选可信的只读工具。已跳过声明可写的工具。</p>
         ${tools.map(toolHtml).join('')}` : '';
       list.querySelectorAll<HTMLInputElement>('[data-tool]').forEach((input, i) => {
         input.onchange = () => { tools[i].enabled = input.checked; };
@@ -105,7 +105,7 @@ export function editMcp(previous?: McpService, onSaved?: (id?: string) => void) 
         updateAuth();
         drawTools();
       }
-      status.textContent = '可先保存配置。核验工具前，不会调用服务。';
+      status.textContent = '可先保存，核验后才能调用工具。';
     }
     address.oninput = () => invalidate(true);
     key.oninput = () => invalidate(false);
@@ -114,7 +114,7 @@ export function editMcp(previous?: McpService, onSaved?: (id?: string) => void) 
       key.value = '';
       updateAuth();
       invalidate(false);
-      status.textContent = '保存后清除本机密钥。取消编辑可保留。';
+      status.textContent = '保存将清除本机密钥，取消则保留。';
     };
     authPicker.onclick = () => openPickList({
       container: el, title: '认证方式', items: authentication, selected: auth,
@@ -160,11 +160,11 @@ export function editMcp(previous?: McpService, onSaved?: (id?: string) => void) 
         const retained = tools.filter(t => t.enabled);
         tools = next.map(t => ({ ...t, enabled: retained.some(old => sameMcpDefinition(t, old)) }));
         verified = true;
-        status.textContent = tools.length ? '已连接。勾选工具并保存后，聊天才可选用。' : '已连接，未发现兼容的只读工具。';
+        status.textContent = tools.length ? '已连接。勾选并保存后可在聊天中使用。' : '已连接，未找到可用的只读工具。';
         drawTools();
       } catch (e) {
         if (signal.aborted) return;
-        if (controller.signal.aborted) status.textContent = '连接已取消，原配置不变。';
+        if (controller.signal.aborted) status.textContent = '已取消连接，配置不变。';
         else error(e);
       } finally {
         checking = undefined;
@@ -176,7 +176,7 @@ export function editMcp(previous?: McpService, onSaved?: (id?: string) => void) 
     save.onclick = () => commit(async () => {
       const next = draft();
       if (previous && !onEndpoint() && !await confirmDialog({
-        title: '更改服务连接？', message: '旧密钥会被清除。与此服务关联的技能将使用新配置，请核对地址与工具。', okText: '确认更改',
+        title: '更改服务连接？', message: '旧密钥将清除，关联技能将用新配置。请核对地址和工具。', okText: '确认更改',
       })) return;
       if (signal.aborted) return;
       const newKey = next.auth === 'bearer' ? key.value.trim() : '';
@@ -193,7 +193,7 @@ export function editMcp(previous?: McpService, onSaved?: (id?: string) => void) 
     });
     if (previous) el.querySelector<HTMLButtonElement>('[data-ext-delete]')!.onclick = () => commit(async () => {
       if (!await confirmDialog({
-        title: '删除此服务？', message: '将清除本机密钥，保留技能。相关工具需要在技能中重新关联。', okText: '删除', danger: true,
+        title: '删除此服务？', message: '本机密钥将清除。技能保留，工具需重新关联。', okText: '删除', danger: true,
       }) || signal.aborted) return;
       await deleteService(previous.id, previous);
       return { message: '已删除服务' + await clearOldKey(previous) };
@@ -202,10 +202,10 @@ export function editMcp(previous?: McpService, onSaved?: (id?: string) => void) 
       if (!signal.aborted && keepKey && !has) {
         keepKey = false;
         updateAuth();
-        status.textContent = '请补填密钥，再重新连接。';
+        status.textContent = '请补填密钥后重连。';
       }
     });
-    status.textContent = verified ? '已核验。工具有变化时，请重新连接。' : '可离线保存配置。测试时仅核验连接并读取工具目录。';
+    status.textContent = verified ? '已核验。工具变更后请重连。' : '可离线保存。测试仅检查连接并读取工具列表。';
     updateAuth();
     resetButton();
     drawTools();

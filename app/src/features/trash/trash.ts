@@ -57,11 +57,11 @@ export function initTrash(): void {
 
       el.innerHTML = `
         <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;padding:0 2px 10px">
-          <p class="sub" id="tr-tip" style="padding:0;flex:1">删除的账单在这里保留 30 天，到期自动清除 · 删除的账户与账本不会自动清除，需在此手动处理</p>
+          <p class="sub" id="tr-tip" style="padding:0;flex:1">账单和记录 30 天后清除。</p>
           <button class="chip danger" id="tr-empty" style="flex:none">清空</button>
         </div>
         <section class="card list" aria-label="回收站条目"><div id="tr-list"></div></section>
-        <p class="tiny" style="text-align:center;margin-top:12px">恢复后账单回到原日期的流水中，并重新计入报表与预算</p>`;
+        <p class="tiny" style="text-align:center;margin-top:12px">账单按原日期计入报表和预算。</p>`;
 
       async function refresh(): Promise<void> {
         if (!el.isConnected) return;
@@ -69,7 +69,7 @@ export function initTrash(): void {
         if (!el.isConnected) return;
         items = list;
         el.querySelector('#tr-tip')!.textContent =
-          `删除的账单在这里保留 ${days} 天，到期自动清除 · 删除的账户与账本不会自动清除，需在此手动处理`;
+          `账单和记录 ${days} 天后清除。`;
 
         el.querySelector('#tr-list')!.innerHTML = items.length ? items.map((item, i) => {
           const left = Math.max(0, days - Math.floor((Date.now() - item.deletedAt) / 86400000));
@@ -94,7 +94,7 @@ export function initTrash(): void {
               <div class="e-main"><p class="e-title">${esc(itemName(item, cats))}</p><p class="e-meta">${LIFE_LABEL[item.note.kind] ?? '生活记录'} · ${md(item.deletedAt)}删除，${leftTxt}</p></div>
               <button class="restore-link" data-restore="${i}">恢复</button>
             </div>`;
-        }).join('') : '<p class="sub" style="padding:12px 2px">回收站是空的 · 删除的账单与生活记录会先到这里</p>';
+        }).join('') : '<p class="sub" style="padding:12px 2px">回收站是空的。</p>';
       }
 
       el.addEventListener('click', (e) => {

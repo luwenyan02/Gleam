@@ -64,7 +64,7 @@ export function initTagMerchant(): void {
       let merchants: Merchant[] = [];
 
       el.innerHTML = `
-        <p class="sub" style="padding:0 2px 10px">标签归类账单，常用商家自动排前</p>
+        <p class="sub" style="padding:0 2px 10px">标签归类账单，常用商家优先。</p>
         <section class="card list" aria-label="标签管理">
           <div class="card-heading" style="padding:10px 2px 0">
             <h3 class="card-title" style="padding:0">标签</h3>
@@ -93,7 +93,7 @@ export function initTagMerchant(): void {
             </button>
             <button class="icon-btn tm-edit" data-edit-tag="${t.id}" aria-label="编辑标签 ${esc(t.name)}">${iconHtml('ic-pen', 16)}</button>
           </div>`).join('')
-          : '<p class="sub" style="padding:12px 2px">还没有标签，记账时可添加</p>';
+          : '<p class="sub" style="padding:12px 2px">暂无标签，记账时也可添加。</p>';
 
         el.querySelector('#tm-shops')!.innerHTML = merchants.length ? merchants.map((m) => `
           <div class="tm-manage-row">
@@ -105,7 +105,7 @@ export function initTagMerchant(): void {
             </button>
             <button class="icon-btn tm-edit" data-edit-shop="${m.id}" aria-label="编辑商家 ${esc(m.name)}">${iconHtml('ic-pen', 16)}</button>
           </div>`).join('')
-          : '<p class="sub" style="padding:12px 2px">还没有商家，记账时可选择</p>';
+          : '<p class="sub" style="padding:12px 2px">点「新建商家」添加。</p>';
       }
 
       el.addEventListener('click', (e) => {
@@ -307,7 +307,7 @@ function openTagEdit(tag: Tag): void {
           <div class="field"><span>颜色</span><button class="pick-trigger" id="tm-color" type="button" aria-haspopup="listbox">${color ? ['橙红', '橙色', '紫色', '青绿', '蓝色', '粉红'][TAG_COLORS.indexOf(color as typeof TAG_COLORS[number])] ?? '跟随主题' : '跟随主题'}</button></div>
           <button class="btn primary" data-act="save" style="margin-top:14px">保存修改</button>
           <button class="btn ghost" data-act="del" style="margin-top:10px;color:var(--over)">删除标签</button>
-          <p class="tiny" style="text-align:center;margin-top:10px">删除后将从所有关联账单移除该标签 · 账单本身不受影响</p>
+          <p class="tiny" style="text-align:center;margin-top:10px">仅移除标签，保留关联账单。</p>
         </div>`;
       el.addEventListener('click', (e) => {
         if ((e.target as HTMLElement).closest('#tm-color')) {
@@ -365,10 +365,10 @@ function openShopEdit(m: Merchant): void {
         </div>
         <div class="sheet-scroll">
           <div class="field"><span>名称</span><input class="note" id="tm-name" maxlength="12" value="${esc(m.name)}" style="margin-bottom:0;flex:1"></div>
-          <p class="tiny" style="padding:4px 0 0">已使用 ${m.useCount} 次 · 常用商家在记一笔时自动排前</p>
+          <p class="tiny" style="padding:4px 0 0">已使用 ${m.useCount} 次 · 常用商家优先显示</p>
           <button class="btn primary" data-act="save" style="margin-top:14px">保存修改</button>
           <button class="btn ghost" data-act="del" style="margin-top:10px;color:var(--over)">删除商家</button>
-          <p class="tiny" style="text-align:center;margin-top:10px">删除后引用它的账单会清除商家信息 · 账单本身不受影响</p>
+          <p class="tiny" style="text-align:center;margin-top:10px">仅清除商家信息，保留关联账单。</p>
         </div>`;
       el.addEventListener('click', (e) => {
         const act = (e.target as HTMLElement).closest<HTMLElement>('[data-act]')?.dataset.act;

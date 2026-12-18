@@ -119,7 +119,7 @@ async function refresh(): Promise<void> {
       </div>
       ${summary ? `<p class="sub" data-extension-summary>${esc(summary)}</p>` : ''}
       <button class="btn primary" data-act="backup">立即备份（下载 .skbak）</button>
-      <p class="tiny" style="margin-top:8px">默认加密，记忆和能力扩展仅随加密备份迁移。</p>
+      <p class="tiny" style="margin-top:8px">仅加密备份包含记忆和能力扩展。</p>
     </section>
 
     <h3 class="bk-group-title">云端配置</h3>
@@ -133,9 +133,9 @@ async function refresh(): Promise<void> {
           <span class="e-ic neutral">${iconHtml(r.encrypted ? 'ic-lock' : 'ic-file', 18)}</span>
           <div class="e-main"><p class="e-title" title="${esc(r.fileName)}">${esc(r.fileName)}</p><p class="e-meta"><span>${fmtTime(r.createdAt)}</span> · <span>${fmtSize(r.size)}</span> · <span>${r.entryCount} 条账单</span>${r.encrypted ? ' · <span>已加密</span>' : ''}</p><p class="e-meta">${r.provider === 'email' ? '邮件服务器已接收' : r.provider === 'webdav' ? '已上传 WebDAV' : r.provider === 's3' ? '已上传 S3' : '已导出到本机'} · ${r.fileId ? '本机副本可用' : '需选择备份文件'}</p></div>
           <button class="restore-link" ${r.fileId ? `data-history-file="${esc(r.fileId)}"` : 'data-act="restore" aria-label="选文件恢复"'}>${r.fileId ? '恢复' : '选文件'}</button>
-        </div>`).join('') : '<p class="sub cb-list-state">还没有备份记录，也可选择已有备份文件恢复。</p>'}
-      <p class="bk-history-note">恢复将全量替换账本和生活数据，7 天内可撤销。</p>
-      <details class="backup-details"><summary>本机副本说明</summary><p>本机保留最近 10 份副本（合计最多 100 MB）；更早的备份请选择文件。卸载或清除应用数据会丢失本机副本。</p></details>
+        </div>`).join('') : '<p class="sub cb-list-state">可从备份文件恢复。</p>'}
+      <p class="bk-history-note">恢复会覆盖本机数据。<span class="bk-phrase">7 天内可撤销。</span></p>
+      <details class="backup-details"><summary>本机副本说明</summary><p>本机最多保留 10 份，总计不超过 100 MB。更早的备份请从文件恢复。</p><p>卸载或清除应用数据会丢失本机副本。</p></details>
     </section>
 
     ${snapshots.length ? `
@@ -146,7 +146,7 @@ async function refresh(): Promise<void> {
           <div class="e-main"><p class="e-title">${esc(s.label)}</p><p class="e-meta">${fmtTime(s.createdAt)} · ${s.counts.entries ?? 0} 条账单</p></div>
           <button class="restore-link" data-undo="${s.id}">撤销到此</button>
         </div>`).join('')}
-      <p class="bk-history-note">撤销会将全部数据恢复至所选时点。</p>
+      <p class="bk-history-note">撤销后，所有数据将回到所选时间。</p>
     </section>` : ''}
 
     <h3 class="bk-group-title">Excel 导入导出</h3>
@@ -156,22 +156,25 @@ async function refresh(): Promise<void> {
         <button class="chip" id="bk-month" data-act="month-pick">${fmtMonth(exMonth)}</button>
         <button class="btn ghost" data-act="excel">导出 Excel</button>
       </div>
-      <p class="tiny" style="margin-top:8px">Excel 用于查看与交换账单，不能完整恢复退款关联。完整迁移请用加密的 .skbak 备份。</p>
+      <p class="tiny" style="margin-top:8px">Excel 可能丢失退款关联。<span class="bk-phrase">迁移请用加密备份。</span></p>
     </section>
 
     <section class="card" id="migrate-block" aria-label="账单导入">
-      <h3 class="card-title">导入账单</h3>
-      <div class="flt-row" role="tablist" aria-label="导入来源" style="margin-bottom:10px">
-        <button class="chip active" data-src="wacai" role="tab" aria-selected="true">挖财 Excel</button>
-        <button class="chip" data-src="wechat" role="tab" aria-selected="false">微信账单</button>
-        <button class="chip" data-src="alipay" role="tab" aria-selected="false">支付宝账单</button>
+      <div class="bk-import-head">
+        <h3 class="card-title">导入账单</h3>
+        <span class="tiny" id="bk-import-formats">${importFormats()}</span>
       </div>
-      <p class="sub" id="bk-import-desc" style="margin-bottom:10px">${IMPORT_COPY[importSource].desc}</p>
+      <div class="flt-row" role="tablist" aria-label="导入来源">
+        ${importTab('wacai', '挖财 Excel')}
+        ${importTab('wechat', '微信账单')}
+        ${importTab('alipay', '支付宝账单')}
+      </div>
+      <p class="tiny" id="bk-import-desc">${IMPORT_COPY[importSource].desc}</p>
       <div class="btn-row">
-        <button class="btn ghost" data-act="pick-import" id="bk-import-pick">${IMPORT_COPY[importSource].button}</button>
+        <button class="btn ghost" data-act="pick-import" id="bk-import-pick">选择文件</button>
         <button class="btn primary" disabled>开始导入</button>
       </div>
-      <p class="tiny">支持 .xlsx / .xls，导入前自动备份，7 天内可撤销</p>
+      <p class="tiny">导入前自动备份，7 天内可撤销。</p>
     </section>`;
 
   // 事务提交的关联事件可能重绘本页，此时入口仍需保持禁用。
@@ -269,7 +272,7 @@ function askPassword(): Promise<string | undefined> {
           </div>
           <div class="sheet-scroll bk-form">
             <input class="note" type="password" id="rp-pwd" placeholder="输入备份口令" autocomplete="off">
-            <p class="tiny" style="margin-bottom:8px">口令不存储、不可找回；输入错误将无法解密</p>
+            <p class="tiny" style="margin-bottom:8px">请输入备份时设置的口令，忘记后无法找回。</p>
             <button class="btn primary" data-act="ok">解密并继续</button>
           </div>`;
         el.addEventListener('click', (e) => {
@@ -419,31 +422,32 @@ async function runUndoSnapshot(id: number): Promise<void> {
 /** 当前选择的导入来源；微信/支付宝走本地导出适配器 */
 let importSource: ImportSource = 'wacai';
 
-const IMPORT_COPY: Record<ImportSource, { desc: string; accept: string; button: string }> = {
-  wacai: {
-    desc: '支持挖财 Excel；导入前可预览字段识别与分类、账户映射，确认后才写入本地账本。',
-    accept: '.xls,.xlsx',
-    button: '选择 Excel 文件',
-  },
-  wechat: {
-    desc: '支持微信本地导出的 CSV / Excel 明细；中性资金流转、退款和未完成交易默认不导入，列入异常清单核对。',
-    accept: '.csv,.xls,.xlsx',
-    button: '选择微信账单文件',
-  },
-  alipay: {
-    desc: '支持支付宝本地导出的 CSV / Excel 明细；中性资金流转、退款和未完成交易默认不导入，列入异常清单核对。',
-    accept: '.csv,.xls,.xlsx',
-    button: '选择支付宝账单文件',
-  },
+const PAYMENT_FILE = {
+  desc: '默认跳过划转、退款和未完成交易',
+  accept: '.csv,.xls,.xlsx',
+};
+const IMPORT_COPY: Record<ImportSource, { desc: string; accept: string }> = {
+  wacai: { desc: '核对分类和账户后确认导入。', accept: '.xls,.xlsx' },
+  wechat: PAYMENT_FILE,
+  alipay: PAYMENT_FILE,
 };
 
-function pickImportFile(): void {
+function importTab(source: ImportSource, label: string): string {
+  const selected = source === importSource;
+  return `<button class="chip${selected ? ' active' : ''}" data-src="${source}" role="tab" aria-selected="${selected}">${label}</button>`;
+}
+
+function importFormats(): string {
+  return IMPORT_COPY[importSource].accept.split(',').join(' / ');
+}
+
+function pickImportFile(source: ImportSource): void {
   const input = document.createElement('input');
   input.type = 'file';
-  input.accept = IMPORT_COPY[importSource].accept;
+  input.accept = IMPORT_COPY[source].accept;
   input.onchange = () => {
     const file = input.files?.[0];
-    if (file) void openImportWizardFor(file, importSource);
+    if (file) void openImportWizardFor(file, source);
   };
   input.click();
 }
@@ -465,8 +469,6 @@ export function initBackup(): void {
           void runRestore(historyFile);
         } else if (undoId) {
           void runUndoSnapshot(Number(undoId));
-        } else if (t.closest('[data-src]') && t.closest<HTMLElement>('[data-src]')!.dataset.src !== 'wacai') {
-          showToast('当前仅支持挖财 Excel');
         } else if (act === 'backup') openBackupSheet(el.querySelector('[data-extension-summary]')?.textContent ?? '');
         else if (act === 'restore') pickRestoreFile();
         else if (act === 'wifi') {
@@ -494,7 +496,7 @@ export function initBackup(): void {
             },
           });
           document.body.appendChild(panel);
-        } else if (act === 'pick-import') pickImportFile();
+        } else if (act === 'pick-import') pickImportFile(importSource);
         const src = t.closest<HTMLElement>('[data-src]')?.dataset.src as ImportSource | undefined;
         if (src && src !== importSource) {
           importSource = src;
@@ -503,8 +505,8 @@ export function initBackup(): void {
             chip.classList.toggle('active', on);
             chip.setAttribute('aria-selected', String(on));
           }
+          el.querySelector<HTMLElement>('#bk-import-formats')!.textContent = importFormats();
           el.querySelector<HTMLElement>('#bk-import-desc')!.textContent = IMPORT_COPY[importSource].desc;
-          el.querySelector<HTMLElement>('#bk-import-pick')!.textContent = IMPORT_COPY[importSource].button;
         }
       });
       void refresh();

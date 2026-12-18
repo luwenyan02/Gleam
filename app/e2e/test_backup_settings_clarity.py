@@ -105,7 +105,40 @@ def run(browser, width, scheme):
     expect(status.locator('.bs-stats')).to_have_text(f'回收站账单 1 账户 {expected_accounts} 生活记录 1')
     expect(status.locator('[data-life-counts] span')).to_have_text(['心愿 1', '待办 2', '打卡 3', '记忆 1'])
     assert '条记录' not in status.inner_text()
-    expect(backup).to_contain_text('恢复将全量替换')
+    expect(backup).to_contain_text('恢复会覆盖本机数据。7 天内可撤销')
+    # 短提示应直接读完，不把可用空间人为分成两半。三种来源的格式需与文件选择器一致。
+    export_hint = backup.locator('[aria-label="Excel 导出"] p.tiny')
+    expect(export_hint).to_contain_text('退款关联')
+    expect(export_hint).to_contain_text('加密备份')
+    for source in ('wechat', 'alipay', 'wacai'):
+        backup.locator(f'[data-src="{source}"]').click()
+        assert '仅支持挖财' not in page.locator('#toast').inner_text()
+        if source == 'wechat' and width == 360:
+            backup.locator('.sub-head [data-act="back"]').click()
+            backup.wait_for(state='detached')
+            page.locator('[data-sub="sp-backup"]').click()
+        expect(backup.locator('[data-src][aria-selected="true"]')).to_have_attribute('data-src', source)
+        desc = backup.locator('#bk-import-desc')
+        expect(desc).to_contain_text('确认' if source == 'wacai' else '退款')
+        for hint in (export_hint, desc, backup.locator('#migrate-block p.tiny:last-child')):
+            assert hint.evaluate('e => e.offsetHeight <= parseFloat(getComputedStyle(e).lineHeight)+1'), (width, hint.inner_text())
+        with page.expect_file_chooser() as chooser:
+            backup.locator('#bk-import-pick').click()
+        formats = chooser.value.element.get_attribute('accept').split(',')
+        expect(backup.locator('#bk-import-formats')).to_have_text(' / '.join(formats))
+        assert ('.csv' in formats) == (source != 'wacai')
+    expect(backup.locator('#migrate-block')).to_contain_text('7 天内可撤销')
+    if width == 360:
+        page.set_viewport_size({'width': 320, 'height': 720})
+        page.evaluate("document.documentElement.style.setProperty('--seed-type','1.3')")
+        assert backup.locator('#migrate-block .flt-row').evaluate('e => e.scrollWidth <= e.clientWidth + 1')
+        for button in backup.locator('#migrate-block button').all():
+            assert button.evaluate('''el => {
+                const r = document.createRange(); r.selectNodeContents(el);
+                return r.getClientRects().length === 1 && el.scrollWidth <= el.clientWidth + 1
+            }'''), button.inner_text()
+        page.evaluate("document.documentElement.style.removeProperty('--seed-type')")
+        page.set_viewport_size({'width': width, 'height': 844})
     retention = backup.locator('details').filter(has=page.get_by_text('本机副本说明', exact=True))
     expect(retention).not_to_have_attribute('open', '')
     retention.locator('summary').press('Enter')

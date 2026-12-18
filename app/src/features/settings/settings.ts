@@ -70,7 +70,7 @@ async function refresh(): Promise<void> {
       <h3 class="card-title">安全</h3>
       <div class="field"><span>应用锁（PIN 码）</span>${switchHtml('pin', !!pin, '应用锁')}</div>
       ${pin ? `<div class="field"><span>修改 PIN 码</span><button class="chip" data-act="change-pin">修改</button></div>` : ''}
-      ${pin && bioOk ? `<div class="field"><span>Touch ID / 生物识别</span>${switchHtml('bio', !!webauthn, '生物识别解锁')}</div>` : ''}
+      ${pin && bioOk ? `<div class="field"><span>生物识别解锁</span>${switchHtml('bio', !!webauthn, '生物识别解锁')}</div>` : ''}
     </section>
 
     <section class="card" aria-label="外观">
@@ -94,7 +94,7 @@ async function refresh(): Promise<void> {
         <button class="pick-trigger" id="accounting-month-start" type="button" aria-haspopup="listbox">每月 ${monthStartDay} 日</button>
       </div>
       <div class="field"><span>本期范围</span><span class="sub">${formatAccountingRange(currentAccountingRange)}</span></div>
-      <div class="field"><span>预算自动延续到下月</span>${switchHtml('budget', autoRenew as boolean, '预算自动延续')}</div>
+      <div class="field"><span>下月沿用预算</span>${switchHtml('budget', autoRenew as boolean, '预算自动延续')}</div>
     </section>
 
     <section class="card" aria-label="数据">
@@ -131,7 +131,7 @@ function openPinSheet(mode: 'set' | 'change' | 'off'): void {
           ${mode !== 'off' ? `
           <input type="password" inputmode="numeric" id="pin-1" placeholder="新 PIN 码（4-12 位数字）" autocomplete="off" maxlength="12">
           <input type="password" inputmode="numeric" id="pin-2" placeholder="再次输入新 PIN 码" autocomplete="off" maxlength="12">` : ''}
-          <p class="settings-status" style="margin-bottom:8px">忘记 PIN 将无法解锁，请牢记。</p>
+          <p class="settings-status" style="margin-bottom:8px">忘记 PIN 将无法解锁。</p>
           <button class="btn primary" data-act="ok">${mode === 'off' ? '确认关闭' : '保存'}</button>
         </div>`;
       el.addEventListener('click', (e) => {

@@ -44,7 +44,7 @@ export function openAbout(info: AppVersionInfo): void {
             </section>
             <button class="btn" data-update-cancel hidden>取消操作</button>
             <details data-update-config><summary>GitHub 访问设置</summary>
-              <p class="sub">直接检查拾光的公开正式版即可。访问受限时可选填只读 Token。</p>
+              <p class="sub">仅在访问受限时填写只读 Token。</p>
               <label for="update-token">只读 GitHub Token</label>
               <div class="about-token-input"><input id="update-token" type="password" autocomplete="off" autocapitalize="none" spellcheck="false" maxlength="255" placeholder="点击右侧粘贴" readonly disabled><button class="btn secondary" type="button" data-update-paste disabled>粘贴</button></div>
               <div class="about-token-actions"><button class="btn primary" data-update-save disabled>保存并验证</button><button class="btn secondary" data-update-clear hidden>移除 Token</button></div>

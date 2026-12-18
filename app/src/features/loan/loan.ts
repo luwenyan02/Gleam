@@ -28,7 +28,7 @@ async function refresh(): Promise<void> {
         <span class="e-ic">${iconHtml('ic-wallet')}</span>
         <div class="e-main"><p class="e-title">${esc(account.name)}</p><p class="e-meta">应收应付账户${account.hidden ? ' · 已隐藏' : ''}</p></div>
         <span class="acct-amt num">${account.balance > 0 ? '应收 ' + formatFenCny(account.balance) : account.balance < 0 ? '应付 ' + formatFenCny(-account.balance) : '已结清'}</span>
-      </button>`).join('') || '<p class="sub" style="padding:18px">暂无应收应付账户；可在这里新建，或从账户页添加。</p>'}
+      </button>`).join('') || '<p class="sub" style="padding:18px">暂无应收应付账户。</p>'}
     </section>
     <button class="btn ghost" data-new-loan-account>新建应收应付账户</button>
     <p class="tiny" style="margin-top:12px">借贷本金不计收支，余额与账户页同步</p>`;

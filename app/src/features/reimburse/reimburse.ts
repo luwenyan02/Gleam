@@ -119,7 +119,7 @@ export function initReimburse(): void {
         <section class="card" aria-label="报销统计口径">
           <div class="field"><span>报销款计入收入统计</span><button class="switch" id="rb-mode" role="switch" aria-checked="false" aria-label="报销款计入收入统计"></button></div>
           <p class="rb-mode-summary" id="rb-mode-summary"></p>
-          <details class="rb-details"><summary>到账与差额说明</summary><p>每笔确认后一次结清；实收不足原金额时，差额继续计入支出，不再列为待报销。</p></details>
+          <details class="rb-details"><summary>到账与差额说明</summary><p>确认后一次结清。未报销的差额继续计入支出，不再待报销。</p></details>
         </section>
         <section class="card list" aria-label="已报销记录">
           <h3 class="card-title" style="padding:10px 2px 0">已报销</h3>
@@ -154,7 +154,7 @@ export function initReimburse(): void {
             <div class="e-main"><p class="e-title">${rowTitle(e, cats)}</p><p class="e-meta">${md(e.occurredAt)} · ${esc(cats.get(e.categoryId ?? -1) ?? '未分类')} · ${esc(acctMap.get(e.accountId ?? -1)?.name ?? '账户')}</p></div>
             <p class="e-amt num">¥${formatFen(e.amount)}</p>
           </div>`).join('')
-          : '<p class="sub" style="padding:12px 2px">记账时勾选「报销」，账单会显示在这里。</p>';
+          : '<p class="sub" style="padding:12px 2px">记账时勾选「报销」即可。</p>';
         updateSelInfo();
 
         const sw = el.querySelector<HTMLElement>('#rb-mode')!;
@@ -246,14 +246,14 @@ async function openSettleSheet(picked: Entry[], onDone: () => void): Promise<voi
               ${visible.map((a) => `<button class="chip${a.id === acctId ? ' active' : ''}" data-acct="${a.id}">${esc(a.name)}</button>`).join('')}
             </div>
           </div>
-          <p class="rb-mode-summary">按实收填写，确认后一次结清；差额计入支出，不再待报销。</p>
+          <p class="rb-mode-summary">填写实收金额。结清后差额计入支出，不再待报销。</p>
           ${picked.map((e) => `
             <div class="rb-amt-row">
               <div class="e-main"><p class="e-title">${rowTitle(e, cats)}</p><p class="e-meta">${md(e.occurredAt)} · 原金额 ¥${formatFen(e.amount)}</p></div>
               <input class="note num" data-amt="${e.id}" inputmode="decimal" value="${formatFen(e.amount).replace(/,/g, '')}">
             </div>`).join('')}
           <button class="btn primary" data-act="settle" style="margin-top:14px">确认一次结清</button>
-          <p class="tiny" style="text-align:center;margin-top:10px">${countIn ? '当前口径：到账记为一笔「报销」收入，计入收入统计' : '当前口径：到账只冲抵原支出，不计入收入统计'}</p>
+          <p class="tiny" style="text-align:center;margin-top:10px">${countIn ? '到账计入「报销」收入。' : '到账冲抵原支出，不计入收入。'}</p>
         </div>`;
 
       el.addEventListener('click', (e) => {

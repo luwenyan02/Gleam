@@ -64,30 +64,30 @@ function renderContent(el: HTMLElement): void {
       ${rowHtml('sp-reimburse', 'ic-file', '报销管理', '读取中')}
       ${rowHtml('sp-budget', 'ic-coin', '预算中心', '读取中')}
       ${rowHtml('sp-loan', 'ic-loan-in', '应收应付', '读取中')}
-      ${rowHtml('sp-recurring', 'ic-repeat', '周期账', '固定支出自动入账')}
+      ${rowHtml('sp-recurring', 'ic-repeat', '周期账', '固定收支')}
       ${rowHtml('sp-categories', 'ic-set', '分类管理', '支出两级 · 收入单级')}
-      ${rowHtml('sp-template-manage', 'ic-bolt', '速记模板', '分类加金额 · 一键记账')}
-      ${rowHtml('sp-tags', 'ic-tag', '标签与商家', '排行与筛选维度')}
+      ${rowHtml('sp-template-manage', 'ic-bolt', '速记模板', '一键填单')}
+      ${rowHtml('sp-tags', 'ic-tag', '标签与商家', '查看排行')}
     `, '记账偏好')}
     ${groupHtml('数据与备份', `
       ${rowHtml('sp-backup', 'ic-cloud', '备份与恢复', '读取中')}
-      ${rowHtml('sp-trash', 'ic-trash', '回收站', '删除账单保留 30 天')}
+      ${rowHtml('sp-trash', 'ic-trash', '回收站', '已删账单和记录')}
     `, '数据与备份', `<aside class="mine-backup-reminder" data-backup-reminder hidden aria-label="备份提醒">
-      <p>账本保存在本机，建议备份一份。</p>
+      <p>账本仅存本机，建议备份。</p>
       <div class="mine-backup-actions"><button class="btn primary" data-backup-now>去备份</button><button class="btn ghost" data-dismiss-backup>7 天后提醒</button></div>
     </aside>`)}
     ${groupHtml('智能能力与通知', `
-      ${rowHtml('sp-ai-settings', 'ic-set', 'AI 配置', 'AI 记账 · 百炼短语音')}
-      ${rowHtml('sp-ai-inbox', 'ic-ai', 'AI 记账收件箱', '分享截图 · 粘贴账单')}
+      ${rowHtml('sp-ai-settings', 'ic-set', 'AI 配置', '记账与语音')}
+      ${rowHtml('sp-ai-inbox', 'ic-ai', 'AI 记账收件箱', '截图与文字')}
     `, '智能能力与通知')}
     ${groupHtml('外观与安全', `
-      ${rowHtml('sp-settings', 'ic-set', '设置中心', '通知 · 外观 · 应用锁')}
+      ${rowHtml('sp-settings', 'ic-set', '设置中心', '偏好与安全')}
     `, '外观与安全')}
     <section class="mine-group" aria-label="关于和帮助">
       <h3>关于和帮助</h3><div class="card list">
       <button class="row" data-help-manual>
         <span class="e-ic">${iconHtml('ic-book', 18)}</span>使用手册
-        <span class="row-note">操作说明与图解</span>
+        <span class="row-note">图文指南</span>
         <span class="chev">${iconHtml('ic-right', 15)}</span>
       </button>
       <button class="row" data-about>
@@ -97,7 +97,7 @@ function renderContent(el: HTMLElement): void {
       </button>
       </div>
     </section>
-    <p class="tiny" style="text-align:center;padding:4px 0 10px">账本数据本地保存 · 云备份、AI 识别和检查更新由你主动发起</p>`;
+    <p class="tiny" style="text-align:center;padding:4px 0 10px">账本保存在本机。云备份、AI 识别和检查更新由你发起。</p>`;
 }
 
 /** 内容先显示，摘要分别更新；同一页面只保留一组读取，变化后再刷新。 */
@@ -113,9 +113,9 @@ function refresh(): Promise<void> {
   const summary = summaryTask ??= getMineEntrySummary(() => body === el && el.isConnected && !el.inert && currentPage() === 'page-mine');
   void summary.catch(() => { if (summaryTask === summary) summaryTask = undefined; });
   const stats = summary.then(summary => {
-    text('[data-mine-stats]', `已记录 ${summary.days} 天 · ${summary.count} 条流水`);
+    text('[data-mine-stats]', `记录 ${summary.days} 天 · ${summary.count} 条流水`);
     text('[data-sub="sp-reimburse"] .row-note', summary.pendingCount
-      ? `${summary.pendingCount} 笔 · ${formatFenCny(summary.pendingAmount)}` : '待报销归集');
+      ? `${summary.pendingCount} 笔 · ${formatFenCny(summary.pendingAmount)}` : '暂无待报销');
   }).catch(() => {
     text('[data-mine-stats]', '流水统计暂不可用');
     text('[data-sub="sp-reimburse"] .row-note', '暂未读取');
@@ -132,7 +132,7 @@ function refresh(): Promise<void> {
     const iOwe = contacts.reduce((sum, contact) => sum + Math.max(0, -contact.balance), 0);
     const note = contacts.length
       ? [owedToMe > 0 ? `待收 ${formatFenCny(owedToMe)}` : '', iOwe > 0 ? `待还 ${formatFenCny(iOwe)}` : ''].filter(Boolean).join(' · ') || `${contacts.length} 个账户 · 已结清`
-      : '借入借出与还款收款';
+      : '借款与还款';
     text('[data-sub="sp-loan"] .row-note', note);
   }).catch(() => text('[data-sub="sp-loan"] .row-note', '暂未读取'));
   const version = getAppVersion().then(info => {

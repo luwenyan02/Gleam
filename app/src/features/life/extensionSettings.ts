@@ -63,7 +63,7 @@ function renderExtensions(body: HTMLElement): void {
       <button class="btn compact primary" data-ext-new></button>
     </div>
     <section data-ext-list aria-live="polite"></section>
-    <p class="sub ext-hint">技能、服务与关联随加密完整备份迁移。密钥需在新设备重新填写。</p>`;
+    <p class="sub ext-hint">扩展随加密备份迁移，密钥需重填。</p>`;
   const list = body.querySelector<HTMLElement>('[data-ext-list]')!;
   const add = body.querySelector<HTMLButtonElement>('[data-ext-new]')!;
   const file = body.querySelector<HTMLInputElement>('input[type=file]')!;
@@ -87,8 +87,8 @@ function renderExtensions(body: HTMLElement): void {
       list.innerHTML = `<div class="card ext-empty">
         <span class="e-ic">${iconHtml(skills ? 'ic-book' : 'ic-cloud', 22)}</span>
         <strong>${skills ? '把常用做法存成技能' : '连接你信任的服务'}</strong>
-        <p class="sub">${skills ? '写下什么时候用、怎样做。也可以在聊天里把一次满意的做法存下来。' :
-          '添加 HTTPS 地址，测试连接后选择只读工具。支持 Streamable HTTP。'}</p>
+        <p class="sub">${skills ? '可新建或从聊天中保存。' :
+          '用 HTTPS 接入只读工具。'}</p>
       </div>`;
     } else {
       list.innerHTML = `<div class="card list">${rows.map((item, index) => {

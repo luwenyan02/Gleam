@@ -407,7 +407,7 @@ function renderStep(): void {
   if (!el?.isConnected || !st) return;
   if (st.step === 2) el.innerHTML = stepsHtml(2) + precheckHtml(st);
   else if (st.step === 3) el.innerHTML = stepsHtml(3) + mappingHtml(st);
-  else if (st.step === 4) el.innerHTML = `${stepsHtml(4)}<section class="card"><h3 class="card-title">正在导入…</h3><p class="sub">已自动备份，正在导入，请勿关闭页面</p></section>`;
+  else if (st.step === 4) el.innerHTML = `${stepsHtml(4)}<section class="card"><h3 class="card-title">正在导入…</h3><p class="sub">已自动备份，请勿关闭页面</p></section>`;
   else el.innerHTML = stepsHtml(5) + reportHtml(st);
 }
 
@@ -418,12 +418,12 @@ function precheckHtml(st: WizardState): string {
   return `
     <section class="card">
       <h3 class="card-title">解析预检 · ${esc(st.file.name)}<span class="tiny" style="margin-left:8px">来源：${esc(SOURCE_LABEL[st.result.source ?? 'wacai'])}</span></h3>
-      <p class="sub">共解析出 <b>${rows.length}</b> 条有效流水（空行已跳过）</p>
+      <p class="sub">有效流水 <b>${rows.length}</b> 条，已跳过空行</p>
       <div class="imp-stat">
         <b>支出 ${counts.expense}</b><b>收入 ${counts.income}</b>
         <b>转账 ${counts.transfer}</b><b>借贷 ${counts.loan}</b>
       </div>
-      <p class="sub" style="margin-top:10px">待确认：未匹配分类 ${unCat} 项 · 未匹配账户 ${unAcct} 项（下一步指定或自动新建）</p>
+      <p class="sub" style="margin-top:10px">待匹配：分类 ${unCat} 项 · 账户 ${unAcct} 项</p>
       ${issues.length ? `
       <div class="imp-issues">
         <p><b>格式异常 ${issues.length} 行（将跳过）</b></p>
@@ -464,7 +464,7 @@ function mappingHtml(st: WizardState): string {
   const duplicateReview = st.duplicateCandidates?.length ? `
       <div class="imp-duplicates" aria-label="疑似重复确认">
         <p><b>发现 ${st.duplicateCandidates.length} 条疑似重复</b></p>
-        <p class="tiny">相同时间、金额和账户不等于同一笔流水。以下默认跳过；确认确为不同流水时，可逐条选择仍然导入。</p>
+        <p class="tiny">疑似重复的流水默认跳过。确认是不同交易后，可逐笔导入。</p>
         ${st.duplicateCandidates.map((candidate) => {
           const row = duplicateRows.get(candidate.rowNo)!;
           const date = new Date(row.occurredAt);
@@ -483,23 +483,23 @@ function mappingHtml(st: WizardState): string {
   return `
     <section class="card imp-map">
       <h3 class="card-title">映射确认</h3>
-      ${st.replaceLedger ? '<p class="sub">替换账本 · 全部新建 · 保留文件中每一笔流水</p>' : ''}
+      ${st.replaceLedger ? '<p class="sub">替换账本，保留文件中所有流水</p>' : ''}
       ${unCats.length || unAccts.length ? `
-      <p class="sub">以下项目需确认映射；未匹配项可自动新建，多个同名候选须手动选择</p>
+      <p class="sub">未匹配的项目可自动新建，遇到同名项请手动选择。</p>
       ${unCats.length ? `
       <table class="map-table"><thead><tr><th>挖财分类</th><th>拾光处理</th></tr></thead><tbody>
         ${unCats.map((p) => `<tr><td>${esc(p.name)}${p.type === 'income' ? '（收入）' : ''}</td><td><button class="pick-btn" data-cat="${esc(p.key)}">${catLabel(p)}</button></td></tr>`).join('')}
       </tbody></table>` : ''}
       ${unAccts.length ? `
-      <p class="tiny">新建账户类型按名称建议，点右侧可修改；文件不含原账户类型。</p>
+      <p class="tiny">文件未提供账户类型，已按名称推荐，可修改。</p>
       <table class="map-table" style="margin-top:10px"><thead><tr><th>挖财账户</th><th>拾光处理</th></tr></thead><tbody>
         ${unAccts.map((p) => `<tr><td>${esc(p.name)}${p.role === 'loan' ? '（应收/应付）' : p.role === 'fund' ? '（借贷资金账户）' : '（普通账户）'}</td><td><button class="pick-btn" data-acct="${esc(p.key)}">${acctLabel(p)}</button></td></tr>`).join('')}
       </tbody></table>` : ''}
       <div class="btn-row" style="margin-top:12px">
         <button class="btn ghost" data-act="auto-all">按建议自动处理</button>
-      </div>` : '<p class="sub">全部分类与账户均已精确匹配，无需处理 ✓</p>'}
+      </div>` : '<p class="sub">分类和账户已全部匹配</p>'}
       ${duplicateReview}
-      <p class="tiny" style="margin-top:10px">${st.replaceLedger ? '导入前自动创建本地快照，保留原文件全部流水' : '导入前会先预检疑似重复并自动创建本地快照'}（7 天内可撤销）</p>
+      <p class="tiny" style="margin-top:10px">${st.replaceLedger ? '替换前自动备份' : '导入前自动查重并备份'}（7 天内可撤销）</p>
       <div class="btn-row" style="margin-top:8px">
         <button class="btn ghost" data-act="to-pre">上一步</button>
         <button class="btn primary" data-act="run"${st.accts.some((p) => p.choice == null) ? ' disabled' : ''}>${st.replaceLedger ? '备份并替换导入' : st.duplicateCandidates?.length ? '按上述选择导入' : '检查重复并导入'}</button>
@@ -516,13 +516,13 @@ function reportHtml(st: WizardState): string {
       <p class="big num">${r.imported} <small style="font-size:13px;font-weight:400">条成功入账</small></p>
       <p>支出 ${r.byType.expense} · 收入 ${r.byType.income} · 转账 ${r.byType.transfer} · 借贷 ${r.byType.loan}（实际入库）</p>
       <div class="imp-totals">${IMPORT_TYPES.map(type => `<p>${IMPORT_TYPE_NAMES[type]}${type === 'income' || type === 'expense' ? '净额' : '金额'}<b class="num">¥${formatFen(totals[type].amount)}</b></p>`).join('')}</div>
-      <p class="sub">已逐笔回读核对金额、类型、日期与账户。退款/冲回保留负数；账户按流水净变动计算，期初余额需另行核对。</p>
+      <p class="sub">已逐笔核对金额、类型、日期和账户。退款和冲回保留负数。余额仅按流水计算，请核对期初余额。</p>
       <p>跳过疑似重复 ${r.skipped} 条${r.skippedRows.length ? `（行号 ${r.skippedRows.join('、')}）` : ''} · 格式异常跳过 ${st.result.issues.length} 条</p>
       ${r.reimburse ? `<p>报销：${r.reimburse} 条已标记「已报销」（无到账账户信息，仅记状态）</p>` : ''}
       ${r.loanAccounts.length ? `<p>借贷往来：已映射应收/应付账户 ${esc(r.loanAccounts.join('、'))}，两侧余额随账单联动</p>` : ''}
       ${r.fx ? `<p>外币折算：${r.fx} 条按导入时参考汇率折算为人民币，原币种金额在备注中保留</p>` : ''}
       ${r.createdCats || r.createdAccts ? `<p>自动新建：分类 ${r.createdCats} 项 · 账户 ${r.createdAccts} 项</p>` : ''}
-      <p class="tiny" style="margin-top:6px">导入前的数据快照可在「备份与恢复」页一键撤销（保留 7 天）</p>
+      <p class="tiny" style="margin-top:6px">7 天内可在「备份与恢复」撤销本次导入。</p>
       <div class="btn-row" style="margin-top:12px">
         <button class="btn ghost" data-act="export-report">下载核对表</button>
         <button class="btn primary" data-act="done">完成</button>

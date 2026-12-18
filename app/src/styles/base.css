@@ -55,7 +55,11 @@ main.viewport{position:absolute;top:var(--safe-top);bottom:calc(var(--tabbar-h) 
 .card-title{font-size:var(--text-body);font-weight:600;margin-bottom:12px;letter-spacing:.02em}
 .sub{font-size:var(--text-meta);color:var(--muted);line-height:1.6}
 .tiny{font-size:var(--text-small);color:var(--faint);line-height:1.6}
-p.sub,p.tiny,.chart-cap,.settings-status{text-wrap:balance}
+p.sub,p.tiny,.chart-cap{text-wrap:balance}
+/* 设置说明用足可用宽度，长文件名或地址在必要时断开。 */
+:where(#page-mine,#sp-settings,#sp-ai-settings,#sp-ai-inbox,#sp-extensions,#sp-backup,#sp-import,
+  #sp-trash,#sp-reimburse,#sp-budget,#sp-loan,#sp-recurring,#sp-categories,#sp-template-manage,#sp-tags,
+  .bk-form,.about-app,.ext-form) :is(p.sub,p.tiny){text-wrap:wrap;overflow-wrap:anywhere}
 .card-heading{display:flex;align-items:center;justify-content:space-between;gap:10px;min-height:44px;margin-bottom:8px}
 .card-heading .card-title{min-width:0;margin-bottom:0}
 .card-heading>button{flex:none}

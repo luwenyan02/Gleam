@@ -26,15 +26,15 @@ export function mountEmailBackup(host: HTMLElement, onChanged: () => void, summa
       const [cfg, token] = await Promise.all([getSetting('cloud.email'), secretStore.get('cloud.email.authCode')]);
       if (currentHost !== host || !host.isConnected) return;
       host.innerHTML = `
-        <p class="eb-hint">通过 QQ 邮箱发送加密备份。</p>
+        <p class="eb-hint">仅发送加密备份。</p>
         <div class="cb-form">
           <label class="cb-field"><span>发件邮箱</span><input class="note" type="email" data-email="username" value="${esc(cfg.username ?? '')}" placeholder="你的 QQ 邮箱" autocomplete="email" autocapitalize="off" spellcheck="false"></label>
           <label class="cb-field"><span>SMTP 授权码</span><input class="note" type="password" data-email="authCode" value="${esc(token ?? '')}" placeholder="QQ 邮箱生成的 16 位授权码" autocomplete="new-password"></label>
           <label class="cb-field"><span>收件邮箱</span><input class="note" type="email" data-email="recipient" value="${esc(cfg.recipient)}" placeholder="可填写自己的 QQ 邮箱" autocomplete="email" autocapitalize="off" spellcheck="false"></label>
         </div>
         <div class="btn-row cb-actions"><button class="btn ghost" data-email-act="test">保存并测试</button><button class="btn primary" data-email-act="send">发送备份</button></div>
-        <p class="eb-hint">测试连接不会发邮件，单份备份最大 10 MB。</p>
-        <details class="backup-details"><summary>邮箱配置与恢复说明</summary><p>在 QQ 邮箱设置中开启 SMTP 并生成授权码。授权码由 Android 系统加密保存，不进入备份。</p><p>收到邮件后下载附件，在「备份与恢复」中选择文件导入。</p></details>`;
+        <p class="eb-hint">测试不发邮件，每份备份限 10 MB。</p>
+        <details class="backup-details"><summary>邮箱配置与恢复说明</summary><p>在 QQ 邮箱开启 SMTP 并生成授权码。授权码由系统加密保存，不随备份迁移。</p><p>下载邮件附件后，点「选择备份文件」恢复。</p></details>`;
       setBusy(busy);
       host.addEventListener('click', event => {
         const action = (event.target as HTMLElement).closest<HTMLElement>('[data-email-act]')?.dataset.emailAct;
@@ -82,7 +82,7 @@ function openEmailSheet(config: EmailConfig, token: string, onChanged: () => voi
           <p class="tiny eb-destination">通过 ${esc(config.username)} 发送加密备份，包含个人记忆清单${summary ? `、${esc(summary)}` : ''}。</p>
           <label class="cb-field"><span>备份口令</span><input class="note" type="password" id="email-p1" placeholder="至少 8 位" autocomplete="new-password"></label>
           <label class="cb-field"><span>确认口令</span><input class="note" type="password" id="email-p2" placeholder="再次输入备份口令" autocomplete="new-password"></label>
-          <p class="tiny">口令不会随邮件发送，也不会保存；忘记口令将无法恢复。备份不包含云端、AI 及 MCP 密钥。</p>
+          <p class="tiny">口令不会保存或随邮件发送，忘记后无法恢复。</p><p class="tiny">备份不含云端、AI 和 MCP 密钥。</p>
           <p class="tiny eb-result" role="status" aria-live="polite"></p>
           <button class="btn primary" data-email-confirm>生成并发送</button>
         </div>`;

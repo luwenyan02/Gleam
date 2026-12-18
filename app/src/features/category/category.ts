@@ -48,9 +48,9 @@ export function initCategoryManager(): void {
 
       el.innerHTML = `
         <div class="cm-toolbar">
-          <p class="sub" id="cm-tip" style="padding:0;flex:1">${TIP.expense}</p>
+          <p class="sub" id="cm-tip">${TIP.expense}</p>
           <button class="chip" id="cm-merge" type="button">合并分类</button>
-          <div class="seg mini" id="cm-seg" role="tablist" aria-label="分类类型" style="flex:none;margin-left:10px">
+          <div class="seg mini" id="cm-seg" role="tablist" aria-label="分类类型" style="flex:none">
             <button class="active" data-t="expense" role="tab" aria-selected="true">支出</button>
             <button data-t="income" role="tab" aria-selected="false">收入</button>
           </div>
@@ -90,7 +90,7 @@ export function initCategoryManager(): void {
                   <span class="e-ic sm">${iconHtml(categoryIcon(c, byId.get(c.parentId ?? -1)?.name), 17)}</span>${label(c)}
                   <span class="chev" style="margin-left:auto">${iconHtml('ic-right', 15)}</span>
                 </button>`).join('')}
-            </section>`).join('') || '<p class="sub" style="padding:12px 2px">还没有支出大类 · 点下方「新建大类」创建</p>';
+            </section>`).join('') || '<p class="sub" style="padding:12px 2px">点「新建大类」添加支出分类。</p>';
         } else {
           for (const c of cats) byId.set(c.id, c);
           list.innerHTML = `<section class="card list" aria-label="收入分类">
@@ -300,7 +300,7 @@ async function openCatEdit(cat: Category): Promise<void> {
           ${iconGrid(icon)}
           <button class="btn primary" data-act="save" style="margin-top:14px">保存修改</button>
           <button class="btn ghost" data-act="del" style="margin-top:10px;color:var(--over)">删除分类</button>
-          <p class="tiny" style="text-align:center;margin-top:10px">删除时若有账单引用，需先选择转移到的分类</p>
+          <p class="tiny" style="text-align:center;margin-top:10px">删除前需先转移关联账单。</p>
         </div>`;
       el.addEventListener('click', (e) => {
         const target = e.target as HTMLElement;

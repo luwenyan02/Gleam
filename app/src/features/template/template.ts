@@ -63,7 +63,7 @@ export function initTemplateManage(): void {
                 </span>
               </div>`).join('')}
           </section>`
-          : '<p class="sub" style="padding:12px 2px">还没有速记模板 · 点下方「新建模板」创建</p>';
+          : '<p class="sub" style="padding:12px 2px">点「新建模板」添加常用账单。</p>';
       }
 
       /** 上下移：把既有 sortOrder 值按交换后的顺序重新分配（与分类管理同法） */
@@ -139,7 +139,7 @@ function openTplForm(tpl: QuickTemplate | undefined, onSaved: () => void): void 
               <div class="tm-cat-row">
                 <button type="button" class="chip${categoryId === g.parent.id ? ' active' : ''}" data-cat="${g.parent.id}">${esc(g.parent.name)}</button>
                 ${g.children.map((c) => `<button type="button" class="chip${categoryId === c.id ? ' active' : ''}" data-cat="${c.id}">${esc(c.name)}</button>`).join('')}
-              </div>`).join('') || '<p class="sub" style="padding:8px 0">还没有支出分类 · 请先到「分类管理」创建</p>'}
+              </div>`).join('') || '<p class="sub" style="padding:8px 0">请先在「分类管理」添加支出分类。</p>'}
           </div>
           <button class="btn primary" data-act="save" style="margin-top:14px">${tpl ? '保存' : '创建'}</button>
           ${tpl ? '<button class="btn ghost" data-act="del" style="margin-top:10px;color:var(--danger)">删除模板</button>' : ''}

@@ -65,6 +65,10 @@ def capture(page, width, state):
     control = page.locator(REMEMBER)
     control.scroll_into_view_if_needed()
     expect(control).to_be_in_viewport()
+    note = page.locator('#ai-remember-note')
+    expect(note).to_have_text('取消勾选会清除本浏览器的密钥和配置。' if state == 'remembered'
+                              else '未勾选仅本页有效，勾选后加密保存。')
+    assert note.evaluate('el => el.scrollWidth <= el.clientWidth + 1 && el.scrollHeight <= parseFloat(getComputedStyle(el).lineHeight) + 1')
     box = control.bounding_box()
     assert box and min(box['width'], box['height']) >= 44, box
     assert_usable(page, CARD)

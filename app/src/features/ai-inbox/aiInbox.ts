@@ -521,7 +521,6 @@ async function refresh(): Promise<void> {
     ${configured ? '' : `
     <section class="card ai-guide">
       <p><b>先设置 AI 记账</b></p>
-      <p class="sub">完成设置后，即可识别截图与文字</p>
       <button class="btn primary" data-act="go-settings">去设置</button>
     </section>`}
     <section class="card ai-input" aria-label="添加素材">
@@ -532,13 +531,13 @@ async function refresh(): Promise<void> {
         <button class="btn primary" data-act="recognize-text">识别文本</button>
       </div>
       <input type="file" id="ai-file" accept="image/*" multiple hidden>
-      <p class="tiny">分享截图或粘贴文字，AI 自动识别记账</p>
+      <p class="tiny">AI 自动识别记账，语音需确认。</p>
     </section>
     ${raws.map((it) => rawCardHtml(it, it.attachmentId != null ? urlByAtt.get(it.attachmentId) : undefined)).join('')}
     ${ready.length ? `
     <div class="ai-sec-head"><h3>待确认 ${ready.length} 笔</h3><button class="chip" data-act="confirm-all">全部确认入账</button></div>
     ${ready.map((it) => readyCardHtml(it, it.attachmentId != null ? urlByAtt.get(it.attachmentId) : undefined)).join('')}` : ''}
-    ${!raws.length && !ready.length ? '<p class="ai-empty sub">添加截图或文字，开始 AI 记账</p>' : ''}
+    ${configured && !raws.length && !ready.length ? '<p class="ai-empty sub">暂无待处理账单</p>' : ''}
     ${batches.length ? `
     <section class="card" aria-label="最近 AI 入账">
       <h3 class="card-title">最近 AI 入账</h3>
@@ -553,7 +552,7 @@ async function refresh(): Promise<void> {
         ${live > 0 ? `<button class="chip" data-undo="${b.id}">撤销本批</button>` : '<span class="tiny">已撤销</span>'}
       </div>`;
   }).join('')}
-      <p class="tiny">撤销后账单进回收站，30 天内可恢复</p>
+      <p class="tiny">撤销后，账单可从回收站恢复。</p>
     </section>` : ''}`;
   const textInput = el.querySelector<HTMLTextAreaElement>('#ai-text');
   if (textInput) textInput.value = textDraft;
