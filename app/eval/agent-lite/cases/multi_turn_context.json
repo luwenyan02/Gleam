@@ -18,7 +18,8 @@
         "script": [
           { "reply": "第二个是手语练习，从 2026-11-10 开始。" }
         ],
-        "expect": { "status": "finished", "promptIncludes": ["手语练习", "2026-11-10"], "replyIncludes": ["2026-11-10"], "unverifiedEmpty": true }
+        "expect": { "status": "finished", "promptIncludes": ["手语练习", "2026-11-10"], "replyIncludes": ["2026-11-10"], "unverifiedEmpty": true },
+        "liveExpect": { "status": "finished", "replyIncludes": ["手语练习"], "replyMatches": ["2026-11-10|11月10日|11-10"], "unverifiedEmpty": true }
       }
     ]
   },
@@ -49,7 +50,8 @@
         "script": [
           { "reply": "居家 239.55 元高于差旅 180.00 元。" }
         ],
-        "expect": { "status": "finished", "replyIncludes": ["239.55", "180.00"], "unverifiedEmpty": true }
+        "expect": { "status": "finished", "replyIncludes": ["239.55", "180.00"], "unverifiedEmpty": true },
+        "liveExpect": { "status": "finished", "replyIncludes": ["居家", "239.55"], "replyMatches": ["180(?:\\.00)?"], "unverifiedEmpty": true }
       }
     ]
   },
@@ -77,6 +79,7 @@
     "turns": [
       {
         "question": "十一月居家支出明细？",
+        "liveQuestion": "按时间从早到晚列出十一月居家支出明细。",
         "script": [
           { "tool": "query_ledger", "args": { "queries": [{ "from": "2026-11-01", "to": "2026-11-30", "types": ["expense"], "where": [{ "field": "category", "op": "contains", "values": ["居家"] }], "order": "oldest" }] } },
           { "reply": "合计 239.55 元。" }
@@ -98,7 +101,8 @@
           { "tool": "ledger_trial", "args": { "ref": "L1", "op": "exclude", "rows": [2, 4] } },
           { "reply": "去掉后剩余 165.55 元。" }
         ],
-        "expect": { "status": "finished", "promptExcludes": ["旧分支回答"], "replyIncludes": ["165.55"], "unverifiedEmpty": true }
+        "expect": { "status": "finished", "promptExcludes": ["旧分支回答"], "replyIncludes": ["165.55"], "unverifiedEmpty": true },
+        "liveExpect": { "status": "finished", "replyIncludes": ["165.55"], "unverifiedEmpty": true }
       }
     ]
   },
@@ -118,11 +122,13 @@
       },
       {
         "switchDestination": { "baseUrl": "https://other.invalid/v1", "model": "qwen4-max" },
+        "liveSwitchModel": "auto",
         "question": "继续聊吧。",
         "script": [
           { "reply": "好的，我是新切换的模型。" }
         ],
-        "expect": { "status": "finished", "promptExcludes": ["第一次拉坯"], "unverifiedEmpty": true }
+        "expect": { "status": "finished", "initialPromptExcludes": ["第一次拉坯"], "promptExcludes": ["第一次拉坯"], "unverifiedEmpty": true },
+        "liveExpect": { "status": "finished", "initialPromptExcludes": ["第一次拉坯"], "unverifiedEmpty": true }
       }
     ]
   },
@@ -139,7 +145,8 @@
           { "tool": "query_life", "args": { "from": "all", "to": "2026-11-30", "terms": [], "mode": "browse", "sources": ["wish"] } },
           { "reply": "结合你的周末偏好，清单里有「去海边看日落」。" }
         ],
-        "expect": { "status": "finished", "promptIncludes": ["周末喜欢安静做手工"], "unverifiedEmpty": true }
+        "expect": { "status": "finished", "promptIncludes": ["周末喜欢安静做手工"], "unverifiedEmpty": true },
+        "liveExpect": { "status": "finished", "replyIncludes": ["去海边看日落"], "promptIncludes": ["周末喜欢安静做手工"], "unverifiedEmpty": true }
       }
     ]
   },

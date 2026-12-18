@@ -3,7 +3,7 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterAll, beforeAll, describe, it } from 'vitest';
-import { loadEvalCases, runSingleEvalCase, type TrajectoryRecord } from './harness';
+import { loadEvalCases, resolveEvalConfig, runSingleEvalCase, type TrajectoryRecord } from './harness';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const APP_DIR = resolve(HERE, '../..');
@@ -17,14 +17,25 @@ function resolveShortSha(): string {
   }
 }
 
-const ALL_CASES = loadEvalCases();
+const LIVE = process.env.GLEAM_EVAL_LIVE === '1';
 const ENGINE: 'lite' | 'legacy' = process.env.GLEAM_EVAL_ENGINE === 'legacy' ? 'legacy' : 'lite';
-const LIVE = process.env.GLEAM_EVAL_LIVE === '1' && Boolean(process.env.GLEAM_EVAL_API_KEY?.trim());
-const OUT_DIR = join(ROOT_DIR, '.tmp', 'eval', resolveShortSha(), ENGINE);
+const cfg = resolveEvalConfig();
+const SAFE_MODEL = cfg.model.replace(/[^a-zA-Z0-9._-]+/g, '_');
 
-describe(`agent-lite 40-case eval harness (${ENGINE})`, () => {
+const ALL_CASES = loadEvalCases().filter((c) => {
+  if (cfg.caseFilter && !cfg.caseFilter.has(c.id)) return false;
+  if (LIVE && c.liveSkip) return false;
+  return true;
+});
+
+const OUT_DIR = LIVE
+  ? join(ROOT_DIR, '.tmp', 'eval', resolveShortSha(), SAFE_MODEL, ENGINE)
+  : join(ROOT_DIR, '.tmp', 'eval', resolveShortSha(), ENGINE);
+
+describe(`agent-lite eval harness (${ENGINE} / ${LIVE ? cfg.model : 'offline'})`, () => {
   const trajectories: TrajectoryRecord[] = [];
   const suiteStart = Date.now();
+  const budget = { used: 0, max: cfg.maxRequests };
 
   beforeAll(() => {
     mkdirSync(OUT_DIR, { recursive: true });
@@ -32,7 +43,13 @@ describe(`agent-lite 40-case eval harness (${ENGINE})`, () => {
 
   for (const evalCase of ALL_CASES) {
     it(`[${evalCase.category}] ${evalCase.id}: ${evalCase.title}`, async () => {
-      const record = await runSingleEvalCase(evalCase, { engine: ENGINE, live: LIVE });
+      const record = await runSingleEvalCase(evalCase, {
+        engine: ENGINE,
+        live: LIVE,
+        model: cfg.model,
+        baseUrl: cfg.baseUrl,
+        budget,
+      });
       trajectories.push(record);
       writeFileSync(join(OUT_DIR, `${evalCase.id}.json`), `${JSON.stringify(record, null, 2)}\n`, 'utf8');
       if (!record.passed) throw new Error(record.error || 'eval case failed');
@@ -40,17 +57,37 @@ describe(`agent-lite 40-case eval harness (${ENGINE})`, () => {
   }
 
   afterAll(() => {
-    const passed = trajectories.filter((t) => t.passed).length;
     const total = trajectories.length;
-    const avgSteps = total ? Number((trajectories.reduce((s, t) => s + t.stepsTotal, 0) / total).toFixed(2)) : 0;
+    const passed = trajectories.filter((t) => t.passed).length;
+    const avg = (fn: (t: TrajectoryRecord) => number) =>
+      total ? Number((trajectories.reduce((s, t) => s + fn(t), 0) / total).toFixed(2)) : 0;
+
+    const byCategory: Record<string, { total: number; passed: number }> = {};
+    for (const t of trajectories) {
+      const entry = (byCategory[t.category] ??= { total: 0, passed: 0 });
+      entry.total++;
+      if (t.passed) entry.passed++;
+    }
+
     const summary = {
       engine: ENGINE,
+      model: LIVE ? cfg.model : 'offline',
       mode: LIVE ? 'live' : 'offline',
       total,
       passed,
       failed: total - passed,
-      avgSteps,
+      avgSteps: avg((t) => t.stepsTotal),
+      avgLlmCalls: avg((t) => t.llmCalls),
+      avgConfirmCalls: avg((t) => t.confirmCallsTotal),
+      avgDurationMs: avg((t) => t.durationMs),
+      promptTokens: trajectories.reduce((s, t) => s + t.promptTokens, 0),
+      completionTokens: trajectories.reduce((s, t) => s + t.completionTokens, 0),
+      totalTokens: trajectories.reduce((s, t) => s + t.totalTokens, 0),
       durationMs: Date.now() - suiteStart,
+      byCategory,
+      failedCases: trajectories
+        .filter((t) => !t.passed)
+        .map((t) => ({ caseId: t.caseId, category: t.category, title: t.title, error: t.error ?? '' })),
       outDir: OUT_DIR,
     };
     mkdirSync(OUT_DIR, { recursive: true });

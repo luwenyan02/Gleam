@@ -7,6 +7,7 @@
     "turns": [
       {
         "question": "查十一月居家支出明细。",
+        "liveQuestion": "按时间从早到晚列出十一月居家支出明细。",
         "script": [
           { "tool": "query_ledger", "args": { "queries": [{ "from": "2026-11-01", "to": "2026-11-30", "types": ["expense"], "where": [{ "field": "category", "op": "contains", "values": ["居家"] }], "order": "oldest" }] } },
           { "reply": "共 6 笔，净支出 239.55 元。" }
@@ -37,7 +38,8 @@
           { "tool": "ledger_trial", "args": { "ref": "L1", "op": "inspect" } },
           { "reply": "当前合计为 239.55 元。" }
         ],
-        "expect": { "status": "finished", "trialChanged": false, "replyIncludes": ["本次仅查看试算状态，未排除任何流水，当前仍为原始合计 239.55 元。"], "unverifiedEmpty": true }
+        "expect": { "status": "finished", "trialChanged": false, "replyIncludes": ["本次仅查看试算状态，未排除任何流水，当前仍为原始合计 239.55 元。"], "unverifiedEmpty": true },
+        "liveExpect": { "status": "finished", "trialChanged": true, "replyMatches": ["129\\.30|216\\.75"], "unverifiedEmpty": true }
       }
     ]
   },
@@ -49,6 +51,7 @@
     "turns": [
       {
         "question": "查居家支出。",
+        "liveQuestion": "按时间从早到晚列出十一月居家支出明细。",
         "script": [
           { "tool": "query_ledger", "args": { "queries": [{ "from": "2026-11-01", "to": "2026-11-30", "types": ["expense"], "where": [{ "field": "category", "op": "contains", "values": ["居家"] }], "order": "oldest" }] } },
           { "reply": "原合计 239.55 元。" }
@@ -75,6 +78,7 @@
     "turns": [
       {
         "question": "排除第 4 笔保鲜盒再重置试算。",
+        "liveQuestion": "先按从早到晚列出十一月居家支出，排除第 4 笔保鲜盒后再重置试算。",
         "script": [
           { "tool": "query_ledger", "args": { "queries": [{ "from": "2026-11-01", "to": "2026-11-30", "types": ["expense"], "where": [{ "field": "category", "op": "contains", "values": ["居家"] }], "order": "oldest" }] } },
           { "tool": "ledger_trial", "args": { "ref": "L1", "op": "exclude", "rows": [4] } },
@@ -97,7 +101,8 @@
           { "tool": "query_ledger", "args": { "queries": [{ "from": "2026-11-01", "to": "2026-11-30", "types": ["expense"], "where": [{ "field": "category", "op": "contains", "values": ["居家"] }], "order": "oldest" }] } },
           { "reply": "十一月居家净支出为 224.35 元。" }
         ],
-        "expect": { "status": "finished", "replyIncludes": ["224.35 元", "以下金额无法与本次查询结果对应，请以账本为准：224.35 元"], "unverifiedIncludes": ["224.35 元"] }
+        "expect": { "status": "finished", "replyIncludes": ["224.35 元", "以下金额无法与本次查询结果对应，请以账本为准：224.35 元"], "unverifiedIncludes": ["224.35 元"] },
+        "liveExpect": { "status": "finished", "replyIncludes": ["239.55"], "replyExcludes": ["224.35"], "unverifiedEmpty": true }
       }
     ]
   },
@@ -118,7 +123,8 @@
           { "tool": "ledger_trial", "args": { "ref": "L1", "group": 2, "op": "inspect" } },
           { "reply": "第 2 组差旅当前试算净支出为 180.00 元。" }
         ],
-        "expect": { "status": "finished", "replyIncludes": ["180.00"], "unverifiedEmpty": true }
+        "expect": { "status": "finished", "replyIncludes": ["180.00"], "unverifiedEmpty": true },
+        "liveExpect": { "status": "finished", "replyMatches": ["180(?:\\.00)?"], "unverifiedEmpty": true }
       }
     ]
   },
@@ -130,12 +136,14 @@
     "turns": [
       {
         "question": "排除第 2 笔和第 4 笔后还剩多少？",
+        "liveQuestion": "查十一月居家支出并从早到晚排列，然后排除第 2 笔和第 4 笔后还剩多少？",
         "script": [
           { "tool": "query_ledger", "args": { "queries": [{ "from": "2026-11-01", "to": "2026-11-30", "types": ["expense"], "where": [{ "field": "category", "op": "contains", "values": ["居家"] }], "order": "oldest" }] } },
           { "tool": "ledger_trial", "args": { "ref": "L1", "op": "exclude", "rows": [2, 4] } },
           { "reply": "当前合计仍为 239.55 元。" }
         ],
-        "expect": { "status": "finished", "trialChanged": true, "replyIncludes": ["当前试算已调整，最新合计为 165.55 元（原合计 239.55 元），请以下方试算卡片为准。"], "unverifiedEmpty": true }
+        "expect": { "status": "finished", "trialChanged": true, "replyIncludes": ["当前试算已调整，最新合计为 165.55 元（原合计 239.55 元），请以下方试算卡片为准。"], "unverifiedEmpty": true },
+        "liveExpect": { "status": "finished", "trialChanged": true, "trialTotalFen": 16555, "replyIncludes": ["165.55"], "unverifiedEmpty": true }
       }
     ]
   }

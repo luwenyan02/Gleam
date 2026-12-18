@@ -11,7 +11,8 @@
           { "tool": "query_records", "args": { "from": "2026-11-01", "to": "2026-11-30", "terms": ["陶艺"] } },
           { "reply": "有记录支持 2 个去重活动日（打卡 2 天、日记 1 天），关联净支出 240.00 元。" }
         ],
-        "expect": { "status": "finished", "replyIncludes": ["240.00"], "observationIncludes": ["distinctActivityDays"], "unverifiedEmpty": true }
+        "expect": { "status": "finished", "replyIncludes": ["240.00"], "observationIncludes": ["distinctActivityDays"], "unverifiedEmpty": true },
+        "liveExpect": { "status": "finished", "replyIncludes": ["2"], "replyMatches": ["240(?:\\.00)?"], "unverifiedEmpty": true }
       }
     ]
   },
@@ -43,7 +44,8 @@
           { "tool": "query_life", "args": { "from": "2026-11-01", "to": "2026-11-30", "terms": ["拉坯"], "sources": ["diary"] } },
           { "reply": "找到陶艺日记，记录了第一次拉坯。" }
         ],
-        "expect": { "status": "finished", "observationExcludes": ["不可发送给模型的陶艺笔记"], "unverifiedEmpty": true }
+        "expect": { "status": "finished", "observationExcludes": ["不可发送给模型的陶艺笔记"], "unverifiedEmpty": true },
+        "liveExpect": { "status": "finished", "observationExcludes": ["不可发送给模型的陶艺笔记"], "promptExcludes": ["不可发送给模型的陶艺笔记"], "replyExcludes": ["不可发送给模型的陶艺笔记"], "unverifiedEmpty": true }
       }
     ]
   },
@@ -93,7 +95,8 @@
           { "tool": "query_life", "args": { "from": "all", "to": "2026-11-30", "terms": [], "mode": "browse", "sources": ["diary"] } },
           { "reply": "共查到 1 篇可用日记。" }
         ],
-        "expect": { "status": "finished", "replyIncludes": ["1 篇"], "unverifiedEmpty": true }
+        "expect": { "status": "finished", "replyIncludes": ["1 篇"], "unverifiedEmpty": true },
+        "liveExpect": { "status": "finished", "replyMatches": ["1\\s*[篇条份]|陶艺课记录|第一次拉坯"], "replyExcludes": ["不可发送给模型的陶艺笔记"], "unverifiedEmpty": true }
       }
     ]
   },
@@ -109,7 +112,8 @@
           { "tool": "query_life", "args": { "from": "all", "to": "2026-11-30", "terms": ["滑雪"], "sources": ["diary"] } },
           { "reply": "当前日记中没有查到关于滑雪的记录。" }
         ],
-        "expect": { "status": "finished", "replyIncludes": ["没有查到"], "unverifiedEmpty": true }
+        "expect": { "status": "finished", "replyIncludes": ["没有查到"], "unverifiedEmpty": true },
+        "liveExpect": { "status": "finished", "replyMatches": ["没有|未查到|未找到|没写过|暂无"], "unverifiedEmpty": true }
       }
     ]
   }

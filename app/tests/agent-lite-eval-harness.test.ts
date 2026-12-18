@@ -1,7 +1,7 @@
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
-import { loadEvalCases, runSingleEvalCase } from '../eval/agent-lite/harness';
+import { loadEvalCases, runSingleEvalCase, type EvalCase } from '../eval/agent-lite/harness';
 
 const EVAL_ROOT = resolve(__dirname, '../eval/agent-lite');
 
@@ -41,5 +41,46 @@ describe('agent-lite 40-case eval harness integrity', () => {
     } finally {
       fetchSpy.mockRestore();
     }
+  });
+
+  it('严格区分 initialPromptExcludes（首包历史隔离）与 promptExcludes（整轮含重查请求）', async () => {
+    const makeSwitchCase = (expectRule: { initialPromptExcludes?: string[]; promptExcludes?: string[] }): EvalCase => ({
+      id: 'eval_harness_initial_prompt_check',
+      category: 'multi_turn_context',
+      title: '首包隔离与整轮排除语义区分',
+      today: '2026-11-30',
+      turns: [
+        {
+          question: '查陶艺日记。',
+          script: [
+            { tool: 'query_life', args: { from: '2026-11-01', to: '2026-11-30', terms: ['拉坯'], sources: ['diary'] } },
+            { reply: '记录里写着第一次拉坯很顺利。' },
+          ],
+          expect: { status: 'finished' },
+        },
+        {
+          switchDestination: { baseUrl: 'https://other.invalid/v1', model: 'switched-model' },
+          question: '新模型自行重查一次日记。',
+          script: [
+            { tool: 'query_life', args: { from: '2026-11-01', to: '2026-11-30', terms: ['拉坯'], sources: ['diary'] } },
+            { reply: '新模型重查后完成。' },
+          ],
+          expect: { status: 'finished', ...expectRule },
+        },
+      ],
+    });
+
+    const initialOnly = await runSingleEvalCase(makeSwitchCase({ initialPromptExcludes: ['第一次拉坯'] }), {
+      engine: 'lite',
+      live: false,
+    });
+    expect(initialOnly.passed).toBe(true);
+
+    const wholeTurn = await runSingleEvalCase(
+      makeSwitchCase({ initialPromptExcludes: ['第一次拉坯'], promptExcludes: ['第一次拉坯'] }),
+      { engine: 'lite', live: false },
+    );
+    expect(wholeTurn.passed).toBe(false);
+    expect(wholeTurn.error).toContain('第一次拉坯');
   });
 });

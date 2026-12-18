@@ -4,6 +4,7 @@ import { defineConfig } from 'vitest/config';
 
 const appRoot = resolve(__dirname, '../..');
 const pkg = JSON.parse(readFileSync(resolve(appRoot, 'package.json'), 'utf8')) as { version: string };
+const isLive = process.env.GLEAM_EVAL_LIVE === '1';
 
 export default defineConfig({
   root: appRoot,
@@ -17,6 +18,6 @@ export default defineConfig({
     maxWorkers: 1,
     fileParallelism: false,
     passWithNoTests: false,
-    testTimeout: 15_000,
+    testTimeout: isLive ? 150_000 : 15_000,
   },
 });
