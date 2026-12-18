@@ -85,6 +85,28 @@ def seed_lite(page, theme='light'):
     )
 
 
+def check_scope_labels(page, chat, sheet, width):
+    chips = sheet.locator('[data-scope-source]')
+    names = ['账单', '心愿', '日记', '打卡', '待办', '记忆']
+    expect(chips).to_have_text(names)
+    for chip in chips.all():
+        chip.click()
+    expect(sheet.locator('[data-scope-summary]')).to_have_text('仅读：' + '、'.join(names))
+    expect(sheet.locator('[data-scope-apply]')).to_have_text('确定范围（6）')
+    boxes = [chip.bounding_box() for chip in chips.all()]
+    assert all(b['width'] >= 44 and b['height'] >= 44 for b in boxes)
+    assert len({round(b['y']) for b in boxes}) == 1
+    assert max(b['width'] for b in boxes) - min(b['width'] for b in boxes) <= 1
+    expect(page.locator('#toast')).to_have_css('opacity', '0')
+    page.screenshot(path=str(OUT / f'scope-all-{width}.png'), animations='disabled')
+    sheet.locator('[data-scope-apply]').click()
+    expect(chat.locator('[data-task-mode] span')).to_have_text('本次 · ' + '、'.join(names))
+    chat.locator('[data-chat-task]').click()
+    expect(sheet.locator('[data-scope-source][aria-pressed=true]')).to_have_count(6)
+    for chip in chips.all()[2:]:
+        chip.click()
+
+
 def run(browser, width):
     dark = width == 390
     ctx = browser.new_context(
@@ -404,8 +426,7 @@ def run(browser, width):
     expect(sheet).to_contain_text('限定本次资料范围')
     expect(sheet).to_contain_text('快捷操作')
     expect(sheet.locator('[data-task-draft]')).to_be_hidden()
-    sheet.locator('[data-scope-source="ledger"]').click()
-    sheet.locator('[data-scope-source="wish"]').click()
+    check_scope_labels(page, chat, sheet, width)
     expect(sheet.locator('[data-scope-source="ledger"]')).to_have_attribute('aria-pressed', 'true')
     expect(sheet.locator('[data-scope-source="wish"]')).to_have_attribute('aria-pressed', 'true')
     expect(sheet.locator('[data-scope-apply]')).to_contain_text('确定范围（2）')

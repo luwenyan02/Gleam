@@ -13,7 +13,8 @@ import {
 import { dayKey } from '../../core/repo/entryRepo';
 import { openDateWheel } from '../../shared/dateTimeWheel';
 import { confirmDialog } from '../shell/dialog';
-import { openSubpage, registerSubpage, SUBPAGE_CLOSE_EVENT } from '../shell/router';
+import type { ListPane } from './lifeLists';
+import { SUBPAGE_CLOSE_EVENT } from '../shell/router';
 import { closeSheet, openSheet } from '../shell/sheet';
 import { showToast } from '../shell/toast';
 
@@ -24,17 +25,12 @@ interface PlanDraftState {
 }
 
 const EMPTY_LABELS: Record<PlanFilter, string> = {
-  all: '还没有安排',
-  today: '今天还没有安排',
-  upcoming: '近期还没有安排',
-  undated: '没有未定日期的安排',
-  overdue: '没有已过期的安排',
+  all: '还没有待办',
+  today: '今天还没有待办',
+  upcoming: '近期还没有待办',
+  undated: '没有未定日期的待办',
+  overdue: '没有已过期的待办',
 };
-
-export function openPlans(): void {
-  registerSubpage('sp-plans', { title: '我的安排', render: renderPlans });
-  openSubpage('sp-plans');
-}
 
 function renderPlanRow(plan: AssistantPlan, today: string, bucket: PlanBucket): string {
   const metaParts = [
@@ -66,7 +62,7 @@ function openPlanEditor(options: {
   let closed = false;
 
   openSheet({
-    ariaLabel: plan ? '编辑安排' : '新建安排',
+    ariaLabel: plan ? '编辑待办' : '新建待办',
     onClose() {
       closed = true;
       if (!plan && draftState) {
@@ -76,28 +72,28 @@ function openPlanEditor(options: {
     render(el) {
       el.innerHTML = `
         <div class="sheet-head">
-          <h3>${plan ? '编辑安排' : '新建安排'}</h3>
+          <h3>${plan ? '编辑待办' : '新建待办'}</h3>
           <button type="button" data-plan-close class="icon-btn" aria-label="关闭">${iconHtml('ic-close', 18)}</button>
         </div>
         <div class="sheet-scroll ws-form pl-form">
-          <label>安排标题
+          <label>待办标题
             <input class="ws-input" data-plan-title maxlength="160" placeholder="如 周六整理书架、阅读计划" value="${esc(title)}">
           </label>
           <div class="field">
-            <span>安排日期</span>
+            <span>待办日期</span>
             <div class="pl-date-actions">
               <button type="button" class="pick-trigger" data-plan-date>${esc(date || '暂不填写')}</button>
               <button type="button" class="ws-action" data-plan-clear${date ? '' : ' hidden'}>清除</button>
             </div>
           </div>
-          <label>安排内容
+          <label>待办内容
             <textarea class="ws-input" data-plan-note maxlength="10000" rows="4" placeholder="补充细节、步骤或注意事项（选填）">${esc(note)}</textarea>
           </label>
         </div>
         <div class="pl-editor-footer">
           <p class="sub">保存在本机，不计入已发生的记录</p>
           <button type="button" class="btn primary" data-plan-save>${plan ? '保存修改' : '确认保存'}</button>
-          ${plan ? '<button type="button" class="ws-delete" data-plan-remove>删除这份安排</button>' : ''}
+          ${plan ? '<button type="button" class="ws-delete" data-plan-remove>删除这条待办</button>' : ''}
         </div>`;
 
       const titleInput = el.querySelector<HTMLInputElement>('[data-plan-title]')!;
@@ -164,7 +160,7 @@ function openPlanEditor(options: {
         busy = true;
         syncState();
         try {
-          const receipt = await commitAction({
+          await commitAction({
             kind: 'plan',
             title,
             date,
@@ -175,7 +171,7 @@ function openPlanEditor(options: {
           discard = true;
           onSaved?.(title.trim(), date);
           if (!closed && saveBtn.isConnected && !el.inert) closeSheet();
-          showToast(receipt.message);
+          showToast(plan ? '待办已更新' : '已添加待办');
         } catch (err) {
           busy = false;
           syncState();
@@ -187,7 +183,7 @@ function openPlanEditor(options: {
         removeBtn.onclick = async () => {
           if (busy) return;
           const ok = await confirmDialog({
-            title: '删除这份安排？',
+            title: '删除这条待办？',
             message: plan.title,
             okText: '删除',
             danger: true,
@@ -211,30 +207,19 @@ function openPlanEditor(options: {
   });
 }
 
-function renderPlans(body: HTMLElement): void {
+export function renderPlans({ body, search, add, notice }: ListPane): void {
   const page = body.closest<HTMLElement>('.subpage')!;
-  const head = page.querySelector<HTMLElement>('.sub-head')!;
-  head.insertAdjacentHTML(
-    'beforeend',
-    `<button class="icon-btn" data-plan-search aria-label="搜索安排" aria-expanded="false">${iconHtml('ic-search', 19)}</button>
-     <button class="ws-action" data-plan-add>${iconHtml('ic-plus', 17)}新建安排</button>`,
-  );
   body.innerHTML = `<div class="pl-controls">
-    <input type="search" class="ws-input" data-plan-query hidden aria-label="搜索安排" placeholder="搜标题、内容或日期">
-    <div class="pl-filters" role="group" aria-label="按安排日期筛选">${PLAN_FILTERS.map(
+    <input type="search" class="ws-input" data-plan-query hidden aria-label="搜索待办" placeholder="搜标题、内容或日期">
+    <div class="pl-filters" role="group" aria-label="按待办日期筛选">${PLAN_FILTERS.map(
       (f) => `<button data-plan-filter="${f.key}">${f.label}</button>`,
     ).join('')}</div>
   </div><div data-plan-list></div>`;
 
-  page.insertAdjacentHTML(
-    'beforeend',
-    `<div class="ws-notice" hidden role="status"><span>已删除安排</span><button data-plan-undo>撤销</button></div>`,
-  );
+  notice.innerHTML = '<span>已删除待办</span><button data-plan-undo>撤销</button>';
 
   const list = body.querySelector<HTMLElement>('[data-plan-list]')!;
   const query = body.querySelector<HTMLInputElement>('[data-plan-query]')!;
-  const search = head.querySelector<HTMLButtonElement>('[data-plan-search]')!;
-  const notice = page.querySelector<HTMLElement>('.ws-notice')!;
   const undoBtn = notice.querySelector<HTMLButtonElement>('[data-plan-undo]')!;
 
   let filter: PlanFilter = 'all';
@@ -279,10 +264,10 @@ function renderPlans(body: HTMLElement): void {
     const y = body.scrollTop;
     if (!visibleGroups.length) {
       const hasQuery = !!query.value.trim();
-      const emptyTitle = hasQuery ? '没有找到匹配的安排' : EMPTY_LABELS[filter];
+      const emptyTitle = hasQuery ? '没有找到匹配的待办' : EMPTY_LABELS[filter];
       const showCta = !hasQuery && filter === 'all' && plans.length === 0;
       list.innerHTML = `<div class="card ws-empty">${iconHtml('ic-cal', 26)}<strong>${emptyTitle}</strong>
-        ${showCta ? '<p>和拾光聊到的计划，或自己记下的日程，都会留在这里</p><button class="btn compact primary" data-plan-first>新建第一条安排</button>' : ''}</div>`;
+        ${showCta ? '<p>和拾光聊到的计划，或自己记下的日程，都会留在这里</p><button class="btn compact primary" data-plan-first>新建第一条待办</button>' : ''}</div>`;
       body.scrollTop = reset ? 0 : y;
       return;
     }
@@ -315,7 +300,7 @@ function renderPlans(body: HTMLElement): void {
     });
   }
 
-  head.querySelector<HTMLButtonElement>('[data-plan-add]')!.onclick = addPlan;
+  add.onclick = addPlan;
   search.onclick = () => {
     query.hidden = !query.hidden;
     search.setAttribute('aria-expanded', String(!query.hidden));
@@ -331,7 +316,7 @@ function renderPlans(body: HTMLElement): void {
       draw();
     },
     error() {
-      list.textContent = '安排清单暂时无法读取，请重新打开';
+      list.textContent = '待办清单暂时无法读取，请重新打开';
     },
   });
 
@@ -376,7 +361,7 @@ function renderPlans(body: HTMLElement): void {
     try {
       await undoAction(lastDeleted);
       hideNotice();
-      showToast('已恢复安排');
+      showToast('已恢复待办');
     } catch (err) {
       showToast(err instanceof Error ? err.message : '恢复失败，请重试');
     } finally {

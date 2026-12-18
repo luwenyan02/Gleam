@@ -1,8 +1,4 @@
 .ws-action,.ws-delete,.ws-form summary,.ws-notice button,.ws-free{display:inline-flex;align-items:center;justify-content:center;gap:5px;min-height:44px;min-width:44px;font-size:var(--text-body);color:var(--primary);font-weight:550}
-#sp-wishes .sub-head{gap:7px}
-#sp-wishes .sub-head h2{flex:1}
-#sp-wishes .sub-head .icon-btn[data-wish-search]{border:0;background:none}
-#sp-wishes .sub-body{padding-bottom:calc(90px + var(--safe-bottom))}
 .ws-controls{position:sticky;top:0;z-index:1;background:var(--bg);padding-bottom:6px}
 .ws-tabs{display:grid;grid-template-columns:repeat(3,minmax(0,1fr))}
 .ws-tabs button{min-height:44px;padding:7px 2px;font-size:var(--text-body)}

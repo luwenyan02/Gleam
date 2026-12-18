@@ -1,12 +1,7 @@
-#sp-plans .sub-head{gap:7px}
-#sp-plans .sub-head h2{flex:1}
-#sp-plans .sub-head .icon-btn[data-plan-search]{border:0;background:none}
-#sp-plans .sub-body{padding-bottom:calc(90px + var(--safe-bottom))}
-
 .pl-controls{position:sticky;top:0;z-index:1;background:var(--bg);padding-bottom:8px}
 .pl-filters{display:flex;overflow-x:auto;scrollbar-width:none;gap:4px}
 .pl-filters::-webkit-scrollbar{display:none}
-.pl-filters button{display:inline-flex;align-items:center;justify-content:center;gap:4px;min-width:44px;min-height:44px;white-space:nowrap;font-size:var(--text-meta);padding:0 10px;color:var(--muted);border-radius:var(--r-s);flex:0 0 auto}
+.pl-filters button{display:inline-flex;align-items:center;justify-content:center;gap:4px;min-width:44px;min-height:44px;white-space:nowrap;font-size:var(--text-meta);padding:0 8px;color:var(--muted);border-radius:var(--r-s);flex:1 0 auto}
 .pl-filters button.active{font-weight:600;color:var(--primary);background:var(--accent-soft)}
 .pl-filters button small{font-size:11px;font-variant-numeric:tabular-nums;opacity:.85}
 

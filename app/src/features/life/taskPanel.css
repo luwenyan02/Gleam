@@ -5,14 +5,15 @@
 .task-option b{font-size:16px}
 .task-option small,.task-receipt small{display:block;color:var(--muted);font-size:14px;line-height:1.55;margin-top:3px}
 .task-options h4{margin:16px 4px 0;color:var(--muted)}
-.task-sec-head{display:flex;align-items:baseline;justify-content:space-between;gap:8px;margin-top:4px}
+.task-sec-head{display:flex;flex-wrap:wrap;align-items:baseline;justify-content:space-between;gap:2px 8px;margin-top:4px}
 .task-sec-head h4{margin:0}
 .task-sec-hint{font-size:12px;color:var(--muted)}
-.scope-chips{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}
-.scope-chip{min-height:44px;padding:8px 14px;font-weight:500;background:var(--bg);color:var(--fg);border:1px solid var(--border);transition:background-color .15s,border-color .15s,color .15s}
+.scope-chips{display:flex;flex-wrap:wrap;gap:6px;margin-top:10px}
+.scope-chip{flex:1 0 44px;min-height:44px;padding:8px 4px;font-weight:500;background:var(--bg);color:var(--fg);border:1px solid var(--border);transition:background-color .15s,border-color .15s,color .15s}
+@media(max-width:325px){.scope-chip{flex-basis:calc((100% - 12px)/3)}}
 .scope-chip.active{background:var(--accent-soft);color:var(--primary);border-color:var(--primary);font-weight:600}
 .scope-bar{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-top:10px;padding:8px 10px;background:var(--bg);border-radius:var(--r-s);border:1px solid var(--border)}
-.scope-summary{flex:1;min-width:0;font-size:13px;line-height:1.45;color:var(--muted)}
+.scope-summary{flex:1;min-width:0;text-wrap:balance;word-break:keep-all;font-size:13px;line-height:1.45;color:var(--muted)}
 .scope-bar>.scope-apply{display:inline-flex;align-items:center;justify-content:center;flex:0 0 auto;width:auto;white-space:nowrap;min-height:44px;padding:8px 14px;font-size:14px;letter-spacing:0}
 .scope-apply:disabled{opacity:.48;cursor:not-allowed}
 .task-more{margin-top:16px;border:1px solid var(--border);border-radius:var(--r-s);background:var(--bg);padding:2px 12px}

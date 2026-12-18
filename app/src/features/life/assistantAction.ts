@@ -52,7 +52,7 @@ export async function openAssistantAction(input:ActionInput):Promise<void> {
   openSheet({ariaLabel:'拾光代办',onClose(){
     closed=true; controller.abort(); input.signal?.removeEventListener('abort',stop);
   },render(el){
-    el.innerHTML=`<div class="sheet-head"><h3>拾光代办</h3><button class="ws-action" data-action-plans hidden>我的安排</button>
+    el.innerHTML=`<div class="sheet-head"><h3>拾光代办</h3><button class="ws-action" data-action-plans hidden>待办</button>
       <button data-action-close aria-label="关闭代办" class="icon-btn">${iconHtml('ic-close',18)}</button></div>
       <div class="sheet-scroll ws-form action-form"><p class="sub">正在读取本机记录…</p></div>
       <div class="action-footer"></div>`;
@@ -276,7 +276,7 @@ export async function openAssistantAction(input:ActionInput):Promise<void> {
     generation++;
     at('plans').textContent='返回';
     form.innerHTML=entries.map((p,i)=>`<button class="ws-bill" data-action-edit="${i}"><span class="ws-copy">
-      <strong>${esc(p.title)}</strong><small>${p.sessionKey===session?'本次会话':p.sessionKey===MANUAL_PLAN_SESSION?'我的安排':'其他会话'} · ${p.date||'日期待定'}${p.note?' · '+esc(p.note):''}</small>
+      <strong>${esc(p.title)}</strong><small>${p.sessionKey===session?'本次会话':p.sessionKey===MANUAL_PLAN_SESSION?'手动添加':'其他会话'} · ${p.date||'日期待定'}${p.note?' · '+esc(p.note):''}</small>
       </span>${iconHtml('ic-right',16)}</button>`).join('');
     footer.innerHTML='';
     form.querySelectorAll<HTMLButtonElement>('[data-action-edit]').forEach(btn=>btn.onclick=()=>{
@@ -289,7 +289,7 @@ export async function openAssistantAction(input:ActionInput):Promise<void> {
     generation++;
     at('plans').hidden=!entries.length;
     at('plans').onclick=showPlans;
-    at('plans').textContent='我的安排';
+    at('plans').textContent='待办';
     const previous=last.get(scope);
     const targets=targetList();
     const visits=kind==='link'&&wish?wish.visits.filter(v=>!v.free):[];

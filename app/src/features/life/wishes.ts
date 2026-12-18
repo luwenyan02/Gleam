@@ -13,16 +13,12 @@ import { confirmDialog } from '../shell/dialog';
 import { closeSubpage, openSubpage, registerSubpage, SUBPAGE_CLOSE_EVENT } from '../shell/router';
 import { showToast } from '../shell/toast';
 import { billLine, chooseBills, editVisit, editWish, wishError, wishIcons, type WishEditorState } from './wishSheets';
+import type { ListPane } from './lifeLists';
 import './wishes.css';
 
 const tabs = ['想做的','已完成','已收起'] as const;
 type Tab = typeof tabs[number];
 type Snapshot = { items: Wish[]; bills: Map<number,WishBill> };
-
-export function openWishes() {
-  registerSubpage('sp-wishes', { title:'心愿清单', render: renderList });
-  openSubpage('sp-wishes');
-}
 
 function subscribe(body: HTMLElement, display: (s: Snapshot) => void) {
   const sub = observeWishes().subscribe({
@@ -49,21 +45,16 @@ function cost(bills: Snapshot['bills'], v: Wish | Visit) {
 function visitDate(v: Visit) { return v.date ? v.date+' 体验' : dayKey(v.markedAt)+' 勾选'; }
 function badge(w: Wish) { return `<span class="ws-icon">${iconHtml(wishIcons[w.category],21)}</span>`; }
 
-function renderList(body: HTMLElement) {
+export function renderWishes({ body, search, add: addButton, notice }: ListPane) {
   const page = body.closest<HTMLElement>('.subpage')!;
-  const head = page.querySelector<HTMLElement>('.sub-head')!;
-  head.insertAdjacentHTML('beforeend',`<button class="icon-btn" data-wish-search aria-label="搜索心愿" aria-expanded="false">${iconHtml('ic-search',19)}</button>
-    <button class="ws-action" data-wish-add>${iconHtml('ic-plus',17)}记心愿</button>`);
   body.innerHTML = `<div class="ws-controls">
     <input type="search" class="ws-input" data-wish-query hidden aria-label="搜索心愿" placeholder="搜心愿、推荐人、来源或感受">
     <div class="seg ws-tabs" role="group" aria-label="心愿状态">${tabs.map(t => `<button data-wish-tab="${t}">${t}</button>`).join('')}</div>
     <div class="ws-filters" role="group" aria-label="按分类筛选">${['全部',...wishCategories].map(c => `<button data-wish-filter="${c}">${c}</button>`).join('')}</div>
     </div><div data-wish-list></div>`;
-  page.insertAdjacentHTML('beforeend',`<div class="ws-notice" hidden role="status"><span>已完成</span><button data-wish-supplement>补充记录</button><button data-wish-undo>撤销</button></div>`);
+  notice.innerHTML = '<span>已完成</span><button data-wish-supplement>补充记录</button><button data-wish-undo>撤销</button>';
   const list = body.querySelector<HTMLElement>('[data-wish-list]')!;
-  const notice = page.querySelector<HTMLElement>('.ws-notice')!;
   const query = body.querySelector<HTMLInputElement>('[data-wish-query]')!;
-  const search = head.querySelector<HTMLButtonElement>('[data-wish-search]')!;
   let tab: Tab = '想做的', filter = '全部', snapshot: Snapshot | undefined;
   let last: Wish | undefined, timer = 0, busy = false, lastTap = -Infinity;
   function hide() { window.clearTimeout(timer); notice.hidden = true; last = undefined; }
@@ -102,7 +93,7 @@ function renderList(body: HTMLElement) {
       body.querySelector('.ws-filters')!.scrollLeft = 0; draw(true);
     },editor);
   }
-  head.querySelector<HTMLButtonElement>('[data-wish-add]')!.onclick = add;
+  addButton.onclick = add;
   search.onclick = () => {
     query.hidden = !query.hidden; search.setAttribute('aria-expanded',String(!query.hidden));
     if (query.hidden) query.value = ''; else query.focus();

@@ -24,8 +24,10 @@ def run(page, width):
     account_gap = heading_gap(page, '#page-acct .brand', '#page-acct .page-head .sub')
     page.locator('[data-page="page-life"]').click()
     page.locator('#lf-month').wait_for()
-    assert page.locator('.lf-tools button').all_text_contents() == ['快速记录', '拾光周刊', '生活回顾', '心愿清单']
-    assert page.locator('#lf-plans-bar .lf-plans-label').inner_text() == '我的安排'
+    assert page.locator('.lf-tools button').all_text_contents() == ['快速记录', '拾光周刊', '生活回顾', '待办·心愿']
+    assert not page.locator('#lf-plans-bar, [data-life-plans], [data-life-wishes]').count()
+    assert page.locator('.lf-tools [data-life-lists]').count() == 1
+    assert not page.locator('[data-list-due]').is_visible()
     assert not page.locator('#page-life [data-life-ai-controls]').count()
     assert page.locator('.lf-tools button').evaluate_all('(buttons) => new Set(buttons.map(b=>b.offsetTop)).size') == 1
     life_gap = heading_gap(page, '.lf-header .brand', '.lf-tagline')
@@ -96,7 +98,7 @@ def run(page, width):
     page.locator('#lf-month').scroll_into_view_if_needed()
     page.wait_for_timeout(300)
     assert page.locator('#page-life').evaluate('el => el.scrollWidth <= el.clientWidth + 1')
-    for button in page.locator('.lf-header button, .lf-tools button, .lf-plans-bar, #fab-life').all():
+    for button in page.locator('.lf-header button, .lf-tools button, #fab-life').all():
         box = button.bounding_box()
         assert box['width'] >= 44 and box['height'] >= 44, box
     page.screenshot(path=str(OUT / f'feed-{width}.png'))

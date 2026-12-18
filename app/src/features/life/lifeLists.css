@@ -1,0 +1,25 @@
+#sp-life-lists .sub-head { gap: 12px; }
+#sp-life-lists .sub-head h2 { flex: 1; min-width: 0; }
+.ls-tabs, .ls-actions { display: flex; align-items: center; }
+.ls-tabs { gap: 8px; }
+.ls-tabs button {
+  position: relative; min-width: 44px; min-height: 44px; padding: 0 6px;
+  color: var(--muted); font-size: calc(17px * var(--seed-type)); white-space: nowrap;
+}
+.ls-tabs button[aria-selected=true] { color: var(--fg); font-weight: 650; }
+.ls-tabs button[aria-selected=true]::after {
+  content: ''; position: absolute; bottom: 0; left: 50%; transform: translateX(-50%);
+  width: 24px; height: 3px; border-radius: 2px; background: var(--primary);
+}
+.ls-actions { gap: 4px; }
+.ls-actions .ls-search { background: none; border: 0; }
+.ls-actions .ls-search[aria-expanded=true] { color: var(--primary); background: var(--accent-soft); }
+.ls-actions .ls-add { color: var(--on-accent); background: var(--primary); border: 0; }
+.ls-views, .ls-views > [role=tabpanel] { display: flex; flex-direction: column; flex: 1; min-height: 0; }
+.ls-views > [role=tabpanel] { position: relative; }
+.ls-views .sub-body { padding-bottom: calc(90px + var(--safe-bottom)); }
+.ls-views input[type=search] { margin-bottom: 8px; }
+@media(max-width: 359px) {
+  #sp-life-lists .sub-head { padding-inline: 12px; gap: 6px; }
+  .ls-tabs { gap: 2px; }
+}

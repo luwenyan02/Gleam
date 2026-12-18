@@ -21,8 +21,8 @@ const DATA_SOURCE_OPTIONS:ReadonlyArray<{id:LiteSource;label:string}>=[
   {id:'wish',label:'心愿'},
   {id:'diary',label:'日记'},
   {id:'habits',label:'打卡'},
-  {id:'plans',label:'我的安排'},
-  {id:'memory',label:'个人记忆'},
+  {id:'plans',label:'待办'},
+  {id:'memory',label:'记忆'},
 ];
 const head=(title:string)=>`<div class="sheet-head"><h3>${esc(title)}</h3><button class="icon-btn" data-task-close aria-label="关闭">${iconHtml('ic-close')}</button></div>`;
 function panel<T>(title:string,signal:AbortSignal,body:string,bind:(el:HTMLElement,finish:(choice:T)=>void)=>void):Promise<T|false>{

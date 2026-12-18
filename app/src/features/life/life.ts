@@ -29,8 +29,7 @@ import type { Habit, LifeNote } from '../../core/types';
 import { openLifeComposer } from './lifeComposer';
 import { initLifeChat, openLifeChat } from './lifeChat';
 import { initLifeEdition, openLifeEdition } from './lifeEdition';
-import { openWishes } from './wishes';
-import { openPlans } from './assistantPlans';
+import { openLifeLists } from './lifeLists';
 import { groupAssistantPlans } from '../../core/assistantPlanGroups';
 import { listAssistantPlans, observeAssistantPlans, type AssistantPlan } from '../../core/repo/assistantActionRepo';
 import { renderLifeRevisits } from './lifeExtras';
@@ -77,26 +76,21 @@ let habits: Habit[] = [];
 let refreshVersion = 0;
 let plansSub: { unsubscribe(): void } | undefined;
 
-function paintPlansBar(el: HTMLElement, rows: readonly AssistantPlan[]): void {
-  const meta = el.querySelector<HTMLElement>('#lf-plans-meta');
-  if (!meta) return;
+function paintListBadge(el: HTMLElement, rows: readonly AssistantPlan[]): void {
+  const button = el.querySelector<HTMLButtonElement>('[data-life-lists]');
+  if (!button) return;
+  const badge = button.querySelector<HTMLElement>('[data-list-due]')!;
   const { counts } = groupAssistantPlans(rows, dayKey(Date.now()));
-  if (!counts.all) {
-    meta.textContent = '暂无安排';
-    return;
-  }
-  const activeParts = [
-    counts.today > 0 ? `今天 ${counts.today}` : '',
-    counts.upcoming > 0 ? `近期 ${counts.upcoming}` : '',
-  ].filter(Boolean);
-  if (activeParts.length) {
-    meta.textContent = activeParts.join(' · ');
-    return;
-  }
-  meta.textContent = [
-    counts.undated > 0 ? `未定日期 ${counts.undated}` : '',
-    counts.overdue > 0 ? `已过期 ${counts.overdue}` : '',
-  ].filter(Boolean).join(' · ');
+  const due = counts.today + counts.overdue;
+  badge.hidden = !due;
+  badge.textContent = due > 99 ? '99+' : due ? String(due) : '';
+  button.toggleAttribute('data-has-plans', counts.all > 0);
+  const summary = [
+    counts.today && `今天 ${counts.today}`, counts.overdue && `已过期 ${counts.overdue}`,
+    counts.upcoming && `近期 ${counts.upcoming}`, counts.undated && `未定日期 ${counts.undated}`,
+  ].filter(Boolean).join('，');
+  button.setAttribute('aria-label', summary ? '待办与心愿，' + summary : '待办与心愿');
+  button.title = summary || '待办与心愿';
 }
 
 function startOfMonth(ts: number): number {
@@ -132,8 +126,12 @@ export function initLife(): void {
             <button id="lf-next" aria-label="查看下一月">${iconHtml('ic-right', 16)}</button>
           </div>
         </header>
-        <div class="lf-tools" aria-label="拾光工具"><button data-life-capture>${iconHtml('ic-pen', 16)}<span>快速记录</span></button><button data-life-edition>${iconHtml('ic-book', 16)}<span>拾光周刊</span></button><button data-life-review>${iconHtml('ic-chart', 16)}<span>生活回顾</span></button><button data-life-wishes>${iconHtml('ic-tag', 16)}<span>心愿清单</span></button></div>
-        <button class="lf-plans-bar" id="lf-plans-bar" data-life-plans><span class="lf-plans-ic">${iconHtml('ic-cal', 17)}</span><span class="lf-plans-label">我的安排</span><span class="lf-plans-meta" id="lf-plans-meta"></span>${iconHtml('ic-right', 15)}</button>
+        <div class="lf-tools" aria-label="拾光工具">
+          <button data-life-capture>${iconHtml('ic-pen', 19)}<span>快速记录</span></button>
+          <button data-life-edition>${iconHtml('ic-book', 19)}<span>拾光周刊</span></button>
+          <button data-life-review>${iconHtml('ic-chart', 19)}<span>生活回顾</span></button>
+          <button data-life-lists aria-label="待办与心愿"><span class="lf-list-icon">${iconHtml('ic-cal', 19)}<small data-list-due aria-hidden="true" hidden></small></span><span>待办·心愿</span></button>
+        </div>
         <div id="lf-revisits"></div>
         <p class="sub" id="lf-today-sum" style="padding:0 4px 12px"></p>
         <div id="lf-feed"></div>
@@ -145,8 +143,8 @@ export function initLife(): void {
         if (target.closest('[data-life-chat]')) { void openLifeChat(); return; }
         if (target.closest('[data-life-review]')) { openLifeReview(viewMonth); return; }
         if (target.closest('[data-life-edition]')) { openLifeEdition(); return; }
-        if (target.closest('[data-life-wishes]')) { openWishes(); return; }
-        if (target.closest('[data-life-plans]')) { openPlans(); return; }
+        const lists = target.closest('[data-life-lists]');
+        if (lists) { openLifeLists(lists.hasAttribute('data-has-plans')); return; }
         if (target.closest('#lf-prev')) { shiftMonth(-1); return; }
         if (target.closest('#lf-next')) { shiftMonth(1); return; }
         if (target.closest('#lf-month')) {
@@ -194,8 +192,8 @@ export function initLife(): void {
       });
       plansSub?.unsubscribe();
       plansSub = observeAssistantPlans().subscribe({
-        next: (rows) => { if (el.isConnected) paintPlansBar(el, rows); },
-        error: () => { if (el.isConnected) paintPlansBar(el, []); },
+        next: (rows) => { if (el.isConnected) paintListBadge(el, rows); },
+        error: () => { if (el.isConnected) paintListBadge(el, []); },
       });
     },
     onShow() { void refresh(); },
@@ -240,7 +238,7 @@ async function refresh(): Promise<void> {
     listAssistantPlans().catch(() => [] as AssistantPlan[]),
   ]);
   if (!el.isConnected || version !== refreshVersion) return;
-  paintPlansBar(el, planRows);
+  paintListBadge(el, planRows);
   habits = habitList;
   notes = monthNotes.filter(n => n.kind !== 'habit' || !isCurrent
     || dayKey(n.occurredAt) !== dayKey(Date.now()) || !habits.some(h => h.id === n.habitId));

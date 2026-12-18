@@ -1,4 +1,4 @@
-"""拾光「我的安排」独立子页、按日期分组筛选、增删改撤销与聊天拾光代办互通回归。"""
+"""拾光待办与心愿共用入口、按日期分组筛选、增删改撤销与聊天拾光代办互通回归。"""
 from datetime import datetime, timezone
 from pathlib import Path
 import re
@@ -65,13 +65,20 @@ def run(browser, width):
     page.locator('[data-page="page-mine"]').click()
     page.locator('[data-page="page-life"]').click()
     assert_usable(page, '#page-life')
-    expect(page.locator('#lf-plans-bar')).to_contain_text('今天 1 · 近期 2')
+    entry = page.locator('[data-life-lists]')
+    expect(entry.locator('[data-list-due]')).to_have_text('2')
+    expect(entry).to_have_accessible_name(re.compile(r'待办.*心愿.*今天 1.*已过期 1.*近期 2'))
+    expect(page.locator('.lf-tools button')).to_have_count(4)
     OUT.mkdir(parents=True, exist_ok=True)
     page.wait_for_timeout(120)
     page.screenshot(path=str(OUT / f'life-bar-{width}.png'), animations='disabled')
-    page.locator('[data-life-plans]').click()
-    plans_page = page.locator('#sp-plans.open')
+    entry.click()
+    plans_page = page.locator('#sp-life-lists.open')
     plans_page.wait_for()
+    plan_tab = plans_page.locator('[data-list-tab="plans"]')
+    wish_tab = plans_page.locator('[data-list-tab="wishes"]')
+    expect(plan_tab).to_have_attribute('aria-selected', 'true')
+    expect(plans_page.locator('[data-plan-add]')).to_have_accessible_name('新建待办')
     expect(plans_page.locator('[data-plan-group]')).to_have_count(4)
     assert plans_page.locator('[data-plan-group]').evaluate_all(
         "els => els.map(el => el.dataset.planGroup)"
@@ -81,11 +88,22 @@ def run(browser, width):
     upcoming_titles = plans_page.locator('[data-plan-group="upcoming"] strong').all_text_contents()
     assert upcoming_titles == ['周日采买', '阅读计划'], upcoming_titles
     expect(plans_page.locator('[data-plan-group="upcoming"]')).to_contain_text('来自聊天')
-    assert_usable(page, '#sp-plans')
+    assert_usable(page, '#sp-life-lists')
 
     OUT.mkdir(parents=True, exist_ok=True)
     page.wait_for_timeout(120)
     page.screenshot(path=str(OUT / f'plans-list-{width}.png'), animations='disabled')
+
+    # 两个列表独立滚动。隐藏列表不应重置用户正在看的位置。
+    page.set_viewport_size({'width': width, 'height': 530})
+    plan_scroll = plans_page.locator('#ls-plans .sub-body')
+    position = plan_scroll.evaluate('el => {el.scrollTop = 145; return el.scrollTop}')
+    assert position > 0
+    wish_tab.click()
+    expect(plans_page.locator('[data-wish-query]')).to_be_hidden()
+    plan_tab.click()
+    assert plan_scroll.evaluate('el => el.scrollTop') == position
+    page.set_viewport_size({'width': width, 'height': 844})
 
     # 按日期筛选与搜索
     plans_page.locator('[data-plan-filter="today"]').click()
@@ -105,8 +123,24 @@ def run(browser, width):
     plans_page.locator('[data-plan-search]').click()
     plans_page.locator('[data-plan-query]').fill('阅读')
     expect(plans_page.locator('[data-plan-edit]')).to_have_count(1)
-    plans_page.locator('[data-plan-query]').fill('不存在的安排')
-    expect(plans_page.locator('.ws-empty')).to_contain_text('没有找到匹配的安排')
+    # 两页各自保留筛选、搜索和新增入口，来回切换不增加返回层级。
+    wish_tab.click()
+    expect(plans_page.locator('[data-plan-query]')).to_be_hidden()
+    expect(plans_page.locator('[data-plan-add]')).to_be_hidden()
+    expect(plans_page.locator('[data-wish-add]')).to_have_accessible_name('记心愿')
+    plans_page.locator('[data-wish-tab="已完成"]').click()
+    plans_page.locator('[data-wish-search]').click()
+    plans_page.locator('[data-wish-query]').fill('山林')
+    wish_tab.press('ArrowLeft')
+    expect(plan_tab).to_be_focused()
+    expect(plans_page.locator('[data-plan-query]')).to_have_value('阅读')
+    expect(plans_page.locator('[data-plan-edit]')).to_have_count(1)
+    plan_tab.press('ArrowRight')
+    expect(plans_page.locator('[data-wish-query]')).to_have_value('山林')
+    expect(plans_page.locator('[data-wish-tab="已完成"]')).to_have_attribute('aria-pressed','true')
+    plan_tab.click()
+    plans_page.locator('[data-plan-query]').fill('不存在的待办')
+    expect(plans_page.locator('[data-plan-list] .ws-empty')).to_contain_text('没有找到匹配的待办')
     plans_page.locator('[data-plan-search]').click()
 
     # 新建带未来日期的安排（2026-12-25）
@@ -141,6 +175,9 @@ def run(browser, width):
     expect(sheet).to_have_count(0)
     expect(plans_page.locator('[data-plan-undo]')).to_be_visible()
     expect(plans_page.locator('[data-plan-list]')).not_to_contain_text('新年家庭聚餐')
+    wish_tab.click()
+    expect(plans_page.locator('[data-plan-undo]')).to_be_hidden()
+    plan_tab.click()
     plans_page.locator('[data-plan-undo]').click()
     expect(plans_page.locator('[data-plan-list]')).to_contain_text('新年家庭聚餐')
 
@@ -155,16 +192,16 @@ def run(browser, width):
 
     assert len(stored_plans()) == 5
 
-    # 返回「拾光」页并在聊天「拾光代办 -> 我的安排」确认共享同一份数据
+    # 返回「拾光」页并在聊天「拾光代办 -> 待办」确认共享同一份数据
     plans_page.locator('.sub-head [data-act="back"]').click()
     expect(plans_page).to_have_count(0)
     page.locator('#fab-life').click()
     page.locator('#sp-life-chat [data-chat-task]').click()
     page.locator('[data-assistant-action]').click()
-    sheet.locator('[data-action-plans]').wait_for()
+    expect(sheet.locator('[data-action-plans]')).to_have_text('待办')
     sheet.locator('[data-action-plans]').click()
     expect(sheet).to_contain_text('整理书桌')
-    expect(sheet).to_contain_text('我的安排')
+    expect(sheet).to_contain_text('手动添加')
     assert not errors, errors
     ctx.close()
 
