@@ -4,6 +4,7 @@ import { clueText, evidenceLimitMessage } from '../ledgerEvidence';
 import { taskQueryTool } from '../ledgerPlan';
 import { lifeTool } from '../lifeSearchPlan';
 import type { LifeSource as LifeSearchSource } from '../repo/lifeEvidence';
+import { listWishes } from '../repo/wishRepo';
 import { recordTool } from '../recordPlan';
 import { dayKey } from '../repo/entryRepo';
 import { recheck, trialFor, type TrialEdit } from '../repo/ledgerRecheck';
@@ -334,26 +335,71 @@ export function createLiteTools(ctx: ToolsContext): LiteTool[] {
     },
   };
 
-  const lifeSchemaBase = lifeTool(['diary', 'wish', 'memory'], false);
+  const lifeSchemaBase = lifeTool(['diary', 'wish', 'memory', 'ledger'], true);
+  function resolveLiteLifeArgs(
+    args: Record<string, unknown>,
+    autoRecall: boolean,
+  ):
+    | { error: string }
+    | {
+        effectiveSources: LifeSearchSource[];
+        authSources: LiteSource[];
+        activeSources: LifeSearchSource[];
+        memoryBlocked: boolean;
+      } {
+    const rawSources = [
+      ...new Set(
+        (Array.isArray(args.sources) ? args.sources : []).filter(
+          (s): s is LifeSearchSource => s === 'diary' || s === 'wish' || s === 'memory' || s === 'ledger',
+        ),
+      ),
+    ];
+    const mode = args.mode === 'browse' || args.mode === 'linked' ? args.mode : undefined;
+    const hasSubjectSource = rawSources.some((s) => s === 'wish' || s === 'diary');
+    if (rawSources.includes('ledger') && !hasSubjectSource) {
+      return {
+        error:
+          'query_life 不能单独查账单，查账请调用 query_ledger；查看心愿或日记的关联账单时请设 mode="linked" 且 sources 同时包含 "wish"/"diary" 与 "ledger"。',
+      };
+    }
+    if (rawSources.includes('ledger') && mode === 'browse') {
+      return {
+        error: 'mode="browse" 不能包含 ledger；查看心愿或日记的关联账单请改用 mode="linked"。',
+      };
+    }
+    if (mode === 'linked' && !hasSubjectSource) {
+      return {
+        error: 'mode="linked" 需要 sources 包含 "wish" 或 "diary" 以及 "ledger"。',
+      };
+    }
+    const effectiveSources: LifeSearchSource[] =
+      mode === 'linked' && !rawSources.includes('ledger') ? [...rawSources, 'ledger'] : rawSources;
+    const wantedMemory = effectiveSources.includes('memory');
+    const memoryBlocked = wantedMemory && !autoRecall;
+    const activeSources = effectiveSources.filter((s) => s !== 'memory' || autoRecall);
+    const authSources: LiteSource[] = effectiveSources.filter(
+      (s): s is LifeSearchSource => s === 'diary' || s === 'wish' || s === 'ledger' || (s === 'memory' && autoRecall),
+    );
+    return { effectiveSources, authSources, activeSources, memoryBlocked };
+  }
+
   const queryLife: LiteTool = {
     schema: {
       ...lifeSchemaBase,
       function: {
         ...lifeSchemaBase.function,
-        description: '检索本机日记、心愿和个人记忆（只读）。账单请使用 query_ledger。',
+        description:
+          '检索本机日记、心愿和个人记忆（只读）。查看心愿或日记已明确关联的账单时，设 mode="linked"、from="all"（除非用户限定账单日期）且 sources 同时包含 "wish"/"diary" 与 "ledger"；独立查账单请使用 query_ledger。',
       },
     },
     sources: (args) => {
-      const raw = Array.isArray(args.sources) ? args.sources : [];
-      return [...new Set(raw)].filter(
-        (s): s is LiteSource => (s === 'diary' || s === 'wish' || (s === 'memory' && ctx.autoRecall)),
-      );
+      const resolved = resolveLiteLifeArgs(args, ctx.autoRecall);
+      return 'error' in resolved ? [] : resolved.authSources;
     },
     async run(args, signal) {
-      const rawSources = Array.isArray(args.sources) ? args.sources.filter((s): s is LifeSearchSource => typeof s === 'string') : [];
-      const wantedMemory = rawSources.includes('memory');
-      const memoryBlocked = wantedMemory && !ctx.autoRecall;
-      const activeSources = rawSources.filter((s) => s !== 'memory' || ctx.autoRecall);
+      const resolved = resolveLiteLifeArgs(args, ctx.autoRecall);
+      if ('error' in resolved) throw new LiteToolError(resolved.error);
+      const { activeSources, memoryBlocked } = resolved;
       if (!activeSources.length) {
         return {
           memoryOff: true,
@@ -374,8 +420,87 @@ export function createLiteTools(ctx: ToolsContext): LiteTool[] {
         ctx.onObservation?.({ sourceKey: src, label: record.label, verify: record.verify });
       }
       const payload = (record.payload && typeof record.payload === 'object' ? record.payload : {}) as Record<string, unknown>;
+      const baseItems = Array.isArray(payload.items) ? (payload.items as Array<Record<string, unknown>>) : [];
+      const lifeResult = record.life?.result;
+
+      let enrichedItems = baseItems;
+      let linkedTotals:
+        | { expenseFen?: number; incomeFen?: number; transferFen?: number; loanFen?: number }
+        | undefined;
+      let linkedBillsNote: string | undefined;
+
+      if (lifeResult) {
+        if (!activeSources.includes('ledger')) {
+          const hasWish = baseItems.some((item) => item.source === 'wish');
+          const hasDiary = baseItems.some((item) => item.source === 'diary');
+          let anyLinkedRef = false;
+          if (hasWish) {
+            const wishes = await listWishes();
+            const wishById = new Map(wishes.map((w) => [w.id, w]));
+            enrichedItems = baseItems.map((item) => {
+              if (item.source !== 'wish' || typeof item.ref !== 'number') return item;
+              const row = lifeResult.rows[item.ref - 1];
+              if (!row || row.source !== 'wish') return item;
+              const wish = wishById.get(String(row.id));
+              const refs = row.visitId
+                ? wish?.visits.find((v) => v.id === row.visitId)?.bills
+                : wish?.bills;
+              if (refs?.length) {
+                anyLinkedRef = true;
+                return { ...item, linkedBillCount: refs.length };
+              }
+              return item;
+            });
+          }
+          if (hasWish || hasDiary) {
+            linkedBillsNote = anyLinkedRef
+              ? '本次未包含 ledger 来源，仅标注心愿自身记录的关联账单引用数（linkedBillCount），未展开账单明细；查看关联账单详情与金额请调用 query_life(mode="linked", from="all", sources=["wish","ledger"])。'
+              : '本次未包含 ledger 来源，尚未核对关联账单；如用户询问关联账单，请调用 query_life(mode="linked", from="all", sources=["wish"或"diary","ledger"])，切勿在未查 ledger 时断言无关联账单。';
+          }
+        } else {
+          const ledgerIds = baseItems
+            .filter((item) => item.source === 'ledger' && typeof item.ref === 'number')
+            .map((item) => Number(lifeResult.rows[(item.ref as number) - 1]?.id))
+            .filter((id) => Number.isSafeInteger(id) && id > 0);
+          if (ledgerIds.length) {
+            const [entries, accounts] = await db.transaction('r', [db.entries, db.accounts], () =>
+              Promise.all([db.entries.bulkGet(ledgerIds), db.accounts.toArray()]),
+            );
+            const entryById = new Map(
+              entries.filter((e): e is Entry => !!e).map((e) => [e.id, e]),
+            );
+            const accountNames = accounts.map((a) => a.name);
+            enrichedItems = baseItems.map((item) => {
+              if (item.source !== 'ledger' || typeof item.ref !== 'number') return item;
+              const row = lifeResult.rows[item.ref - 1];
+              if (!row || row.source !== 'ledger') return item;
+              const raw = entryById.get(Number(row.id));
+              const safeNote = raw?.note ? clueText(raw.note, accountNames) : undefined;
+              return {
+                ...item,
+                ...(safeNote ? { note: safeNote } : {}),
+                ...(row.netFen !== undefined && row.netFen !== item.amountFen ? { netFen: row.netFen } : {}),
+              };
+            });
+          }
+          if (lifeResult.totals) {
+            const { expense, income, transfers, loans } = lifeResult.totals;
+            const totalsObj = {
+              ...(expense != null ? { expenseFen: expense } : {}),
+              ...(income != null ? { incomeFen: income } : {}),
+              ...(transfers ? { transferFen: transfers } : {}),
+              ...(loans ? { loanFen: loans } : {}),
+            };
+            if (Object.keys(totalsObj).length) linkedTotals = totalsObj;
+          }
+        }
+      }
+
       return {
         ...payload,
+        items: enrichedItems,
+        ...(linkedTotals ? { linkedTotals } : {}),
+        ...(linkedBillsNote ? { linkedBillsNote } : {}),
         ...(memoryBlocked ? { memoryOff: true, note: '个人记忆自动使用已关闭，已跳过记忆仅检索其余来源。' } : {}),
       };
     },

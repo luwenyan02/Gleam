@@ -3,6 +3,7 @@ import {turnScope,scopes} from '../../core/agentTurn';
 import {taskEvidence} from './lifeChatSession';
 import {getGrantedLiteSources,resetLiteSession,revokeLiteSessionConsent} from '../../core/agentLite/runLiteTask';
 import {nativeToolEndpoint,restoreToolMode} from '../../core/aiChatOptions';
+import {AI_PROVIDERS,matchProviderId} from '../../core/aiModels';
 import {receipt,referredLife,recheckHistory} from './taskHistory';
 import {browseCatalog,reviewTask,chooseOrigin,showDirections} from './taskPanel';
 import { openAssistantAction } from './assistantAction';
@@ -280,11 +281,13 @@ function renderChat(host: HTMLElement, launch: Launch): void {
     <button class="chat-config-link" data-chat-config-error hidden>${chatIcon('settings')}<span>配置 AI 接口</span></button>
     <div class="life-chat-input-wrap">
       <div class="chat-compose-fields">
-      <small class="agent-dest" data-agent-dest></small>
+      <div class="chat-compose-meta">
+        <small class="agent-dest" data-agent-dest></small>
+        <button type="button" class="chat-lite-consent" data-lite-revoke-consent hidden aria-label="撤回本会话资料授权"><span class="chat-lite-consent-pill"><span data-lite-consent-text></span><b aria-hidden="true">撤回</b></span></button>
+      </div>
       <div class="life-chat-photos" id="life-chat-photos"></div>
       <input id="lchat-file" type="file" accept="image/jpeg,image/png,image/webp" multiple hidden>
       <button type="button" class="chat-memory-pick" data-chat-unpick hidden aria-label="取消本次指定的记忆"><span></span><b aria-hidden="true">×</b></button>
-      <button type="button" class="chat-memory-pick chat-lite-consent" data-lite-revoke-consent hidden aria-label="撤回本会话资料授权"><span></span><b aria-hidden="true">撤回</b></button>
       ${keepsake ? keepsakeComposer(keepsake) : ''}
       <button class="task-mode" data-task-mode hidden aria-label="取消指定任务"><span></span> ×</button><label class="sr-only" for="life-chat-input">和拾光说说</label><textarea id="life-chat-input" rows="1" maxlength="8000" placeholder="想说什么，都可以…"></textarea>
       <div class="chat-compose-tools"><button data-life-chat-photo aria-label="添加照片" title="添加照片">${chatIcon('photo')}<span>照片</span></button><button data-chat-voice aria-label="实时语音" title="实时语音">${chatIcon('voice')}<span>语音聊</span></button><button data-chat-memory aria-label="个人记忆" title="个人记忆">${chatIcon('idea')}<span>记忆</span></button><button data-chat-organize aria-label="整理成记录" title="整理成记录">${chatIcon('bookmark')}<span>整理</span></button><button data-chat-task aria-label="任务与技能" title="任务与技能">${chatIcon('spark')}<span>任务</span></button><button class="btn primary life-chat-send" data-life-chat-send aria-label="发送" title="发送">${chatIcon('send')}</button><button class="btn ghost life-chat-stop" data-life-chat-stop aria-label="停止" title="停止" hidden>${chatIcon('stop')}</button></div>
@@ -314,7 +317,11 @@ function renderChat(host: HTMLElement, launch: Launch): void {
     const granted=currentDestination?getGrantedLiteSources(sessionKey,currentDestination):[];
     liteRevokeBtn.hidden=!granted.length;
     if(granted.length){
-      liteRevokeBtn.querySelector('span')!.textContent='本会话已授权：'+granted.map(s=>LITE_SOURCE_LABELS[s]??s).join('、');
+      const labels=granted.map(s=>LITE_SOURCE_LABELS[s]??s).join('、');
+      liteRevokeBtn.querySelector('[data-lite-consent-text]')!.textContent='已授权：'+labels;
+      liteRevokeBtn.title='本会话已授权：'+labels+'（点击撤回）';
+    }else{
+      liteRevokeBtn.title='';
     }
   }
   liteRevokeBtn.onclick=()=>{
@@ -322,12 +329,12 @@ function renderChat(host: HTMLElement, launch: Launch): void {
     paintLiteConsent();
     showToast('已撤回本会话资料授权');
   };
-  let address='',requestVersion=0,liteFallbackHint='';
+  let address='',addressTitle='',requestVersion=0,liteFallbackHint='';
   function paintRecipient(){
     const local=['local','trial','lookup'].includes(mode?.scope??'')||localOnly(input.value)||navigator.onLine===false;
     const text=local?'仅在本机处理':liteFallbackHint?address+' · 未核验原生工具（暂走旧模式）':address;
     recipient.textContent=text;
-    recipient.title=text;
+    recipient.title=local?'仅在本机处理':addressTitle||text;
     recipient.hidden=!text;
     paintLiteConsent();
   }
@@ -340,11 +347,21 @@ function renderChat(host: HTMLElement, launch: Launch): void {
     if(disposed||version!==requestVersion)return;
     currentDestination=dest;
     address='';
+    addressTitle='';
     liteFallbackHint='';
     if(dest){
       await restoreToolMode(dest);
       if(disposed||version!==requestVersion)return;
-      try{address=dest.model+' · '+new URL(dest.baseUrl).host;}catch{address='请检查 AI 接口地址';}
+      try{
+        const hostName=new URL(dest.baseUrl).host;
+        const pid=matchProviderId(dest.baseUrl);
+        const providerName=AI_PROVIDERS.find(p=>p.id===pid)?.name??'自定义';
+        address=`${providerName} · ${dest.model}`;
+        addressTitle=`${address}（${hostName}）`;
+      }catch{
+        address='请检查 AI 接口地址';
+        addressTitle=address;
+      }
       if(liteEnabled && !nativeToolEndpoint(dest.baseUrl,dest.model)){
         liteFallbackHint='当前模型尚未核验原生工具协议，agent-lite 暂走旧模式，请点击右上角「AI 设置」核验。';
         if(!sending)status(liteFallbackHint,true);

@@ -107,7 +107,7 @@ def run(browser, width, legacy):
     try:
         setup(page, legacy)
         expect(chat.locator('[data-agent-dest]')).to_contain_text(MODEL)
-        expect(chat.locator('[data-agent-dest]')).to_contain_text('dashscope.aliyuncs.com')
+        expect(chat.locator('[data-agent-dest]')).to_contain_text('阿里百炼')
         if legacy:
             expect(chat.locator('.user .chat-message-text')).to_have_text(QUESTION)
             expect(chat.locator('.life-chat-failed')).to_contain_text('未完成')

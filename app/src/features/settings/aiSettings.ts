@@ -121,38 +121,41 @@ async function refresh(): Promise<void> {
         <div class="field"><span>识别类型</span><span class="sub" id="ai-model-capability">${selectedModel ? selectedModel.vision ? '图片、文字' : '文字' : '以接口为准'}</span></div>
         <label>API Key${aiKeyInputHtml(aiKey, { providerId, baseUrl: aiBase })}</label>
         ${canRememberAi() ? `
-          <label class="voice-key-source"><input type="checkbox" id="ai-remember" aria-describedby="ai-remember-note"${remembered ? ' checked' : ''}>在此浏览器记住 AI 配置</label>
-          <p class="settings-status" id="ai-remember-note">${remembered
-            ? '更新预览或重启浏览器后仍可使用。关闭会清除本浏览器保存的所有 AI 密钥和各平台配置。'
-            : '当前密钥仅在此标签页有效。开启后会在本机加密保存密钥和各平台配置，仅建议在个人设备上使用。'}</p>` : ''}
+          <div class="ai-opt-block">
+            <label class="ai-check"><input type="checkbox" id="ai-remember" aria-describedby="ai-remember-note"${remembered ? ' checked' : ''}><span>在此浏览器记住 AI 配置</span></label>
+            <p class="ai-hint" id="ai-remember-note">${remembered
+              ? '关闭后将清除本浏览器保存的密钥与配置。'
+              : '仅当前标签页有效；开启后在本机加密保存。'}</p>
+          </div>` : ''}
         <label>自动入账阈值
           <div class="ai-thres"><input id="ai-thres" type="range" min="50" max="100" step="5" value="${aiThreshold}"><span class="num" id="ai-thres-val">${aiThreshold}%</span></div>
         </label>
-        <p class="settings-status">文字、图片识别达到阈值且分类、账户完整时，自动入账。</p>
+        <p class="ai-hint">识别达到阈值且分类、账户完整时自动入账。</p>
       </div>
-      <div class="field"><span>连接测试</span>
+      <div class="field ai-section-sep"><span>连接测试</span>
         <div class="ai-actions">
           <button class="chip" data-act="ai-models">获取模型列表</button>
           <button class="chip" data-act="ai-test">测试连接</button>
         </div>
       </div>
-      <details class="settings-details" data-settings-detail="agent-tools">
+      <details class="settings-details ai-section-sep" data-settings-detail="agent-tools">
         <summary>工具调用 · ${nativeTools ? '原生模式' : '兼容模式'}</summary>
-        <p class="settings-status">${nativeTools ? '优先使用原生工具。当前标签页记住协议，执行仍需授权。' : '兼容模式下多步任务可能中断。核验通过后，当前标签页优先使用原生工具。'}</p>
+        <p class="ai-hint">${nativeTools ? '当前标签页已启用原生工具，执行仍需授权。' : '核验后当前标签页优先使用原生工具。'}</p>
         ${probeEndpoint && aiModel.trim() ? `
-          <p class="settings-status">当前已保存的模型 · ${esc(aiModel)}<br>${esc(probeEndpoint)}</p>
-          <p class="settings-status">将发送一道测试题，可能产生费用。不会发送聊天、记录或工具目录，也不会调用外部工具。</p>
+          <p class="ai-hint">${esc(aiModel)} · ${esc(probeEndpoint)}<br>核验仅发一道测试题，不发送个人记录。</p>
           <div class="ai-actions">
             ${nativeTools ? '<button class="chip" data-act="ai-tools-off">改用兼容模式</button>' : ''}
             <button class="chip" data-act="ai-test-tools">${nativeTools ? '重新核验' : '核验原生工具'}</button>
-          </div>` : '<p class="settings-status">请先配置 HTTPS 地址和模型。</p>'}
+          </div>` : '<p class="ai-hint">请先配置 HTTPS 地址和模型。</p>'}
       </details>
-      <label class="voice-key-source"><input type="checkbox" id="ai-agent-lite" aria-describedby="ai-agent-lite-note"${agentLite ? ' checked' : ''}>实验：精简本机智能体（agent-lite）</label>
-      <p class="settings-status" id="ai-agent-lite-note">${agentLite && !nativeTools
-        ? '已开启开关，但当前模型尚未核验原生工具协议，聊天暂沿用旧模式。请点击上方「核验原生工具」。'
-        : agentLite
-        ? '已启用。本会话内同一模型不重复授权读取本机资料；暂不接管个人技能与 MCP 服务。'
-        : '关闭时沿用原智能体路径。开启后使用线性记录与固定本机工具（需先核验原生工具协议）。'}</p>
+      <div class="ai-opt-block ai-section-sep">
+        <label class="ai-check"><input type="checkbox" id="ai-agent-lite" aria-describedby="ai-agent-lite-note"${agentLite ? ' checked' : ''}><span>精简智能体（实验）</span></label>
+        <p class="ai-hint" id="ai-agent-lite-note">${agentLite && !nativeTools
+          ? '尚未核验原生工具协议，暂沿用旧模式，请先在上方核验。'
+          : agentLite
+          ? '已启用，同会话免重复授权（不含扩展技能）。'
+          : '开启后同会话免重复授权，需先核验原生工具。'}</p>
+      </div>
     </section>
 
     ${voiceSettings}`;

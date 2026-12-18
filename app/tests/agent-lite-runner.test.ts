@@ -301,4 +301,95 @@ describe('agent-lite runLiteTask runner', () => {
     const sentPayload = JSON.stringify(reqSwitched.mock.calls[0][1].messages);
     expect(sentPayload).not.toContain('青瓷配方A3');
   });
+
+  it('心愿关联账单两轮查询与失效复核：browse 给出 linkedBillCount，linked 带出明细与 linkedTotals 且不误报金额', async () => {
+    const stamp = +new Date(2026, 11, 13, 12);
+    await db.categories.put({ id: 2, name: '买菜原料', kind: 'expense', icon: 'cart', sortOrder: 2, createdAt: 1, updatedAt: 1 });
+    await db.entries.bulkAdd([
+      makeEntry(2101, 11, 5299, '小象超市买螃蟹；收付款人：自己', { occurredAt: +new Date(2026, 9, 11, 12), createdAt: 2101, categoryId: 2 }),
+      makeEntry(2102, 13, 5200, '午餐', { occurredAt: +new Date(2026, 11, 13, 12), createdAt: 2102 }),
+      makeEntry(2103, 18, 7700, '利息', { type: 'income', occurredAt: +new Date(2026, 9, 18, 12), createdAt: 2103 }),
+    ]);
+    await setSetting('life.wishes', [
+      {
+        id: '00000000-0000-4000-8000-000000000102',
+        title: '雪中悍刀行',
+        category: '追剧',
+        who: '',
+        note: '',
+        createdAt: stamp,
+        updatedAt: stamp,
+        planned: true,
+        archived: false,
+        bills: [
+          { id: 2101, createdAt: 2101 },
+          { id: 2102, createdAt: 2102 },
+          { id: 2103, createdAt: 2103 },
+        ],
+        visits: [],
+      },
+    ]);
+
+    const confirm = vi.fn(async () => 'yes' as const);
+    const req1 = vi
+      .fn()
+      .mockResolvedValueOnce({
+        tool_calls: [tc('w1', 'query_life', { from: 'all', to: '2026-12-18', terms: [], mode: 'browse', sources: ['wish'] })],
+      })
+      .mockResolvedValueOnce({ content: '你有 1 条待完成心愿「雪中悍刀行」，记录有 3 笔关联账单。' });
+    const ans1 = await runLiteTask({
+      sessionKey: 's1',
+      turnCursor: 0,
+      question: '我的心愿清单中现在有哪些内容？',
+      today: '2026-12-18',
+      destination,
+      signal: new AbortController().signal,
+      confirm,
+      check: async () => {},
+      requestFn: req1,
+    });
+    expect(ans1.reply).toContain('3 笔关联账单');
+    expect(confirm).toHaveBeenCalledTimes(1);
+
+    const req2 = vi
+      .fn()
+      .mockResolvedValueOnce({
+        tool_calls: [tc('w2', 'query_life', { from: 'all', to: '2026-12-18', terms: ['雪中悍刀行'], mode: 'linked', sources: ['wish', 'ledger'] })],
+      })
+      .mockResolvedValueOnce({
+        content: '「雪中悍刀行」关联 3 笔账单：小象超市买螃蟹 52.99 元、午餐 52.00 元、利息收入 77.00 元；支出合计 104.99 元，收入合计 77.00 元。',
+      });
+    const ans2 = await runLiteTask({
+      sessionKey: 's1',
+      turnCursor: 1,
+      question: '这个心愿有哪些关联？',
+      today: '2026-12-18',
+      destination,
+      signal: new AbortController().signal,
+      confirm,
+      check: async () => {},
+      requestFn: req2,
+    });
+    expect(confirm).toHaveBeenCalledTimes(2); // 仅首次授权 ledger，wish 已在同会话缓存
+    expect(ans2.reply).toContain('104.99 元');
+    expect(ans2.reply).not.toContain('以下金额无法与本次查询结果对应');
+
+    // 修改其中一笔关联账单后，下一轮重核失效（不再重发旧明细）
+    await db.entries.update(2102, { amount: 6600, updatedAt: Date.now() });
+    const req3 = vi.fn().mockResolvedValueOnce({ content: '账单已变更，需重新读取。' });
+    await runLiteTask({
+      sessionKey: 's1',
+      turnCursor: 2,
+      question: '刚刚几笔是多少来着？',
+      today: '2026-12-18',
+      destination,
+      signal: new AbortController().signal,
+      confirm,
+      check: async () => {},
+      requestFn: req3,
+    });
+    const sent3 = JSON.stringify(req3.mock.calls[0][1].messages);
+    expect(sent3).not.toContain('小象超市买螃蟹');
+    expect(sent3).toContain('stale');
+  });
 });

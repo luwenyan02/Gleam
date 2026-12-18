@@ -7,6 +7,7 @@ from urllib.parse import urlsplit
 
 from playwright.sync_api import expect, sync_playwright
 
+from test_browser_usability import assert_usable
 from test_life_ai import open_life, read_rows
 
 URL = os.environ.get('GLEAM_E2E_URL', 'http://127.0.0.1:4617/')
@@ -42,6 +43,12 @@ def seed_lite(page, theme='light'):
           set('life.wishes', [{
             id: crypto.randomUUID(), title: '保密心愿：海边灯塔', category: '想去', who: '', note: '私有心愿备注',
             createdAt: stamp, updatedAt: stamp, planned: true, archived: false, bills: [], visits: [],
+          }, {
+            id: crypto.randomUUID(), title: '雪中悍刀行', category: '追剧', who: '', note: '',
+            createdAt: +new Date(2026, 9, 13, 12), updatedAt: +new Date(2026, 9, 13, 12),
+            planned: true, archived: false,
+            bills: [{ id: 1271, createdAt: 12710 }, { id: 1272, createdAt: 12720 }, { id: 1273, createdAt: 12730 }],
+            visits: [],
           }]);
           tx.objectStore('categories').put({ id: 9101, name: '居家', kind: 'expense', icon: 'home', sortOrder: 1 });
           const addEntry = (id, day, amount, note, extra = {}) => tx.objectStore('entries').put({
@@ -55,6 +62,9 @@ def seed_lite(page, theme='light'):
           addEntry(1255, 6, 2640, '保鲜盒');
           addEntry(1257, 8, 2380, '防滑垫');
           addEntry(1262, 10, 3150, '晾衣架');
+          addEntry(1271, 11, 5299, '小象超市买螃蟹；收付款人：自己', { createdAt: 12710, occurredAt: +new Date(2026, 9, 11, 12), categoryId: 9102 });
+          addEntry(1272, 13, 5200, '午餐', { createdAt: 12720, occurredAt: +new Date(2026, 9, 13, 12), categoryId: 9102 });
+          addEntry(1273, 18, 7700, '利息', { type: 'income', createdAt: 12730, occurredAt: +new Date(2026, 9, 18, 12), categoryId: 9103 });
 
           tx.objectStore('habits').put({ id: 301, name: '晨跑', icon: 'run', color: '#4caf50', createdAt: stamp, updatedAt: stamp });
           tx.objectStore('habits').put({ id: 302, name: '手语练习', icon: 'hand', color: '#ff9800', createdAt: stamp, updatedAt: stamp });
@@ -142,6 +152,8 @@ def run(browser, width):
         assert chat.locator('#life-chat-messages').evaluate('el => el.scrollWidth <= el.clientWidth + 1'), (width, tag)
 
     # 1. 两轮试算排除（同会话不重复弹窗，inspect + exclude 卡片显示「试算已调整」）
+    expect(chat.locator('[data-agent-dest]')).to_contain_text('阿里百炼 · qwen4-max')
+    expect(chat.locator('[data-agent-dest]')).not_to_contain_text('dashscope.aliyuncs.com')
     push_script([
         {'tool_calls': [tc('c1', 'query_ledger', {'queries': [{'from': '2026-11-01', 'to': '2026-11-30', 'types': ['expense'], 'where': [], 'order': 'oldest'}]})]},
         {'content': '十一月居家共 6 笔记录，净支出 239.55 元。'},
@@ -151,6 +163,12 @@ def run(browser, width):
     expect(chat.locator('.life-chat-bubble.assistant').last).to_contain_text('239.55 元')
     expect(chat.locator('[data-lite-revoke-consent]')).to_be_visible()
     expect(chat.locator('[data-lite-revoke-consent]')).to_contain_text('账单')
+    assert_usable(page, '.life-chat-input-wrap')
+    dest_box = chat.locator('[data-agent-dest]').bounding_box()
+    consent_box = chat.locator('[data-lite-revoke-consent]').bounding_box()
+    assert dest_box and consent_box and abs((dest_box['y'] + dest_box['height'] / 2) - (consent_box['y'] + consent_box['height'] / 2)) <= 14, (dest_box, consent_box)
+    OUT.mkdir(parents=True, exist_ok=True)
+    page.screenshot(path=str(OUT / f'chat-consent-{width}.png'), animations='disabled')
     check_layout('after-turn1')
 
     entries_before = read_rows(page, 'entries')
@@ -310,15 +328,41 @@ def run(browser, width):
     expect(sheet).to_have_count(0)
     assert plans() == []
 
-    # 9. 未核验原生工具模型在 AI 设置与聊天页均显示可见提示
+    # 8b. 心愿明确关联账单联查（mode=linked + wish+ledger）返回明细与金额且零误报
+    def check_wish_linked_payload(payload):
+        tool_msg = [m for m in payload['messages'] if m.get('role') == 'tool'][-1]['content']
+        assert '小象超市买螃蟹' in tool_msg and '10499' in tool_msg and '收付款人' not in tool_msg
+        return {'content': '「雪中悍刀行」关联 3 笔账单：小象超市买螃蟹 52.99 元、午餐 52.00 元、利息收入 77.00 元；支出合计 104.99 元，收入合计 77.00 元。'}
+
+    push_script([
+        {'tool_calls': [tc('wl1', 'query_life', {'from': 'all', 'to': '2026-11-30', 'terms': ['雪中悍刀行'], 'mode': 'linked', 'sources': ['wish', 'ledger']})]},
+        check_wish_linked_payload,
+    ])
+    send('雪中悍刀行有哪些关联账单？')
+    expect(sheet).to_contain_text('心愿清单')
+    sheet.locator('[data-task-yes]').click()
+    approve_once('账单')
+    wish_reply = chat.locator('.life-chat-bubble.assistant').last
+    expect(wish_reply).to_contain_text('104.99 元')
+    expect(wish_reply).not_to_contain_text('以下金额无法与本次查询结果对应')
+
+    # 9. 未核验原生工具模型在 AI 设置与聊天页均显示可见提示，且设置页复选框同行对齐
     chat.locator('[data-chat-settings]').click()
     ai = page.locator('#sp-ai-settings')
     expect(ai.locator('#ai-agent-lite')).to_be_checked()
+    assert_usable(page, '#sp-ai-settings section[aria-label="AI 记账"]')
+    for cid in ('#ai-remember', '#ai-agent-lite'):
+        cb = ai.locator(cid).bounding_box()
+        lbl = ai.locator(f'label:has({cid}) span').bounding_box()
+        assert cb and lbl and abs((cb['y'] + cb['height'] / 2) - (lbl['y'] + lbl['height'] / 2)) <= 6, (cid, cb, lbl)
     ai.locator('#ai-model-pick').click()
     page.locator('.picker-panel').get_by_text('自定义输入…').click()
     ai.locator('#ai-model').fill('unverified-custom-model')
     ai.locator('#ai-model').dispatch_event('change')
     expect(ai.locator('#ai-agent-lite-note')).to_contain_text('尚未核验原生工具协议')
+    page.wait_for_timeout(150)
+    ai.locator('#ai-agent-lite-note').scroll_into_view_if_needed()
+    page.screenshot(path=str(OUT / f'ai-settings-{width}.png'), animations='disabled')
     check_layout('settings-fallback-hint')
     ai.locator('.sub-head [data-act="back"]').click()
     expect(chat.locator('#life-chat-status')).to_contain_text('尚未核验原生工具协议')
