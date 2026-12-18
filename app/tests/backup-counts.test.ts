@@ -3,8 +3,8 @@ import { beforeEach, expect, it, vi } from 'vitest';
 import { db } from '../src/core/db';
 import { addAccount } from '../src/core/repo/accountRepo';
 import { addEntry, softDeleteEntry } from '../src/core/repo/entryRepo';
-import { addLifeNote } from '../src/core/repo/lifeRepo';
-import { countLocalStats, exportAll } from '../src/core/repo/backupRepo';
+import { addHabit, addLifeNote, checkHabit } from '../src/core/repo/lifeRepo';
+import { countLocalStats, countBackupStats, exportAll } from '../src/core/repo/backupRepo';
 
 beforeEach(async () => { await db.delete(); await db.open(); });
 
@@ -20,7 +20,9 @@ it('备份概览区分有效与回收站账单，包含隐藏账户，只统计�
   const before = await exportAll();
   // 概览不能为数条关联行而读取附件 Blob 或把标签误算成账单。
   const attachmentReads = vi.spyOn(db.attachments, 'toArray');
-  expect(await countLocalStats()).toEqual({ liveEntries: 1, deletedEntries: 1, accounts: 2, liveLifeNotes: 1 });
+  const counts = await countLocalStats();
+  expect(counts).toMatchObject({ liveEntries: 1, deletedEntries: 1, accounts: 2, liveLifeNotes: 1, deletedLifeNotes: 1 });
+  expect(countBackupStats(before)).toEqual(counts);
   expect(attachmentReads).not.toHaveBeenCalled();
   attachmentReads.mockRestore();
   expect(await exportAll()).toEqual(before);
@@ -34,4 +36,21 @@ it('增加标签、附件关系和设置不会改变概览中的业务数量', a
   await db.entryAttachments.add({ entryId, attachmentId: 1, sortOrder: 0 });
   await db.settings.put({ key: 'test.summary', value: '虚构设置', updatedAt: 1 });
   expect(await countLocalStats()).toEqual(before);
+});
+
+it('摘要按实际项目计数，打卡按次数，明文恢复后记忆为零', async () => {
+  await db.settings.bulkPut([
+    { key: 'life.wishes', value: [{ planned: true }, { archived: true }], updatedAt: 1 },
+    { key: 'life.assistantPlans', value: [{ title: '虚构待办' }], updatedAt: 1 },
+    { key: 'life.personalMemories', value: [{ text: '虚构记忆' }], updatedAt: 1 },
+  ]);
+  const habitId = await addHabit('虚构习惯');
+  await checkHabit(habitId, 1);
+  await checkHabit(habitId, 86400001);
+  const current = await countLocalStats();
+  expect(current).toMatchObject({ habits: 1, habitChecks: 2, wishes: 2, plans: 1, memories: 1 });
+  const dump = await exportAll();
+  expect(countBackupStats(dump)).toEqual(current);
+  dump.settings = dump.settings.filter(row => (row as {key: string}).key !== 'life.personalMemories');
+  expect(countBackupStats(dump)).toEqual({ ...current, memories: 0 });
 });

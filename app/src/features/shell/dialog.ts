@@ -11,6 +11,8 @@ export interface ConfirmOptions {
   title: string;
   /** 说明文字（可选） */
   message?: string;
+  /** 可选的结构化说明，例如恢复前后数量对照。 */
+  details?: HTMLElement;
   /** 确认按钮文案，默认「确定」 */
   okText?: string;
   /** 取消按钮文案，默认「取消」 */
@@ -36,6 +38,7 @@ export function confirmDialog(opts: ConfirmOptions): Promise<boolean> {
           <button class="btn primary" data-act="ok" ${opts.danger ? 'style="background:var(--over)"' : ''}>${esc(opts.okText ?? '确定')}</button>
         </div>
       </div>`;
+    if (opts.details) scrim.querySelector('.dialog-btns')!.before(opts.details);
     scrim.classList.add('show');
     scrim.setAttribute('aria-hidden', 'false');
     scrim.inert = false;

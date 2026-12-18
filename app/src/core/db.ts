@@ -8,6 +8,7 @@
  * - entries 的 `[occurredAt+type+amount+accountId]` 专供导入查重。
  */
 import Dexie, { type EntityTable } from 'dexie';
+import { migrateV1Account } from './accountMigration';
 import type {
   Account, Attachment, BackupRecord, Budget, Category, CategoryBudget, Entry, EntryTag, EntryAttachment,
   CreditPayment, CreditStatement, Habit, HabitCheck, ImportBatch, LifeDraft, LifeEdition, LifeNote, LoanContact, Merchant, QuickTemplate,
@@ -75,11 +76,8 @@ db.version(2).stores({
   creditPayments: '++id, statementId, &entryId',
 }).upgrade(async transaction => {
   const setting = await transaction.table('settings').get('netWorth.includeHidden') as Setting | undefined;
-  const legacyIncludedHidden = setting?.value === true;
   await transaction.table('accounts').toCollection().modify((account: Account) => {
-    if (typeof account.countInNetWorth !== 'boolean') account.countInNetWorth = true;
-    if (account.hidden && legacyIncludedHidden) account.countInNetWorth = true;
-    if (typeof account.creditReminderEnabled !== 'boolean') account.creditReminderEnabled = true;
+    migrateV1Account(account, setting?.value === true);
   });
 });
 

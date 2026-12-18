@@ -8,7 +8,7 @@ import {
   type Wish, type WishBill, type WishDraft,
 } from './wishRepo';
 
-const PLAN_KEY = 'life.assistantPlans';
+export const PLAN_KEY = 'life.assistantPlans';
 export const MANUAL_PLAN_SESSION = 'life:plans';
 export interface AssistantPlan {
   id:string;

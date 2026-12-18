@@ -292,11 +292,11 @@ function openUploadSheet(provider: BackupProvider, hooks: CloudBackupHooks): voi
           <button class="icon-btn" data-act="close" aria-label="关闭">${iconHtml('ic-close')}</button>
         </div>
         <div class="sheet-scroll bk-form">
-          <div class="field"><span>口令加密</span><button class="switch" role="switch" aria-checked="false" data-act="enc" aria-label="口令加密"></button></div>
-          <div id="cb-pwd" hidden>
-            <input class="note" type="password" id="cb-p1" placeholder="设置口令" autocomplete="new-password">
+          <div class="field"><span>口令加密</span><button class="switch on" role="switch" aria-checked="true" data-act="enc" aria-label="口令加密"></button></div>
+          <div id="cb-pwd">
+            <input class="note" type="password" id="cb-p1" placeholder="设置口令（至少 4 位）" autocomplete="new-password">
             <input class="note" type="password" id="cb-p2" placeholder="再次输入口令" autocomplete="new-password">
-            <p class="tiny" style="margin-bottom:8px">⚠️ 口令不存储、不可找回：忘记口令将无法恢复该备份包</p>
+            <p class="tiny" style="margin-bottom:8px">请记住口令，忘记后无法恢复。</p>
           </div>
           <p class="sub" role="status" data-backup-scope></p>
           <p class="tiny">备份包会覆盖云端同名文件。</p>

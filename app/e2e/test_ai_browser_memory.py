@@ -146,6 +146,9 @@ def assert_backup_clean(context):
     page.locator('[data-page="page-mine"]').click()
     page.locator('#page-mine [data-sub="sp-backup"]').click()
     page.locator('#sp-backup [data-act="backup"]').click()
+    toggle = page.locator('#sheet.open [data-act="enc"]')
+    expect(toggle).to_have_attribute('aria-checked', 'true')
+    toggle.click()
     with page.expect_download() as download:
         page.locator('#sheet.open [data-act="gen"]').click()
     with ZipFile(download.value.path()) as archive:

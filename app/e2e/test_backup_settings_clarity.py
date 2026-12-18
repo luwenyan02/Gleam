@@ -25,6 +25,21 @@ def ledger_snapshot(page):
     }''')
 
 
+def check_cloud_defaults(page, provider):
+    # 只打开上传抽屉，不提交。外部请求由本测试统一拦截。
+    page.locator(f'[data-cb-prov="{provider}"]').click()
+    fields = ({'server': 'https://dav.invalid/', 'username': 'demo', 'password': 'demo-only'}
+              if provider == 'webdav' else {'bucket': 'demo', 'accessKey': 'demo', 'secretKey': 'demo-only'})
+    for key, value in fields.items():
+        page.locator(f'[data-cb-field="{key}"]').fill(value)
+    page.locator('[data-cb-act="upload"]').click()
+    sheet = page.locator('#sheet.open')
+    expect(sheet.locator('[data-act="enc"]')).to_have_attribute('aria-checked', 'true')
+    expect(sheet.locator('#cb-p1')).to_be_visible()
+    sheet.locator('[data-act="close"]').click()
+    expect(sheet).to_have_count(0)
+
+
 def run(browser, width, scheme):
     context = browser.new_context(viewport={'width': width, 'height': 844}, color_scheme=scheme, service_workers='block')
     page = context.new_page()
@@ -35,13 +50,22 @@ def run(browser, width, scheme):
     page.goto(URL); page.locator('#fab').wait_for(); seed(page, count=2)
     page.evaluate('''async () => {
       const db = await new Promise(resolve => { const q = indexedDB.open('GleamDB'); q.onsuccess = () => resolve(q.result); });
-      const tx = db.transaction(['entries', 'accounts', 'lifeNotes', 'entryTags', 'settings'], 'readwrite');
+      const tx = db.transaction(['entries', 'accounts', 'lifeNotes', 'entryTags', 'settings', 'habits', 'habitChecks'], 'readwrite');
       tx.objectStore('entries').put({id: 3, type: 'income', amount: 200, accountId: 1, occurredAt: 1, createdAt: 1, updatedAt: 1, deletedAt: Date.now(), reimburseStatus: 'none'});
       tx.objectStore('accounts').put({id: 99, name: '虚构隐藏账户', group: 'other', balance: 0, hidden: true, countInNetWorth: false, sortOrder: 9, createdAt: 1, updatedAt: 1});
       tx.objectStore('lifeNotes').clear();
       for (const [id, deletedAt] of [[1, 0], [2, Date.now()]]) tx.objectStore('lifeNotes').put({id, kind: 'diary', body: '虚构生活记录', occurredAt: 1, createdAt: 1, updatedAt: 1, deletedAt});
       for (let i = 1; i <= 30; i++) tx.objectStore('entryTags').put({id: i, entryId: 1, tagId: i});
       tx.objectStore('settings').put({key: 'cloud.provider', value: 'none', updatedAt: 1});
+      const set = (key, value) => tx.objectStore('settings').put({key, value, updatedAt: 1});
+      set('life.wishes', [{id: crypto.randomUUID(), title:'读书', category:'想读', who:'', note:'',
+        planned:true, archived:false, visits:[], bills:[], createdAt:1, updatedAt:1}]);
+      set('life.assistantPlans', ['借书','还书'].map(title => ({id:crypto.randomUUID(), sessionKey:'life:plans',
+        title, note:'', date:'', updatedAt:1})));
+      set('life.personalMemories', [{id:crypto.randomUUID(), text:'喜欢散步', updatedAt:1}]);
+      tx.objectStore('habits').put({id:1, name:'散步', sortOrder:1, createdAt:1, updatedAt:1});
+      for (const day of ['2026-02-01', '2026-02-02', '2026-02-03']) tx.objectStore('habitChecks').add({
+        habitId:1, day, checkAt:Date.parse(day), createdAt:1, updatedAt:1});
       await new Promise((resolve, reject) => {tx.oncomplete = resolve; tx.onerror = () => reject(tx.error);}); db.close();
     }''')
     page.reload(); page.locator('#fab').wait_for()
@@ -79,6 +103,7 @@ def run(browser, width, scheme):
     expect(status.locator('.big')).to_have_text('2 笔有效账单')
     expected_accounts = len(before['accounts'])
     expect(status.locator('.bs-stats')).to_have_text(f'回收站账单 1 账户 {expected_accounts} 生活记录 1')
+    expect(status.locator('[data-life-counts] span')).to_have_text(['心愿 1', '待办 2', '打卡 3', '记忆 1'])
     assert '条记录' not in status.inner_text()
     expect(backup).to_contain_text('恢复将全量替换')
     retention = backup.locator('details').filter(has=page.get_by_text('本机副本说明', exact=True))
@@ -88,6 +113,8 @@ def run(browser, width, scheme):
     retention.locator('summary').press('Space')
     assert_usable(page, '#sp-backup')
     status.screenshot(path=str(OUT / f'backup-counts-{width}-{scheme}.png'), animations='disabled')
+    if width == 360:
+        check_cloud_defaults(page, 'webdav' if scheme == 'light' else 's3')
     backup.locator('.sub-head [data-act="back"]').click()
     page.locator('[data-sub="sp-reimburse"]').click()
     reimbursement = page.locator('#sp-reimburse')

@@ -12,15 +12,16 @@ OUT = Path(__file__).parents[2] / '.tmp/tests/e2e/extension-backup'
 PASSWORD = 'fictional-backup'
 
 
-def write_assets(page, content):
-    page.evaluate('''async value => {
+def write_assets(page, content, memory=None):
+    page.evaluate('''async ([value, memory]) => {
         const db = await new Promise(done => {const q = indexedDB.open('GleamDB'); q.onsuccess = () => done(q.result)});
         const tx = db.transaction('settings','readwrite'), settings = tx.objectStore('settings');
         if (value) settings.put({key:'life.extensions',value,updatedAt:1});
         else settings.delete('life.extensions');
+        if (memory) settings.put({key:'life.personalMemories', value:[memory], updatedAt:1});
         await new Promise(done => tx.oncomplete = done);
         db.close();
-    }''', content)
+    }''', [content, memory])
 
 
 def read_assets(page):
@@ -41,6 +42,8 @@ def export_file(page, width, encrypted):
     else:
         toggle.click()
         expect(sheet.locator('[data-backup-scope]')).to_contain_text('明文包不含')
+        for name in ('记忆', '技能', 'MCP'):
+            expect(sheet.locator('[data-backup-scope]')).to_contain_text(name)
         expect(sheet.locator('#bk-p1')).to_be_hidden()
     assert sheet.evaluate('el => el.scrollWidth <= el.clientWidth+1')
     with page.expect_download() as dl:
@@ -51,16 +54,22 @@ def export_file(page, width, encrypted):
     return file
 
 
-def restore(page, path, width, encrypted):
+def preview(page, path, encrypted):
     with page.expect_file_chooser() as files:
         page.locator('#sp-backup [data-act="restore"]').click()
     files.value.set_files(str(path))
     if encrypted:
         page.locator('#sheet.open #rp-pwd').fill(PASSWORD)
         page.locator('#sheet.open [data-act="ok"]').click()
+    dialog = page.locator('#dialog-scrim.show .dialog')
+    expect(dialog).to_contain_text('确认恢复此备份')
+    return dialog
+
+
+def restore(page, path, width, encrypted):
+    dialog = preview(page, path, encrypted)
     message = dialog_ok(page, '确认恢复此备份')
     assert ('1 个技能、2 项 MCP 服务' if encrypted else '保留本机技能') in message
-    dialog = page.locator('#dialog-scrim.show .dialog')
     expect(dialog).to_contain_text('恢复完成')
     if encrypted:
         expect(dialog).to_contain_text('1 项服务待补密钥')
@@ -95,7 +104,7 @@ def run(browser, width):
             await new Promise(done => tx.oncomplete = done);
             db.close();
         }''')
-    ids = page.evaluate('Array.from({length:4},()=>crypto.randomUUID())')
+    ids = page.evaluate('Array.from({length:5},()=>crypto.randomUUID())')
     tools = [dict(name='query',description='检索',enabled=True,inputSchema={'type':'object'})]
     skill = dict(id=ids[0], name='周末借书',enabled=True,version=1,history=[],description='空闲时',
                  instructions='查看馆藏',references='虚构资料',bindings=[dict(serviceId=ids[1],toolName='query',mapping={'name':'想读的书名'})])
@@ -103,7 +112,8 @@ def run(browser, width):
                  enabled=True,verified=True,tools=tools)
     other = dict(id=ids[2],name='已停用服务',url='https://backup.invalid/mcp',auth='none',enabled=False,verified=True,tools=tools)
     fixture = dict(services=[first,other],skills=[skill])
-    write_assets(page, fixture)
+    memory = dict(id=ids[4], text='虚构记忆：周末喜欢读书', updatedAt=1)
+    write_assets(page, fixture, memory)
     open_backup(page)
     expect(page.locator('[data-extension-summary]')).to_contain_text('1 个技能、2 项 MCP 服务、1 项工具关联')
     plain = export_file(page, width, False)
@@ -111,17 +121,36 @@ def run(browser, width):
         data = json.loads(package.read('data.json'))
         assert 'life.extensions' not in str(data)
         assert ids[1] not in str(data)
+        assert 'life.personalMemories' not in str(data) and memory['text'] not in str(data)
     encrypted = export_file(page, width, True)
     assert encrypted.read_bytes().startswith(b'SKBAK1E:')
     current = dict(services=[],skills=[dict(skill, name='稍后录入')])
     write_assets(page, current)
+    # 明文包将清空记忆、保留技能。取消确认不得写入或创建快照。
+    before = read_rows(page, 'settings')
+    dialog = preview(page, plain, False)
+    counts = dialog.locator('table[data-restore-counts]')
+    expect(counts).to_contain_text('本机')
+    expect(counts).to_contain_text('恢复后')
+    row = counts.locator('tr').filter(has=page.get_by_text('记忆', exact=True))
+    expect(row.locator('td').first).to_have_text('1')
+    expect(row.locator('td').last).to_contain_text('清空')
+    expect(counts.locator('tbody tr').first).to_contain_text('清空')
+    expect(dialog).not_to_contain_text(memory['text'])
+    assert dialog.evaluate('e => e.scrollWidth <= e.clientWidth + 1 && e.offsetHeight <= innerHeight')
+    dialog.locator('[data-act="cancel"]').click()
+    expect(dialog).to_be_hidden()
+    assert read_rows(page, 'settings') == before
+    expect(page.locator('#sp-backup [data-undo]')).to_have_count(0)
     restore(page, plain, width, False)
     assert read_assets(page) == current
+    assert not any(row['key'] == 'life.personalMemories' for row in read_rows(page, 'settings'))
     write_assets(page, None)
     restore(page, encrypted, width, True)
     first.pop('credentialId')
     first['verified'] = other['verified'] = False
     assert read_assets(page) == fixture
+    assert next(r['value'] for r in read_rows(page, 'settings') if r['key'] == 'life.personalMemories') == [memory]
     assert not errors and not external, (errors, external)
     print('PASS offline extension migration', width, flush=True)
     context.close()

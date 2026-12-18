@@ -10,7 +10,7 @@ import tempfile
 import os
 from pathlib import Path
 
-from playwright.sync_api import sync_playwright
+from playwright.sync_api import expect, sync_playwright
 
 URL = os.environ.get('GLEAM_E2E_URL','http://127.0.0.1:4601/')
 WACAI = str(Path(__file__).parent / 'fixtures' / 'wacai-demo.xlsx')
@@ -106,10 +106,14 @@ def do_backup(page, password=None):
     """备份抽屉生成 .skbak，返回保存路径"""
     page.click('#sp-backup [data-act="backup"]')
     page.wait_for_selector('#sheet.open [data-act="gen"]', timeout=10000)
+    toggle = page.locator('#sheet.open [data-act="enc"]')
+    expect(toggle).to_have_attribute('aria-checked', 'true')
     if password:
-        page.click('#sheet [data-act="enc"]')
         page.fill('#bk-p1', password)
         page.fill('#bk-p2', password)
+    else:
+        toggle.click()
+        expect(page.locator('#bk-p1')).to_be_hidden()
     with page.expect_download(timeout=30000) as dl:
         page.click('#sheet [data-act="gen"]')
     path = TMP / dl.value.suggested_filename

@@ -1,6 +1,8 @@
+import 'fake-indexeddb/auto';
 import { describe, expect, it } from 'vitest';
 import JSZip from 'jszip';
-import { TABLE_NAMES, type TableDump } from '../src/core/repo/backupRepo';
+import { getNetWorth } from '../src/core/repo/accountRepo';
+import { restoreAll, TABLE_NAMES, type TableDump } from '../src/core/repo/backupRepo';
 import { parseSkbak, SKBAK_SCHEMA_VERSION } from '../src/features/backup/skbak';
 
 function emptyDump(): TableDump {
@@ -144,6 +146,45 @@ describe('SKBAK 解析完整性', () => {
     const parsed = await parseSkbak(source);
     expect(parsed.dump.creditStatements).toEqual([]);
     expect(parsed.dump.creditPayments).toEqual([]);
+  });
+
+  it.each([true, false, undefined])('v1 文件恢复沿用旧版隐藏账户统计范围（全局开关 %s）', async includeHidden => {
+    const data = emptyDump();
+    if (includeHidden !== undefined) {
+      data.settings = [{ key: 'netWorth.includeHidden', value: includeHidden, updatedAt: 1 }];
+    }
+    const visible = { id: 1, group: 'cash', balance: 9950, hidden: false };
+    const hidden = { id: 2, group: 'cash', balance: 12345, hidden: true, countInNetWorth: false, creditReminderEnabled: false };
+    data.accounts = [visible, hidden];
+    const { dump } = await parseSkbak(await archive({ data, mutateManifest: m => { m.schemaVersion = 1; } }));
+    expect(dump.accounts).toEqual([
+      { ...visible, countInNetWorth: true, creditReminderEnabled: true },
+      { ...hidden, countInNetWorth: includeHidden === true },
+    ]);
+    await restoreAll(dump);
+    expect((await getNetWorth()).net).toBe(includeHidden ? 22295 : 9950);
+  });
+
+  it('v1 可见账户始终计入，隐藏账户在全局关闭时按原账户标记统计', async () => {
+    const data = emptyDump();
+    data.accounts = [
+      { id: 1, hidden: false, countInNetWorth: false, balance: 9000 },
+      { id: 2, hidden: true, countInNetWorth: true, balance: -2000 },
+      { id: 3, hidden: true, balance: 1000 },
+    ];
+    const { dump } = await parseSkbak(await archive({ data, mutateManifest: m => { m.schemaVersion = 1; } }));
+    await restoreAll(dump);
+    expect(await getNetWorth()).toMatchObject({ assets: 9000, debts: 2000, net: 7000 });
+  });
+
+  it.each([2, 3, 4, 5, 6])('v%s 文件按账户自身设置统计，忽略遗留的全局开关', async schemaVersion => {
+    const data = emptyDump();
+    data.settings = [{ key: 'netWorth.includeHidden', value: true, updatedAt: 1 }];
+    data.accounts = [{ id: 1, group: 'cash', balance: 12345, hidden: true, countInNetWorth: false }];
+    const { dump } = await parseSkbak(await archive({ data, mutateManifest: m => { m.schemaVersion = schemaVersion; } }));
+    expect(dump.accounts).toEqual(data.accounts);
+    await restoreAll(dump);
+    expect((await getNetWorth()).net).toBe(0);
   });
 
   it('拒绝当前格式不支持的更旧 schemaVersion', async () => {

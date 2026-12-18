@@ -10,6 +10,26 @@
 /* [R09] 状态卡计数行 */
 .bs-stats{display:flex;flex-wrap:wrap;gap:6px 16px;margin:12px 0;font-size:14px;color:var(--muted)}
 .bs-stats b{font-weight:700;color:var(--fg)}
+.bs-life{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));padding:10px 0;margin-bottom:14px;background:var(--bg);border-radius:var(--r-s);color:var(--muted);text-align:center;font-size:13px}
+.bs-life span+span{border-left:1px solid var(--border)}
+.bs-life b{display:block;color:var(--fg);font-size:16px;overflow-wrap:anywhere;margin-top:2px}
+
+/* 确认和取消保留在可视区域，长清单单独滚动。 */
+.dialog:has(.bk-preview){display:flex;flex-direction:column;max-height:100%;max-width:360px}
+.dialog:has(.bk-preview)>.sub{margin-bottom:12px}
+.bk-preview{min-height:0;overflow:auto;margin-bottom:16px;overscroll-behavior:contain}
+.bk-preview table{width:100%;border-spacing:0;text-align:right;font-size:var(--text-meta);font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+.bk-preview th,.bk-preview td{padding:5px 7px;font-weight:400}
+.bk-preview th:first-child{text-align:left}
+.bk-preview thead th{position:sticky;top:0;background:var(--bg);color:var(--muted);font-size:13px}
+.bk-preview thead th:first-child{border-radius:8px 0 0 8px}
+.bk-preview thead th:last-child{border-radius:0 8px 8px 0}
+.bk-preview tbody tr+tr>*{border-top:1px solid var(--border)}
+.bk-preview td:first-of-type{color:var(--muted)}
+.bk-preview td:last-child{font-weight:600}
+.bk-preview strong{color:var(--danger)}
+.bk-preview .sub{margin:0 0 10px}
+
 
 /* [R06] 云端备份区 */
 .cb-hint{padding:6px 2px 0;color:var(--muted)}

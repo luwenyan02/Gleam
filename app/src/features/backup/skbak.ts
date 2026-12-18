@@ -10,6 +10,7 @@ import {assertAgentTurn} from '../../core/agentTurn';
  * jszip 按需动态 import（类型保留 import type），Vite 自动拆为独立 chunk。
  */
 import type JSZipType from 'jszip';
+import { migrateV1Account } from '../../core/accountMigration';
 import { countDump, TABLE_NAMES, type TableDump } from '../../core/repo/backupRepo';
 import type { Attachment, LifeDraft, LifeEdition } from '../../core/types';
 import { validateLifeDraft } from '../../core/repo/lifeDraftRepo';
@@ -260,6 +261,14 @@ export async function parseSkbak(
   }
 
   const dump = parseTableDump(dataJson, manifest);
+  // 恢复写入已升级的数据库，不会触发 Dexie 的 v1 → v2 升级。
+  if (manifest.schemaVersion === 1) {
+    const includeHidden = dump.settings.some(row => isRecord(row) && row.key === 'netWorth.includeHidden' && row.value === true);
+    for (const account of dump.accounts) {
+      if (!isRecord(account)) throw new Error('备份包账户记录结构损坏');
+      migrateV1Account(account, includeHidden);
+    }
+  }
   // 即使旧包或明文文件被人工加入扩展字段，也不能覆盖本机选择。
   const withExtensions = encrypted && manifest.schemaVersion >= 6;
   dump.settings = dump.settings.filter(row => !isMcpSecret(row) && (withExtensions || !isExtensionRow(row)));

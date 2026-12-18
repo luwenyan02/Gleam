@@ -12,7 +12,10 @@
 import Dexie, { type EntityTable } from 'dexie';
 import { db, now } from '../db';
 import { emit, type AppEvent } from '../store';
-import type { BackupRecord } from '../types';
+import type { BackupRecord, Setting } from '../types';
+import { WISH_KEY } from './wishRepo';
+import { PLAN_KEY } from './assistantActionRepo';
+import { PERSONAL_MEMORY_KEY } from './personalMemoryRepo';
 import { EXTENSION_KEY, extensionRow, portableExtensions, storedExtensions, type McpService, type ExtensionAssets } from '../extensionAssets';
 import { forgetMcpKey } from '../mcpCredentials';
 
@@ -284,28 +287,50 @@ export async function listBackupRecords(limit = 20): Promise<BackupRecord[]> {
 
 /* ── [R09] 备份状态计数 ── */
 
-/** 备份状态卡计数结果 */
-export interface LocalCounts {
-  /** 未删除账单数 */
-  liveEntries: number;
-  /** 回收站账单数（仍在完整备份中） */
-  deletedEntries: number;
-  /** 全部账户，包含隐藏账户 */
-  accounts: number;
-  /** 未删除生活记录数 */
-  liveLifeNotes: number;
+// 设置表中的一行可能是整个清单，不能用行数代替项目数。
+const listKeys = [WISH_KEY, PLAN_KEY, PERSONAL_MEMORY_KEY];
+
+function listCounts(settings: readonly unknown[]) {
+  const size = (key: string) => {
+    const row = settings.find(item => (item as Setting | undefined)?.key === key) as Setting | undefined;
+    return Array.isArray(row?.value) ? row.value.length : 0;
+  };
+  return { wishes: size(WISH_KEY), plans: size(PLAN_KEY), memories: size(PERSONAL_MEMORY_KEY) };
 }
 
-/**
- * [R09] 备份页状态卡轻量计数：直接走 IndexedDB count()，
- * 避免为展示计数做 exportAll 全量导出（附件 Blob 会被一并读入内存）。
- */
+/** 从校验、脱敏后的实际恢复内容计数，旧包和明文包按实际可恢复的项目显示。 */
+export function countBackupStats(dump: TableDump) {
+  const live = (rows: unknown[]) => rows.reduce<number>(
+    (n, row) => n + Number((row as { deletedAt?: number })?.deletedAt === 0), 0);
+  const liveEntries = live(dump.entries);
+  const liveLifeNotes = live(dump.lifeNotes);
+  return {
+    liveEntries, deletedEntries: dump.entries.length - liveEntries, accounts: dump.accounts.length,
+    liveLifeNotes, deletedLifeNotes: dump.lifeNotes.length - liveLifeNotes,
+    habits: dump.habits.length, habitChecks: dump.habitChecks.length,
+    attachments: dump.attachments.length, drafts: dump.lifeDrafts.length, editions: dump.lifeEditions.length,
+    ...listCounts(dump.settings),
+  };
+}
+
+export type LocalCounts = ReturnType<typeof countBackupStats>;
+
+/** 单次只读事务，只读取索引计数和三项清单，不加载账单正文或附件。 */
 export async function countLocalStats(): Promise<LocalCounts> {
-  return db.transaction('r', [db.entries, db.accounts, db.lifeNotes], async () => {
-    const [allEntries, liveEntries, accounts, liveLifeNotes] = await Promise.all([
-      db.entries.count(), db.entries.where('deletedAt').equals(0).count(),
-      db.accounts.count(), db.lifeNotes.where('deletedAt').equals(0).count(),
-    ]);
-    return { liveEntries, deletedEntries: allEntries - liveEntries, accounts, liveLifeNotes };
+  const tables = [db.entries, db.accounts, db.lifeNotes, db.habits, db.habitChecks,
+    db.attachments, db.lifeDrafts, db.lifeEditions, db.settings];
+  return db.transaction('r', tables, async () => {
+    const [entries, liveEntries, accounts, notes, liveLifeNotes, habits, habitChecks, attachments, drafts, editions, lists] =
+      await Promise.all([
+        db.entries.count(), db.entries.where('deletedAt').equals(0).count(), db.accounts.count(),
+        db.lifeNotes.count(), db.lifeNotes.where('deletedAt').equals(0).count(),
+        db.habits.count(), db.habitChecks.count(), db.attachments.count(),
+        db.lifeDrafts.count(), db.lifeEditions.count(), db.settings.bulkGet(listKeys),
+      ]);
+    return {
+      liveEntries, deletedEntries: entries - liveEntries, accounts,
+      liveLifeNotes, deletedLifeNotes: notes - liveLifeNotes, habits, habitChecks, attachments, drafts, editions,
+      ...listCounts(lists),
+    };
   });
 }

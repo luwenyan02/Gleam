@@ -10,7 +10,7 @@ import { iconHtml } from '../../assets/icons';
 import { esc } from '../../core/esc';
 import { on } from '../../core/store';
 import {
-  countLocalStats, createSnapshot, exportAll,
+  countLocalStats, countBackupStats, createSnapshot, exportAll,
   listSnapshots, restoreAll, sanitizeDumpForBackup, undoSnapshot,
 } from '../../core/repo/backupRepo';
 import { getSetting, setSetting } from '../../core/repo/settingsRepo';
@@ -30,7 +30,7 @@ import type { Entry } from '../../core/types';
 import { restoredEntryRange, restoreFailureMessage } from './restoreStatus';
 import { getExtensions } from '../../core/repo/extensionRepo';
 import { extensionSummary, type ExtensionAssets } from '../../core/extensionAssets';
-import { afterExtensionRestore, beforeExtensionRestore, showBackupScope } from './backupScope';
+import { afterExtensionRestore, beforeExtensionRestore, restorePreview, showBackupScope } from './backupScope';
 import { openRestoreProgress } from './restoreProgress';
 
 /* ── 模块状态 ── */
@@ -111,9 +111,15 @@ async function refresh(): Promise<void> {
         <span>账户 <b class="num">${counts.accounts.toLocaleString('zh-CN')}</b></span>
         <span>生活记录 <b class="num">${counts.liveLifeNotes.toLocaleString('zh-CN')}</b></span>
       </div>
+      <div class="bs-life" data-life-counts>
+        <span>心愿 <b class="num">${counts.wishes.toLocaleString('zh-CN')}</b></span>
+        <span>待办 <b class="num">${counts.plans.toLocaleString('zh-CN')}</b></span>
+        <span>打卡 <b class="num">${counts.habitChecks.toLocaleString('zh-CN')}</b></span>
+        <span>记忆 <b class="num">${counts.memories.toLocaleString('zh-CN')}</b></span>
+      </div>
       ${summary ? `<p class="sub" data-extension-summary>${esc(summary)}</p>` : ''}
       <button class="btn primary" data-act="backup">立即备份（下载 .skbak）</button>
-      <p class="tiny" style="margin-top:8px">口令加密可备份个人记忆、技能和 MCP 配置</p>
+      <p class="tiny" style="margin-top:8px">默认加密，记忆和能力扩展仅随加密备份迁移。</p>
     </section>
 
     <h3 class="bk-group-title">云端配置</h3>
@@ -128,7 +134,7 @@ async function refresh(): Promise<void> {
           <div class="e-main"><p class="e-title" title="${esc(r.fileName)}">${esc(r.fileName)}</p><p class="e-meta"><span>${fmtTime(r.createdAt)}</span> · <span>${fmtSize(r.size)}</span> · <span>${r.entryCount} 条账单</span>${r.encrypted ? ' · <span>已加密</span>' : ''}</p><p class="e-meta">${r.provider === 'email' ? '邮件服务器已接收' : r.provider === 'webdav' ? '已上传 WebDAV' : r.provider === 's3' ? '已上传 S3' : '已导出到本机'} · ${r.fileId ? '本机副本可用' : '需选择备份文件'}</p></div>
           <button class="restore-link" ${r.fileId ? `data-history-file="${esc(r.fileId)}"` : 'data-act="restore" aria-label="选文件恢复"'}>${r.fileId ? '恢复' : '选文件'}</button>
         </div>`).join('') : '<p class="sub cb-list-state">还没有备份记录，也可选择已有备份文件恢复。</p>'}
-      <p class="bk-history-note">恢复将全量替换账本，7 天内可撤销。不含扩展的备份会保留本机技能与 MCP 配置。</p>
+      <p class="bk-history-note">恢复将全量替换账本和生活数据，7 天内可撤销。</p>
       <details class="backup-details"><summary>本机副本说明</summary><p>本机保留最近 10 份副本（合计最多 100 MB）；更早的备份请选择文件。卸载或清除应用数据会丢失本机副本。</p></details>
     </section>
 
@@ -194,11 +200,11 @@ function openBackupSheet(summary: string): void {
           <button class="icon-btn" data-act="close" aria-label="关闭">${iconHtml('ic-close')}</button>
         </div>
         <div class="sheet-scroll bk-form">
-          <div class="field"><span>口令加密</span><button class="switch" role="switch" aria-checked="false" data-act="enc" aria-label="口令加密"></button></div>
-          <div id="bk-pwd" hidden>
-            <input class="note" type="password" id="bk-p1" placeholder="设置口令" autocomplete="new-password">
+          <div class="field"><span>口令加密</span><button class="switch on" role="switch" aria-checked="true" data-act="enc" aria-label="口令加密"></button></div>
+          <div id="bk-pwd">
+            <input class="note" type="password" id="bk-p1" placeholder="设置口令（至少 4 位）" autocomplete="new-password">
             <input class="note" type="password" id="bk-p2" placeholder="再次输入口令" autocomplete="new-password">
-            <p class="tiny" style="margin-bottom:8px">⚠️ 口令不存储、不可找回：忘记口令将无法恢复该备份包</p>
+            <p class="tiny" style="margin-bottom:8px">请记住口令，忘记后无法恢复。</p>
           </div>
           <p class="sub" role="status" data-backup-scope></p>
           <button class="btn primary" data-act="gen">生成并下载</button>
@@ -327,15 +333,16 @@ async function runRestore(source: File | string): Promise<void> {
     }
     // 第二步：校验（校验值 + schemaVersion + 口令）
     progress.update('校验备份文件…');
-    const { manifest, dump, memoryCount, extensions } = await parseSkbak(buf, password);
-    const current = await getExtensions();
+    const { manifest, dump, extensions } = await parseSkbak(buf, password);
+    const [current, local] = await Promise.all([getExtensions(), countLocalStats()]);
     const extensionNotice = beforeExtensionRestore(current, extensions);
     const range = restoredEntryRange((dump.entries ?? []) as Entry[]);
     progress.close();
     const ok = await confirmDialog({
       title: '确认恢复此备份？',
-      message: `备份时点 ${fmtTime(manifest.generatedAt)} · 账单 ${manifest.counts.entries ?? 0} 条。当前账本将被替换。\n${extensionNotice}\n${memoryCount ? `个人记忆将替换为备份中的 ${memoryCount} 条。` : '备份中没有个人记忆，恢复后本机的记忆清单将清空。'}\n恢复前会自动创建快照，7 天内可撤销。`,
-      okText: '恢复',
+      message: `${new Date(manifest.generatedAt).getFullYear()}年${fmtTime(manifest.generatedAt)} 的备份将替换本机数据。7 天内可撤销。`,
+      details: restorePreview(local, countBackupStats(dump), extensionNotice),
+      okText: '确认恢复',
       danger: true,
     });
     if (!ok) return;
