@@ -30,6 +30,9 @@ import { openLifeComposer } from './lifeComposer';
 import { initLifeChat, openLifeChat } from './lifeChat';
 import { initLifeEdition, openLifeEdition } from './lifeEdition';
 import { openWishes } from './wishes';
+import { openPlans } from './assistantPlans';
+import { groupAssistantPlans } from '../../core/assistantPlanGroups';
+import { listAssistantPlans, observeAssistantPlans, type AssistantPlan } from '../../core/repo/assistantActionRepo';
 import { renderLifeRevisits } from './lifeExtras';
 import './lifeAi.css';
 import { openMonthWheel } from '../../shared/dateTimeWheel';
@@ -72,6 +75,29 @@ let photoUrls: string[] = [];
 let notes: LifeNote[] = [];
 let habits: Habit[] = [];
 let refreshVersion = 0;
+let plansSub: { unsubscribe(): void } | undefined;
+
+function paintPlansBar(el: HTMLElement, rows: readonly AssistantPlan[]): void {
+  const meta = el.querySelector<HTMLElement>('#lf-plans-meta');
+  if (!meta) return;
+  const { counts } = groupAssistantPlans(rows, dayKey(Date.now()));
+  if (!counts.all) {
+    meta.textContent = '暂无安排';
+    return;
+  }
+  const activeParts = [
+    counts.today > 0 ? `今天 ${counts.today}` : '',
+    counts.upcoming > 0 ? `近期 ${counts.upcoming}` : '',
+  ].filter(Boolean);
+  if (activeParts.length) {
+    meta.textContent = activeParts.join(' · ');
+    return;
+  }
+  meta.textContent = [
+    counts.undated > 0 ? `未定日期 ${counts.undated}` : '',
+    counts.overdue > 0 ? `已过期 ${counts.overdue}` : '',
+  ].filter(Boolean).join(' · ');
+}
 
 function startOfMonth(ts: number): number {
   const d = new Date(ts);
@@ -107,6 +133,7 @@ export function initLife(): void {
           </div>
         </header>
         <div class="lf-tools" aria-label="拾光工具"><button data-life-capture>${iconHtml('ic-pen', 16)}<span>快速记录</span></button><button data-life-edition>${iconHtml('ic-book', 16)}<span>拾光周刊</span></button><button data-life-review>${iconHtml('ic-chart', 16)}<span>生活回顾</span></button><button data-life-wishes>${iconHtml('ic-tag', 16)}<span>心愿清单</span></button></div>
+        <button class="lf-plans-bar" id="lf-plans-bar" data-life-plans><span class="lf-plans-ic">${iconHtml('ic-cal', 17)}</span><span class="lf-plans-label">我的安排</span><span class="lf-plans-meta" id="lf-plans-meta"></span>${iconHtml('ic-right', 15)}</button>
         <div id="lf-revisits"></div>
         <p class="sub" id="lf-today-sum" style="padding:0 4px 12px"></p>
         <div id="lf-feed"></div>
@@ -119,6 +146,7 @@ export function initLife(): void {
         if (target.closest('[data-life-review]')) { openLifeReview(viewMonth); return; }
         if (target.closest('[data-life-edition]')) { openLifeEdition(); return; }
         if (target.closest('[data-life-wishes]')) { openWishes(); return; }
+        if (target.closest('[data-life-plans]')) { openPlans(); return; }
         if (target.closest('#lf-prev')) { shiftMonth(-1); return; }
         if (target.closest('#lf-next')) { shiftMonth(1); return; }
         if (target.closest('#lf-month')) {
@@ -164,6 +192,11 @@ export function initLife(): void {
         event.preventDefault();
         actionable.click();
       });
+      plansSub?.unsubscribe();
+      plansSub = observeAssistantPlans().subscribe({
+        next: (rows) => { if (el.isConnected) paintPlansBar(el, rows); },
+        error: () => { if (el.isConnected) paintPlansBar(el, []); },
+      });
     },
     onShow() { void refresh(); },
   });
@@ -201,8 +234,13 @@ async function refresh(): Promise<void> {
   const from = viewMonth;
   const to = endOfMonth(viewMonth);
 
-  const [monthNotes, habitList] = await Promise.all([listLifeNotes({ from, to }), listHabits()]);
+  const [monthNotes, habitList, planRows] = await Promise.all([
+    listLifeNotes({ from, to }),
+    listHabits(),
+    listAssistantPlans().catch(() => [] as AssistantPlan[]),
+  ]);
   if (!el.isConnected || version !== refreshVersion) return;
+  paintPlansBar(el, planRows);
   habits = habitList;
   notes = monthNotes.filter(n => n.kind !== 'habit' || !isCurrent
     || dayKey(n.occurredAt) !== dayKey(Date.now()) || !habits.some(h => h.id === n.habitId));

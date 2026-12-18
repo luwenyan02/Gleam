@@ -1,4 +1,5 @@
 /** 拾光代办只保存用户核对的本机安排或心愿。模型只能提供草稿，不接收数据库标识、执行权限或撤销凭据。 */
+import { liveQuery } from 'dexie';
 import { isActionDay as validDay, type ActionInput } from '../actionProposal';
 import { db, now } from '../db';
 import { dayKey } from './entryRepo';
@@ -8,6 +9,7 @@ import {
 } from './wishRepo';
 
 const PLAN_KEY = 'life.assistantPlans';
+export const MANUAL_PLAN_SESSION = 'life:plans';
 export interface AssistantPlan {
   id:string;
   sessionKey:string;
@@ -104,6 +106,9 @@ export async function listAssistantPlans():Promise<AssistantPlan[]> {
   if(!p) return [];
   checkPlans(p.value);
   return p.value;
+}
+export function observeAssistantPlans() {
+  return liveQuery(() => listAssistantPlans());
 }
 async function replacePlan(before?:AssistantPlan, after?:AssistantPlan) {
   const rows=await listAssistantPlans();

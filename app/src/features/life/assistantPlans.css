@@ -1,0 +1,29 @@
+#sp-plans .sub-head{gap:7px}
+#sp-plans .sub-head h2{flex:1}
+#sp-plans .sub-head .icon-btn[data-plan-search]{border:0;background:none}
+#sp-plans .sub-body{padding-bottom:calc(90px + var(--safe-bottom))}
+
+.pl-controls{position:sticky;top:0;z-index:1;background:var(--bg);padding-bottom:8px}
+.pl-filters{display:flex;overflow-x:auto;scrollbar-width:none;gap:4px}
+.pl-filters::-webkit-scrollbar{display:none}
+.pl-filters button{display:inline-flex;align-items:center;justify-content:center;gap:4px;min-width:44px;min-height:44px;white-space:nowrap;font-size:var(--text-meta);padding:0 10px;color:var(--muted);border-radius:var(--r-s);flex:0 0 auto}
+.pl-filters button.active{font-weight:600;color:var(--primary);background:var(--accent-soft)}
+.pl-filters button small{font-size:11px;font-variant-numeric:tabular-nums;opacity:.85}
+
+.pl-group{margin-bottom:14px}
+.pl-group-title{display:flex;align-items:center;justify-content:space-between;margin:10px 4px 8px;font-size:var(--text-meta);font-weight:600;color:var(--muted)}
+.pl-group-overdue .pl-group-title{color:var(--danger)}
+
+.pl-row .ws-row [data-plan-edit],
+.ws-row [data-plan-edit]{flex:1;display:flex;align-items:center;gap:10px;min-width:0;text-align:left;padding:14px 0;min-height:70px}
+.pl-icon{flex:none;width:40px;height:40px;border-radius:12px;display:grid;place-items:center;background:var(--accent-soft);color:var(--primary)}
+.pl-icon-upcoming{background:var(--gold-soft);color:var(--fg)}
+.pl-icon-undated{background:var(--bg);color:var(--muted)}
+.pl-icon-overdue{background:color-mix(in srgb,var(--danger) 12%,var(--surface));color:var(--danger)}
+
+.pl-form .field{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:6px 0}
+.pl-form .field>span{font-size:var(--text-body);color:var(--muted);flex:none}
+.pl-date-actions{display:flex;align-items:center;gap:8px;min-width:0}
+.pl-date-actions .pick-trigger{min-height:44px;min-width:44px;font-size:var(--text-body);text-align:right}
+.pl-editor-footer{display:flex;flex-direction:column;gap:6px;margin-top:8px}
+.pl-editor-footer .sub{font-size:var(--text-meta);color:var(--muted);margin:0 0 2px}

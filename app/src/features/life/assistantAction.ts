@@ -3,7 +3,7 @@ import { iconHtml } from '../../assets/icons';
 import { esc } from '../../core/esc';
 import { formatFenCny } from '../../core/money';
 import {
-  commitAction, inferAction, listAssistantPlans, rankAssistantBills, undoAction,
+  MANUAL_PLAN_SESSION, commitAction, inferAction, listAssistantPlans, rankAssistantBills, undoAction,
   type ActionReceipt, type AssistantEdit, type AssistantPlan,
 } from '../../core/repo/assistantActionRepo';
 import { dayKey } from '../../core/repo/entryRepo';
@@ -276,7 +276,7 @@ export async function openAssistantAction(input:ActionInput):Promise<void> {
     generation++;
     at('plans').textContent='返回';
     form.innerHTML=entries.map((p,i)=>`<button class="ws-bill" data-action-edit="${i}"><span class="ws-copy">
-      <strong>${esc(p.title)}</strong><small>${p.sessionKey===session?'本次会话':'其他会话'} · ${p.date||'日期待定'}${p.note?' · '+esc(p.note):''}</small>
+      <strong>${esc(p.title)}</strong><small>${p.sessionKey===session?'本次会话':p.sessionKey===MANUAL_PLAN_SESSION?'我的安排':'其他会话'} · ${p.date||'日期待定'}${p.note?' · '+esc(p.note):''}</small>
       </span>${iconHtml('ic-right',16)}</button>`).join('');
     footer.innerHTML='';
     form.querySelectorAll<HTMLButtonElement>('[data-action-edit]').forEach(btn=>btn.onclick=()=>{

@@ -73,12 +73,18 @@ textarea.note{width:100%;min-height:96px;resize:none;line-height:1.7}
 .lf-month-nav button:disabled{opacity:.25}
 #lf-month{gap:5px;font-size:13px;font-weight:600;white-space:nowrap}
 .lf-tagline{font-size:13px;color:var(--muted);margin:2px 0 0}
-.lf-tools{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));margin-bottom:18px;border:1px solid var(--border);border-radius:13px;background:var(--surface);overflow:hidden}
+.lf-tools{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));margin-bottom:10px;border:1px solid var(--border);border-radius:13px;background:var(--surface);overflow:hidden}
 .lf-tools button{display:flex;align-items:center;justify-content:center;gap:6px;min-height:50px;padding:8px 4px;font-size:13px;color:var(--muted);white-space:nowrap}
 @media(max-width:475px){.lf-tools button{flex-direction:column;gap:5px;min-height:62px}}
 .lf-tools button+button{border-left:1px solid var(--border)}
 .lf-tools .ic{color:var(--primary);flex:none}
 .lf-tools button:active{background:var(--accent-soft)}
+.lf-plans-bar{display:flex;align-items:center;gap:8px;width:100%;min-height:46px;padding:8px 12px;margin-bottom:16px;border:1px solid var(--border);border-radius:13px;background:var(--surface);color:var(--fg);text-align:left}
+.lf-plans-ic{color:var(--primary);display:flex;align-items:center;flex:none}
+.lf-plans-label{font-size:13px;font-weight:550;color:var(--fg);flex:none}
+.lf-plans-meta{flex:1;min-width:0;text-align:right;font-size:12.5px;color:var(--muted);font-variant-numeric:tabular-nums;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.lf-plans-bar>.ic{color:var(--faint);flex:none}
+.lf-plans-bar:active{background:var(--accent-soft)}
 .life-chat-dock{position:absolute;left:18px;right:18px;bottom:calc(var(--tabbar-h) + var(--safe-bottom) + 12px);z-index:39;display:flex;align-items:center;gap:11px;min-height:70px;padding:11px 13px;border:1px solid color-mix(in srgb,var(--primary) 38%,var(--border));border-radius:17px;background:var(--surface);box-shadow:var(--shadow);text-align:left;color:var(--primary)}
 .life-chat-dock[hidden]{display:none}
 .life-chat-dock:active{background:var(--accent-soft)}
