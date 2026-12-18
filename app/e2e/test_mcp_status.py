@@ -128,6 +128,7 @@ def run(browser, width, legacy):
         assert len(model)==(1 if legacy else 3)
         ctx.set_offline(True)
         chat.locator('[data-chat-task]').click()
+        sheet.locator('[data-task-more] > summary').click()
         sheet.locator('[data-agent-catalog]').click()
         sheet.locator('[data-catalog-kind]').select_option('service')
         expect(sheet.locator('[data-local-catalog]')).to_contain_text('潮汐站')

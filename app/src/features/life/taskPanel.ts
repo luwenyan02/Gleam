@@ -1,4 +1,5 @@
 import {scopes,type Scope} from '../../core/agentTurn';
+import type {LiteSource} from '../../core/agentLite/loop';
 import {discover} from '../../core/agentCatalog';
 import {loadCatalog} from '../../core/repo/agentRegistry';
 import {getLifeAiDestination} from '../../core/repo/lifeAiRepo';
@@ -12,8 +13,17 @@ import { showToast } from '../shell/toast';
 import { chatIcon } from './chatIcons';
 import './taskPanel.css';
 
-export type TaskMode={scope?:Scope;id?:string;name:string};
+export type TaskMode={scope?:Scope;id?:string;sources?:LiteSource[];name:string};
 export type TaskChoice=TaskMode|'catalog'|'draft'|'action'|'settings'|'normal';
+export interface TaskMenuOptions{hasMode:boolean;selectedSources?:readonly LiteSource[];includePlans?:boolean}
+const DATA_SOURCE_OPTIONS:ReadonlyArray<{id:LiteSource;label:string}>=[
+  {id:'ledger',label:'账单'},
+  {id:'wish',label:'心愿'},
+  {id:'diary',label:'日记'},
+  {id:'habits',label:'打卡'},
+  {id:'plans',label:'我的安排'},
+  {id:'memory',label:'个人记忆'},
+];
 const head=(title:string)=>`<div class="sheet-head"><h3>${esc(title)}</h3><button class="icon-btn" data-task-close aria-label="关闭">${iconHtml('ic-close')}</button></div>`;
 function panel<T>(title:string,signal:AbortSignal,body:string,bind:(el:HTMLElement,finish:(choice:T)=>void)=>void):Promise<T|false>{
   if(signal.aborted)return Promise.resolve(false);
@@ -37,25 +47,88 @@ function panel<T>(title:string,signal:AbortSignal,body:string,bind:(el:HTMLEleme
 function option(label:string,detail:string,icon:Parameters<typeof chatIcon>[0],attr=''){
   return `<button type="button" class="task-option" ${attr}>${chatIcon(icon)}<span><b>${esc(label)}</b><small>${esc(detail)}</small></span>${iconHtml('ic-right',16)}</button>`;
 }
-export async function taskMenu(signal:AbortSignal,hasMode:boolean){
+export async function taskMenu(signal:AbortSignal,options:boolean|TaskMenuOptions){
+  const opts=typeof options==='boolean'?{hasMode:options}:options;
+  const hasMode=opts.hasMode;
   const {skills}=await getExtensions();
   const active=skills.filter(s=>s.enabled);
   const limited=Object.entries(scopes).map(([scope,name])=>({scope:scope as Scope,name}));
-  const options:TaskChoice[]=[{name:'综合任务'},'catalog','action','draft','settings',...active.map(({id,name})=>({id,name}))];
-  if(hasMode)options.push('normal');
+  const sourceChoices=DATA_SOURCE_OPTIONS.filter(s=>s.id!=='plans'||opts.includePlans);
+  const initialSelected=(opts.selectedSources??[]).filter(id=>sourceChoices.some(s=>s.id===id));
+  const selected=new Set<LiteSource>(initialSelected);
+  const hadSelectedSources=initialSelected.length>0;
   return panel<TaskChoice>('交给拾光',signal,`<div class="sheet-scroll task-options">
-    ${option('综合任务','让拾光分步查询、比较或做安排','spark','data-task-general')}
-    ${option('本机能力目录','查看技能、服务、工具和数据来源，完全离线','idea','data-agent-catalog')}
-    ${option('确认与代办','完成心愿、关联账单或保存安排','check','data-assistant-action')}
-    ${option('把做法存成技能','根据输入或最近一次问答起草，可修改','bookmark','data-task-draft')}
-    ${option('能力扩展','管理个人技能和 MCP 服务','settings','data-task-settings')}
-    ${active.length?'<h4>本次指定技能</h4>':''}
-    ${active.map(s=>option(s.name,s.description,'idea','data-task-select')).join('')}
-    <h4>指定本次范围</h4>
-    <div class="agent-scopes">${limited.map(x=>`<button class="chip" data-agent-scope="${x.scope}">${x.name}</button>`).join('')}</div>
-    ${hasMode?option('取消本次指定','回到普通对话','chat'):''}</div>`,(el,finish)=>{
+    <div class="task-sec-head">
+      <h4>限定本次资料范围</h4>
+      <small class="task-sec-hint">可多选，不选则自动判断</small>
+    </div>
+    <div class="scope-chips" role="group" aria-label="限定本次资料范围">
+      ${sourceChoices.map(src=>`<button type="button" class="chip scope-chip${selected.has(src.id)?' active':''}" data-scope-source="${src.id}" aria-pressed="${selected.has(src.id)}">${src.label}</button>`).join('')}
+    </div>
+    <div class="scope-bar">
+      <span class="scope-summary" data-scope-summary></span>
+      <button type="button" class="btn primary scope-apply" data-scope-apply></button>
+    </div>
+    <h4>快捷操作</h4>
+    ${option('拾光代办','完成心愿、关联账单或保存日程安排','check','data-assistant-action')}
+    ${option('综合分析任务','跨多类资料分步查核、对比或规划','spark','data-task-general')}
+    ${active.length?'<h4>我的技能</h4>':''}
+    ${active.map(s=>option(s.name,s.description,'idea',`data-task-select="${esc(s.id)}"`)).join('')}
+    ${hasMode?option('恢复默认对话','取消本次范围或任务限定','chat','data-task-reset'):''}
+    <details class="task-more" data-task-more>
+      <summary>更多工具与专项模式</summary>
+      <div class="task-more-body">
+        <div class="task-subhead">专项模式（单选直达）</div>
+        <div class="agent-scopes">${limited.map(x=>`<button type="button" class="chip" data-agent-scope="${x.scope}">${x.name}</button>`).join('')}</div>
+        <div class="task-subhead">技能与扩展</div>
+        ${option('能力扩展','管理个人技能和外部 MCP 服务','settings','data-task-settings')}
+        ${option('把做法存成技能','根据当前输入或问答起草可复用技能','bookmark','data-task-draft')}
+        ${option('本机能力目录','离线查看全部工具与数据来源','idea','data-agent-catalog')}
+      </div>
+    </details></div>`,(el,finish)=>{
+    const summaryEl=el.querySelector<HTMLElement>('[data-scope-summary]')!;
+    const applyBtn=el.querySelector<HTMLButtonElement>('[data-scope-apply]')!;
+    const syncScopeBar=()=>{
+      const ordered=sourceChoices.filter(s=>selected.has(s.id));
+      if(ordered.length){
+        summaryEl.textContent='仅读：'+ordered.map(s=>s.label).join('、');
+        applyBtn.disabled=false;
+        applyBtn.textContent=`确定范围（${ordered.length}）`;
+      }else if(hadSelectedSources){
+        summaryEl.textContent='已清空，确认后恢复自动判断';
+        applyBtn.disabled=false;
+        applyBtn.textContent='恢复自动';
+      }else{
+        summaryEl.textContent='未限定（由拾光自动判断）';
+        applyBtn.disabled=true;
+        applyBtn.textContent='确定范围';
+      }
+    };
+    el.querySelectorAll<HTMLButtonElement>('[data-scope-source]').forEach(btn=>{
+      btn.onclick=()=>{
+        const id=btn.dataset.scopeSource as LiteSource;
+        const on=!selected.has(id);
+        if(on)selected.add(id);else selected.delete(id);
+        btn.classList.toggle('active',on);
+        btn.setAttribute('aria-pressed',String(on));
+        syncScopeBar();
+      };
+    });
+    applyBtn.onclick=()=>{
+      const ordered=sourceChoices.filter(s=>selected.has(s.id));
+      if(ordered.length)finish({sources:ordered.map(s=>s.id),name:ordered.map(s=>s.label).join('、')});
+      else if(hadSelectedSources)finish('normal');
+    };
+    syncScopeBar();
+
+    el.querySelector<HTMLButtonElement>('[data-assistant-action]')!.onclick=()=>finish('action');
+    el.querySelector<HTMLButtonElement>('[data-task-general]')!.onclick=()=>finish({name:'综合任务'});
+    el.querySelector<HTMLButtonElement>('[data-task-settings]')!.onclick=()=>finish('settings');
+    el.querySelector<HTMLButtonElement>('[data-task-draft]')!.onclick=()=>finish('draft');
+    el.querySelector<HTMLButtonElement>('[data-agent-catalog]')!.onclick=()=>finish('catalog');
+    el.querySelector<HTMLButtonElement>('[data-task-reset]')?.addEventListener('click',()=>finish('normal'));
+    el.querySelectorAll<HTMLButtonElement>('[data-task-select]').forEach((b,i)=>b.onclick=()=>finish({id:active[i].id,name:active[i].name}));
     el.querySelectorAll<HTMLButtonElement>('[data-agent-scope]').forEach((b,i)=>b.onclick=()=>finish(limited[i]));
-    el.querySelectorAll<HTMLButtonElement>('.task-option').forEach((b,i)=>b.onclick=()=>finish(options[i]));
   });
 }
 

@@ -4,6 +4,7 @@ import { emit, on } from '../../core/store';
 import { getSetting, setSetting } from '../../core/repo/settingsRepo';
 import { testAiConnection, listAiModels, verifyNativeTools } from '../../core/repo/aiRepo';
 import { nativeToolEndpoint, rememberToolMode, restoreToolMode, toolProbeEndpoint } from '../../core/aiChatOptions';
+import { formatModelDestination } from '../../core/aiModels';
 import { AI_PROVIDERS, buildModelChoices, matchProviderId, modelPreset } from './providers';
 import { registerSubpage, openSubpage, SUBPAGE_CLOSE_EVENT } from '../shell/router';
 import { showToast } from '../shell/toast';
@@ -140,9 +141,10 @@ async function refresh(): Promise<void> {
       </div>
       <details class="settings-details ai-section-sep" data-settings-detail="agent-tools">
         <summary>工具调用 · ${nativeTools ? '原生模式' : '兼容模式'}</summary>
-        <p class="ai-hint">${nativeTools ? '当前标签页已启用原生工具，执行仍需授权。' : '核验后当前标签页优先使用原生工具。'}</p>
         ${probeEndpoint && aiModel.trim() ? `
-          <p class="ai-hint">${esc(aiModel)} · ${esc(probeEndpoint)}<br>核验仅发一道测试题，不发送个人记录。</p>
+          <p class="ai-hint" data-probe-endpoint="${esc(probeEndpoint)}" title="${esc(probeEndpoint)}">${nativeTools
+            ? `当前标签页已启用（${esc(formatModelDestination({ baseUrl: aiBase, model: aiModel }))}），仅发测试题核验。`
+            : `当前标签页未核验（${esc(formatModelDestination({ baseUrl: aiBase, model: aiModel }))}），核验仅发测试题。`}</p>
           <div class="ai-actions">
             ${nativeTools ? '<button class="chip" data-act="ai-tools-off">改用兼容模式</button>' : ''}
             <button class="chip" data-act="ai-test-tools">${nativeTools ? '重新核验' : '核验原生工具'}</button>

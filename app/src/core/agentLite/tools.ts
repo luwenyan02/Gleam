@@ -6,13 +6,12 @@ import { clueText, evidenceLimitMessage } from '../ledgerEvidence';
 import { taskQueryTool } from '../ledgerPlan';
 import { lifeTool } from '../lifeSearchPlan';
 import type { LifeSource as LifeSearchSource } from '../repo/lifeEvidence';
-import { listWishes } from '../repo/wishRepo';
 import { recordTool } from '../recordPlan';
 import { dayKey } from '../repo/entryRepo';
 import { recheck, trialFor, type TrialEdit } from '../repo/ledgerRecheck';
 import type { QueryReview } from '../repo/ledgerPlanner';
 import { matchingLifeDays } from '../repo/recordDays';
-import { readTaskData, type TaskData } from '../repo/taskData';
+import { enrichLifeTaskPayload, readTaskData, type TaskData } from '../repo/taskData';
 import type { Destination } from '../repo/readPlanner';
 import type { Entry } from '../types';
 import { LiteToolError, type LiteSource, type LiteTool } from './loop';
@@ -46,6 +45,7 @@ export interface ToolsContext {
   question: string;
   destination: Destination;
   autoRecall: boolean;
+  allowedSources?: readonly LiteSource[];
   turnCursor: number;
   ledgerRefs: Map<string, { review: QueryReview; createdTurnCursor: number; originalRecord: TaskData }>;
   nextRef: () => string;
@@ -61,6 +61,7 @@ export function createToolsContext(options: {
   question: string;
   destination: Destination;
   autoRecall?: boolean;
+  allowedSources?: readonly LiteSource[];
   ledgerRefs?: ToolsContext['ledgerRefs'];
   nextRef?: () => string;
   turnCursor?: number;
@@ -73,6 +74,7 @@ export function createToolsContext(options: {
     question: options.question,
     destination: options.destination,
     autoRecall: options.autoRecall ?? true,
+    ...(options.allowedSources?.length ? { allowedSources: [...options.allowedSources] } : {}),
     turnCursor: options.turnCursor ?? 0,
     ledgerRefs: options.ledgerRefs ?? new Map(),
     nextRef: options.nextRef ?? (() => `L${++seq}`),
@@ -314,7 +316,17 @@ async function projectLedgerGroup(
   return { group: groupIndex + 1, summary: enhancedSummary, totalRows: result.totalRows, rows: projectedRows };
 }
 
+const SOURCE_LABELS: Record<LiteSource, string> = {
+  ledger: '账单',
+  diary: '日记',
+  habits: '习惯打卡',
+  wish: '心愿清单',
+  memory: '个人记忆',
+  plans: '我的安排',
+};
+
 export function createLiteTools(ctx: ToolsContext): LiteTool[] {
+  const allowedSet = ctx.allowedSources?.length ? new Set<LiteSource>(ctx.allowedSources) : undefined;
   const queryLedger: LiteTool = {
     schema: taskQueryTool,
     sources: () => ['ledger'],
@@ -337,7 +349,13 @@ export function createLiteTools(ctx: ToolsContext): LiteTool[] {
     },
   };
 
-  const lifeSchemaBase = lifeTool(['diary', 'wish', 'memory', 'ledger'], true);
+  const allowedLifeSources: LifeSearchSource[] = (['diary', 'wish', 'memory', 'ledger'] as const).filter(
+    (s) => !allowedSet || allowedSet.has(s),
+  );
+  const lifeSchemaBase = lifeTool(
+    allowedLifeSources.length ? allowedLifeSources : ['diary', 'wish', 'memory', 'ledger'],
+    !allowedSet || allowedSet.has('ledger'),
+  );
   function resolveLiteLifeArgs(
     args: Record<string, unknown>,
     autoRecall: boolean,
@@ -376,6 +394,11 @@ export function createLiteTools(ctx: ToolsContext): LiteTool[] {
     }
     const effectiveSources: LifeSearchSource[] =
       mode === 'linked' && !rawSources.includes('ledger') ? [...rawSources, 'ledger'] : rawSources;
+    if (allowedSet && effectiveSources.some((s) => !allowedSet.has(s))) {
+      return {
+        error: `本次限定仅允许读取：${[...allowedSet].map((s) => SOURCE_LABELS[s]).join('、')}，不能读取未选中的资料来源。`,
+      };
+    }
     const wantedMemory = effectiveSources.includes('memory');
     const memoryBlocked = wantedMemory && !autoRecall;
     const activeSources = effectiveSources.filter((s) => s !== 'memory' || autoRecall);
@@ -421,88 +444,10 @@ export function createLiteTools(ctx: ToolsContext): LiteTool[] {
       for (const src of activeSources) {
         ctx.onObservation?.({ sourceKey: src, label: record.label, verify: record.verify });
       }
-      const payload = (record.payload && typeof record.payload === 'object' ? record.payload : {}) as Record<string, unknown>;
-      const baseItems = Array.isArray(payload.items) ? (payload.items as Array<Record<string, unknown>>) : [];
-      const lifeResult = record.life?.result;
-
-      let enrichedItems = baseItems;
-      let linkedTotals:
-        | { expenseFen?: number; incomeFen?: number; transferFen?: number; loanFen?: number }
-        | undefined;
-      let linkedBillsNote: string | undefined;
-
-      if (lifeResult) {
-        if (!activeSources.includes('ledger')) {
-          const hasWish = baseItems.some((item) => item.source === 'wish');
-          const hasDiary = baseItems.some((item) => item.source === 'diary');
-          let anyLinkedRef = false;
-          if (hasWish) {
-            const wishes = await listWishes();
-            const wishById = new Map(wishes.map((w) => [w.id, w]));
-            enrichedItems = baseItems.map((item) => {
-              if (item.source !== 'wish' || typeof item.ref !== 'number') return item;
-              const row = lifeResult.rows[item.ref - 1];
-              if (!row || row.source !== 'wish') return item;
-              const wish = wishById.get(String(row.id));
-              const refs = row.visitId
-                ? wish?.visits.find((v) => v.id === row.visitId)?.bills
-                : wish?.bills;
-              if (refs?.length) {
-                anyLinkedRef = true;
-                return { ...item, linkedBillCount: refs.length };
-              }
-              return item;
-            });
-          }
-          if (hasWish || hasDiary) {
-            linkedBillsNote = anyLinkedRef
-              ? '本次未包含 ledger 来源，仅标注心愿自身记录的关联账单引用数（linkedBillCount），未展开账单明细；查看关联账单详情与金额请调用 query_life(mode="linked", from="all", sources=["wish","ledger"])。'
-              : '本次未包含 ledger 来源，尚未核对关联账单；如用户询问关联账单，请调用 query_life(mode="linked", from="all", sources=["wish"或"diary","ledger"])，切勿在未查 ledger 时断言无关联账单。';
-          }
-        } else {
-          const ledgerIds = baseItems
-            .filter((item) => item.source === 'ledger' && typeof item.ref === 'number')
-            .map((item) => Number(lifeResult.rows[(item.ref as number) - 1]?.id))
-            .filter((id) => Number.isSafeInteger(id) && id > 0);
-          if (ledgerIds.length) {
-            const [entries, accounts] = await db.transaction('r', [db.entries, db.accounts], () =>
-              Promise.all([db.entries.bulkGet(ledgerIds), db.accounts.toArray()]),
-            );
-            const entryById = new Map(
-              entries.filter((e): e is Entry => !!e).map((e) => [e.id, e]),
-            );
-            const accountNames = accounts.map((a) => a.name);
-            enrichedItems = baseItems.map((item) => {
-              if (item.source !== 'ledger' || typeof item.ref !== 'number') return item;
-              const row = lifeResult.rows[item.ref - 1];
-              if (!row || row.source !== 'ledger') return item;
-              const raw = entryById.get(Number(row.id));
-              const safeNote = raw?.note ? clueText(raw.note, accountNames) : undefined;
-              return {
-                ...item,
-                ...(safeNote ? { note: safeNote } : {}),
-                ...(row.netFen !== undefined && row.netFen !== item.amountFen ? { netFen: row.netFen } : {}),
-              };
-            });
-          }
-          if (lifeResult.totals) {
-            const { expense, income, transfers, loans } = lifeResult.totals;
-            const totalsObj = {
-              ...(expense != null ? { expenseFen: expense } : {}),
-              ...(income != null ? { incomeFen: income } : {}),
-              ...(transfers ? { transferFen: transfers } : {}),
-              ...(loans ? { loanFen: loans } : {}),
-            };
-            if (Object.keys(totalsObj).length) linkedTotals = totalsObj;
-          }
-        }
-      }
-
+      const rawPayload = (record.payload && typeof record.payload === 'object' ? record.payload : {}) as Record<string, unknown>;
+      const enriched = record.life?.result ? await enrichLifeTaskPayload(record.life.result, rawPayload) : rawPayload;
       return {
-        ...payload,
-        items: enrichedItems,
-        ...(linkedTotals ? { linkedTotals } : {}),
-        ...(linkedBillsNote ? { linkedBillsNote } : {}),
+        ...enriched,
         ...(memoryBlocked ? { memoryOff: true, note: '个人记忆自动使用已关闭，已跳过记忆仅检索其余来源。' } : {}),
       };
     },
@@ -908,5 +853,17 @@ export function createLiteTools(ctx: ToolsContext): LiteTool[] {
     },
   };
 
-  return [queryLedger, queryLife, queryPlans, queryHabits, queryRecords, ledgerTrial, draftAction];
+  const tools: LiteTool[] = [];
+  if (!allowedSet || allowedSet.has('ledger')) tools.push(queryLedger);
+  if (!allowedSet || allowedSet.has('diary') || allowedSet.has('wish') || allowedSet.has('memory')) {
+    tools.push(queryLife);
+  }
+  if (!allowedSet || allowedSet.has('plans')) tools.push(queryPlans);
+  if (!allowedSet || allowedSet.has('habits')) tools.push(queryHabits);
+  if (!allowedSet || (['ledger', 'diary', 'habits'] as const).every((s) => allowedSet.has(s))) {
+    tools.push(queryRecords);
+  }
+  if (!allowedSet || allowedSet.has('ledger')) tools.push(ledgerTrial);
+  tools.push(draftAction);
+  return tools;
 }

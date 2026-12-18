@@ -1,9 +1,11 @@
 import 'fake-indexeddb/auto';
 import {afterEach,beforeEach,expect,it,vi} from 'vitest';
 import {db} from '../src/core/db';
+import {formatModelDestination} from '../src/core/aiModels';
+import {setNativeTools} from '../src/core/aiChatOptions';
 import {fieldReferences,localQuantity,stripFieldRefs} from '../src/core/repo/agentFields';
 import {searchLife,taskLifeProjection,type LifePlan} from '../src/core/repo/lifeEvidence';
-import {type TaskData,widensLifeSearch} from '../src/core/repo/taskData';
+import {enrichLifeTaskPayload,readTaskData,type TaskData,widensLifeSearch} from '../src/core/repo/taskData';
 import {createWish} from '../src/core/repo/wishRepo';
 import {saveService,getExtensions} from '../src/core/repo/extensionRepo';
 import {setSetting} from '../src/core/repo/settingsRepo';
@@ -246,4 +248,76 @@ it('只重试总结和跨轮回看都不把已在本机解开的编号送给模�
   const shown=reviews.filter(r=>r.kind==='history'||r.kind==='summary');
   expect(shown.map(r=>r.kind)).toEqual(['summary','history']);
   expect(JSON.stringify([request.mock.calls,shown,answer.trace]).normalize('NFKC')).not.toMatch(/Y62|B74/);
+});
+
+it('formatModelDestination 展示平台名称与模型名，自定义地址回退自定义',()=>{
+  expect(formatModelDestination({baseUrl:'https://dashscope.aliyuncs.com/compatible-mode/v1',model:'qwen4-max'})).toBe('阿里百炼 · qwen4-max');
+  expect(formatModelDestination({baseUrl:'https://custom.invalid/v1',model:'test-model'})).toBe('自定义 · test-model');
+});
+
+it('旧版路径支持从心愿列表续查 mode=linked 关联账单并带出脱敏备注与 linkedTotals',async()=>{
+  await setSetting('life.aiEnabled',true);
+  await setSetting('ai.baseUrl',destination.baseUrl);
+  await setSetting('ai.model',destination.model);
+  await db.accounts.put({id:1,name:'1-招行卡',group:'debit',balance:0,hidden:false,sortOrder:1,createdAt:1,updatedAt:1});
+  await db.categories.put({id:2,name:'娱乐',kind:'expense',icon:'film',sortOrder:2,createdAt:1,updatedAt:1});
+  await db.entries.bulkAdd([
+    {id:6101,createdAt:6101,updatedAt:6101,deletedAt:0,occurredAt:+new Date('2026-02-10T12:00:00'),amount:5299,type:'expense',reimburseStatus:'none',accountId:1,categoryId:2,note:'小象超市买螃蟹；收付款人：自己'},
+    {id:6102,createdAt:6102,updatedAt:6102,deletedAt:0,occurredAt:+new Date('2026-03-01T12:00:00'),amount:7700,type:'income',reimburseStatus:'none',accountId:1,categoryId:2,note:'返现'},
+  ]);
+  await setSetting('life.wishes',[{
+    id:'00000000-0000-4000-8000-000000006100',title:'雪中悍刀行',category:'追剧',who:'',note:'',
+    createdAt:stamp,updatedAt:stamp,planned:true,archived:false,
+    bills:[{id:6101,createdAt:6101},{id:6102,createdAt:6102}],visits:[],
+  }]);
+
+  const browseRecord=await readTaskData('query_life',{from:'all',to:today,terms:[],mode:'browse',sources:['wish']},
+    {question:'心愿清单',today,context:[]},destination,signal);
+  const browseEnriched=await enrichLifeTaskPayload(browseRecord.life!.result!,browseRecord.payload as Record<string,unknown>);
+  expect(browseEnriched).toMatchObject({
+    items:[{source:'wish',title:'雪中悍刀行',linkedBillCount:2}],
+  });
+  expect(browseEnriched.linkedBillsNote).toContain('linkedBillCount');
+
+  expect(widensLifeSearch({from:'all',to:today,terms:[],mode:'linked',sources:['wish','ledger']},today,[browseRecord])).toBe(false);
+  expect(widensLifeSearch({from:'all',to:today,terms:['雪中悍刀行'],mode:'linked',sources:['wish','ledger']},today,[browseRecord])).toBe(false);
+  expect(widensLifeSearch({from:'all',to:today,terms:['雪中悍刀行'],sources:['wish','ledger']},today,[browseRecord])).toBe(true);
+
+  const linkedAll=await readTaskData('query_life',{from:'all',to:today,terms:[],mode:'linked',sources:['wish','ledger']},
+    {question:'关联了哪些账单',today,context:[]},destination,signal);
+  const linkedAllEnriched=await enrichLifeTaskPayload(linkedAll.life!.result!,linkedAll.payload as Record<string,unknown>);
+  expect(linkedAllEnriched).toMatchObject({linkedTotals:{expenseFen:5299,incomeFen:7700}});
+  expect(JSON.stringify(linkedAllEnriched)).toContain('小象超市买螃蟹');
+  expect(JSON.stringify(linkedAllEnriched)).not.toContain('收付款人');
+
+  const linkedPartial=await readTaskData('query_life',{from:'2026-03-01',to:today,terms:['雪中悍刀行'],mode:'linked',sources:['wish','ledger']},
+    {question:'三月关联了哪些账单',today,context:[]},destination,signal);
+  const linkedPartialEnriched=await enrichLifeTaskPayload(linkedPartial.life!.result!,linkedPartial.payload as Record<string,unknown>);
+  expect(linkedPartialEnriched.linkedBillsNote).toContain('from 设为 "all"');
+});
+
+it('旧版任务限定 allowedSources 后仅暴露所选来源工具、拦截越权查询并统一格式化目的地',async()=>{
+  await db.categories.put({id:2,name:'娱乐',kind:'expense',icon:'film',sortOrder:2,createdAt:1,updatedAt:1});
+  await wish('雪中悍刀行');
+  const dashDest={baseUrl:'https://dashscope.aliyuncs.com/compatible-mode/v1',model:'qwen4-max'};
+  await setSetting('life.aiEnabled',true);
+  await setSetting('ai.baseUrl',dashDest.baseUrl);await setSetting('ai.model',dashDest.model);
+  setNativeTools(dashDest,false);
+  offer('query_life',{from:'all',to:today,terms:[],mode:'browse',sources:['wish']});
+  request.mockResolvedValueOnce('已找到心愿「雪中悍刀行」。');
+  const reviews:ReviewRequest[]=[];
+  const answer=await runPersonalTask({
+    question:'看心愿',today,destination:dashDest,signal,auto:true,allowedSources:['wish','ledger'],
+    assets:await getExtensions(),confirm:async r=>{reviews.push(r);return 'yes';},origin:async()=>false,check:async()=>{},
+  });
+  expect(answer.reply).toContain('雪中悍刀行');
+  const firstSystem=String(request.mock.calls[0][0].messages[0]?.content??'');
+  expect(firstSystem).toContain('"代号":"query_ledger"');
+  expect(firstSystem).toContain('"代号":"query_life"');
+  expect(firstSystem).not.toContain('"代号":"query_habits"');
+  expect(firstSystem).not.toContain('"代号":"query_records"');
+  expect(firstSystem).not.toContain('"代号":"open_records"');
+  const resReview=reviews.find(r=>r.kind==='result')!;
+  expect(resReview.target).toBe('阿里百炼 · qwen4-max');
+  expect(resReview.content).toContain('linkedBillsNote');
 });

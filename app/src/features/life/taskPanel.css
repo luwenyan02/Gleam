@@ -5,6 +5,25 @@
 .task-option b{font-size:16px}
 .task-option small,.task-receipt small{display:block;color:var(--muted);font-size:14px;line-height:1.55;margin-top:3px}
 .task-options h4{margin:16px 4px 0;color:var(--muted)}
+.task-sec-head{display:flex;align-items:baseline;justify-content:space-between;gap:8px;margin-top:4px}
+.task-sec-head h4{margin:0}
+.task-sec-hint{font-size:12px;color:var(--muted)}
+.scope-chips{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}
+.scope-chip{min-height:44px;padding:8px 14px;font-weight:500;background:var(--bg);color:var(--fg);border:1px solid var(--border);transition:background-color .15s,border-color .15s,color .15s}
+.scope-chip.active{background:var(--accent-soft);color:var(--primary);border-color:var(--primary);font-weight:600}
+.scope-bar{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-top:10px;padding:8px 10px;background:var(--bg);border-radius:var(--r-s);border:1px solid var(--border)}
+.scope-summary{flex:1;min-width:0;font-size:13px;line-height:1.45;color:var(--muted)}
+.scope-bar>.scope-apply{display:inline-flex;align-items:center;justify-content:center;flex:0 0 auto;width:auto;white-space:nowrap;min-height:44px;padding:8px 14px;font-size:14px;letter-spacing:0}
+.scope-apply:disabled{opacity:.48;cursor:not-allowed}
+.task-more{margin-top:16px;border:1px solid var(--border);border-radius:var(--r-s);background:var(--bg);padding:2px 12px}
+.task-more>summary{display:flex;align-items:center;justify-content:space-between;min-height:44px;font-size:14px;font-weight:600;color:var(--muted);cursor:pointer;list-style:none}
+.task-more>summary::-webkit-details-marker{display:none}
+.task-more>summary::after{content:'';width:7px;height:7px;border-right:1.8px solid currentColor;border-bottom:1.8px solid currentColor;transform:rotate(45deg);transition:transform .15s;margin-right:2px}
+.task-more[open]>summary::after{transform:rotate(-135deg);margin-top:4px}
+.task-more-body{padding:4px 0 8px}
+.task-more-body .task-option{background:transparent;padding-inline:0}
+.task-more-body .task-option:last-child{border-bottom:0}
+.task-subhead{font-size:12px;font-weight:600;color:var(--muted);margin:10px 0 6px}
 .task-review{font-size:15px;line-height:1.65;padding-bottom:8px}
 .task-review label{display:block;font-weight:600;margin-top:16px}
 .task-review input{display:block;border:1px solid var(--border);width:100%;padding:12px;background:var(--bg);color:var(--fg);border-radius:var(--r-s);font-size:16px;margin:6px 0}

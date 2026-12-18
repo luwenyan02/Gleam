@@ -1,5 +1,6 @@
 import type { ActionProposal } from '../actionProposal';
 import { nativeToolEndpoint, restoreToolMode } from '../aiChatOptions';
+import { formatModelDestination } from '../aiModels';
 import { isObject } from '../mcpSchema';
 import { assertModelSend } from '../outbound';
 import { requestToolTurn } from '../repo/aiRepo';
@@ -14,7 +15,10 @@ import { applyMoneyCheck } from './money';
 import { createToolsContext, createLiteTools, type LiteTrialSnapshot, type ToolsContext } from './tools';
 import { createLiteTranscript, type LiteTranscript, type ToolRecordMeta } from './transcript';
 
-function buildSystemPrompt(today: string): string {
+function buildSystemPrompt(today: string, allowedSources?: readonly LiteSource[]): string {
+  const scopeLine = allowedSources?.length
+    ? `用户本次已限定仅允许读取以下本机资料：${allowedSources.map((s) => SOURCE_NAMES[s]).join('、')}。不要尝试读取未选中的资料来源；若问题依赖未选中的来源，请直接提示用户放宽本次范围。`
+    : '';
   return [
     '你是拾光，本地优先的个人记账与生活记录助手。本机提供查账、生活记录、安排、打卡、试算和代办草稿工具。',
     `当前本地日期：${today}。未指定年份的相对时间（如“本月”“十一月”“上个月”“去年”）均以此日期为准推算；历史记录（账单、生活记录、打卡）查询截止日 to 不得晚于今天；查询「我的安排」（query_plans）支持未来日期。`,
@@ -22,8 +26,11 @@ function buildSystemPrompt(today: string): string {
     '金额严谨性：回复中只直接引用工具返回的金额字段（如 expenseFen、incomeFen、grossExpenseFen、refundFen、reimbursedOffsetFen、amountFen、netFen、totalFen、linkedTotals 中的 *Fen 字段及 statistics 返回的极值/均值）或用户原话中的数字；不要自行心算并输出工具未提供的差额、超支/结余额、部分项小计、近似取整金额或衍生均值（对比两项或对照预算时，直接并列各自金额说明高低或是否超出即可；如需极值或均值，请通过 query_ledger 的 statistics 参数获取）。',
     '查账先调用 query_ledger 取得 ref 与行号，需要假设排除/恢复/重置时对已有 ref 调用 ledger_trial；查询用户已保存的日程、待办或「我的安排」时，调用 query_plans（可按 filter=all/today/upcoming/undated/overdue、日期范围 from/to 或关键词 terms 筛选）；起草安排或心愿请调用 draft_action。',
     '查询心愿或日记是否有关联账单及明细时，调用 query_life 并设 mode="linked"、from="all"（除非用户限定账单日期）、sources 同时包含 "wish"/"diary" 与 "ledger"，不要只按心愿标题去 query_ledger 搜关键词；未查 ledger 时不得断言没有关联账单。',
+    scopeLine,
     '缺少关键条件时可直接向用户提问；如果工具提示用户拒绝或未授权某项资料，请基于其余已获准内容或如实说明，不得编造数据。',
-  ].join('\n');
+  ]
+    .filter(Boolean)
+    .join('\n');
 }
 
 const SOURCE_NAMES: Record<LiteSource, string> = {
@@ -89,6 +96,7 @@ export interface LiteTaskOptions extends Pick<
   turnCursor?: number;
   regenerate?: boolean;
   autoRecall?: boolean;
+  allowedSources?: readonly LiteSource[];
   maxSteps?: number;
   timeoutMs?: number;
   requestFn?: (destination: Destination, input: ToolRequest) => Promise<unknown>;
@@ -159,6 +167,7 @@ export async function runLiteTask(opts: LiteTaskOptions): Promise<TaskAnswer> {
     question: opts.question,
     destination: opts.destination,
     autoRecall: opts.autoRecall ?? (await getSetting('life.autoRecall')),
+    allowedSources: opts.allowedSources,
     turnCursor,
     ledgerRefs: session.ledgerRefs,
     nextRef: () => `L${++session.refSeq}`,
@@ -196,7 +205,7 @@ export async function runLiteTask(opts: LiteTaskOptions): Promise<TaskAnswer> {
   const initialUserMsg = { role: 'user', content: userContent };
   const requestFn = opts.requestFn ?? requestToolTurn;
 
-  const systemPrompt = buildSystemPrompt(opts.today);
+  const systemPrompt = buildSystemPrompt(opts.today, opts.allowedSources);
 
   try {
     const beforeModelRequest = async (sig: AbortSignal) => {
@@ -229,14 +238,17 @@ export async function runLiteTask(opts: LiteTaskOptions): Promise<TaskAnswer> {
       };
     };
 
+    const allowedSet = opts.allowedSources?.length ? new Set<LiteSource>(opts.allowedSources) : undefined;
+    const formattedTarget = formatModelDestination(opts.destination);
     const authorize = async (source: LiteSource, sig: AbortSignal): Promise<boolean> => {
+      if (allowedSet && !allowedSet.has(source)) return false;
       if (session.consent.isGranted(source, opts.destination)) return true;
       const ans = await opts.confirm(
         {
           kind: 'read',
           title: `允许本次聊天读取${SOURCE_NAMES[source]}？`,
-          target: `${opts.destination.model} · ${opts.destination.baseUrl}`,
-          content: `本会话内向当前模型（${opts.destination.model}）开放读取「${SOURCE_NAMES[source]}」资料。切换模型、关闭页面或点击「撤回授权」后立即失效。`,
+          target: formattedTarget,
+          content: `本会话内向当前模型（${formattedTarget}）开放读取「${SOURCE_NAMES[source]}」资料。切换模型、关闭页面或点击「撤回授权」后立即失效。`,
           description: '同一会话同一模型不重复弹窗；原件修改、删除或设为「排除 AI」时会自动撤销对应内容。',
           accept: '允许本会话读取',
           decline: '暂不允许',

@@ -343,4 +343,29 @@ describe('agent-lite query_records, query_habits, query_life & draft_action', ()
       plansTool.run({ from: '2026-12-30', to: '2026-12-20' }, new AbortController().signal),
     ).rejects.toBeInstanceOf(LiteToolError);
   });
+
+  it('allowedSources 严格限定可暴露工具与 query_life 来源枚举，越权来源抛 LiteToolError', async () => {
+    const ctx = createToolsContext({
+      today: '2026-12-18',
+      question: '只看账单和心愿',
+      destination,
+      allowedSources: ['wish', 'ledger'],
+    });
+    const tools = createLiteTools(ctx);
+    const names = tools.map((t) => t.schema.function.name);
+    expect(names).toEqual(['query_ledger', 'query_life', 'ledger_trial', 'draft_action']);
+
+    const queryLife = tools.find((t) => t.schema.function.name === 'query_life')!;
+    const sourceProp = (queryLife.schema.function.parameters as {
+      properties: { sources: { items: { enum: string[] } } };
+    }).properties.sources;
+    expect(sourceProp.items.enum).toEqual(['wish', 'ledger']);
+
+    await expect(
+      queryLife.run(
+        { from: '2026-12-01', to: '2026-12-18', terms: ['旅行'], sources: ['diary'] },
+        new AbortController().signal,
+      ),
+    ).rejects.toBeInstanceOf(LiteToolError);
+  });
 });

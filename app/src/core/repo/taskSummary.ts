@@ -1,3 +1,4 @@
+import { formatModelDestination } from '../aiModels';
 import type {TaskData} from './taskData';
 import {formatFen} from '../money';
 import {catalogLabel} from '../mcpCatalog';
@@ -76,7 +77,7 @@ export function summaryRetry({question,results,destination,check,confirm,memory,
     try{
       assertModelSend(question);
       await check(signal);
-      const choice=await confirm({kind:'summary',title:'重新总结已查结果？',summary,target:destination.model+' · '+destination.baseUrl,
+      const choice=await confirm({kind:'summary',title:'重新总结已查结果？',summary,target:formatModelDestination(destination),
         description:'仅向模型发送下方问题和已同意的资料，不再调用工具。',content,
         accept:'重新总结',decline:'取消'},signal);
       if(choice!=='yes')return;

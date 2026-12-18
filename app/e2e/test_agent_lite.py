@@ -143,6 +143,8 @@ def run(browser, width):
 
     def approve_once(expected_title_frag):
         expect(sheet).to_contain_text(expected_title_frag)
+        expect(sheet.locator('.task-dest')).to_contain_text('阿里百炼 · qwen4-max')
+        expect(sheet.locator('.task-dest')).not_to_contain_text('dashscope.aliyuncs.com')
         sheet.locator('[data-task-yes]').click()
         expect(sheet).to_have_count(0)
 
@@ -328,7 +330,15 @@ def run(browser, width):
     expect(sheet).to_have_count(0)
     assert plans() == []
 
-    # 8b. 心愿明确关联账单联查（mode=linked + wish+ledger）返回明细与金额且零误报
+    # 8b. 心愿两轮连续追问关联账单：先 browse 再 linked + wish+ledger，返回明细与金额且零误报
+    push_script([
+        {'tool_calls': [tc('wb1', 'query_life', {'from': 'all', 'to': '2026-11-30', 'terms': [], 'mode': 'browse', 'sources': ['wish']})]},
+        {'content': '目前有 1 条心愿「雪中悍刀行」，记录有 3 笔关联账单。'},
+    ])
+    send('我的心愿清单中现在有哪些内容？')
+    approve_once('心愿清单')
+    expect(chat.locator('.life-chat-bubble.assistant').last).to_contain_text('雪中悍刀行')
+
     def check_wish_linked_payload(payload):
         tool_msg = [m for m in payload['messages'] if m.get('role') == 'tool'][-1]['content']
         assert '小象超市买螃蟹' in tool_msg and '10499' in tool_msg and '收付款人' not in tool_msg
@@ -338,9 +348,7 @@ def run(browser, width):
         {'tool_calls': [tc('wl1', 'query_life', {'from': 'all', 'to': '2026-11-30', 'terms': ['雪中悍刀行'], 'mode': 'linked', 'sources': ['wish', 'ledger']})]},
         check_wish_linked_payload,
     ])
-    send('雪中悍刀行有哪些关联账单？')
-    expect(sheet).to_contain_text('心愿清单')
-    sheet.locator('[data-task-yes]').click()
+    send('关联了哪些账单？')
     approve_once('账单')
     wish_reply = chat.locator('.life-chat-bubble.assistant').last
     expect(wish_reply).to_contain_text('104.99 元')
@@ -385,6 +393,35 @@ def run(browser, width):
     approve_once('我的安排')
     expect(chat.locator('.life-chat-bubble.assistant').last).to_contain_text('年底阅读计划')
     expect(chat.locator('[data-lite-revoke-consent]')).to_contain_text('安排')
+
+    # 8d. 重构后的「交给拾光」面板支持多选限定本次资料范围并严格裁剪 tools
+    chat.locator('[data-chat-task]').click()
+    expect(sheet).to_contain_text('限定本次资料范围')
+    expect(sheet).to_contain_text('快捷操作')
+    expect(sheet.locator('[data-task-draft]')).to_be_hidden()
+    sheet.locator('[data-scope-source="ledger"]').click()
+    sheet.locator('[data-scope-source="wish"]').click()
+    expect(sheet.locator('[data-scope-source="ledger"]')).to_have_attribute('aria-pressed', 'true')
+    expect(sheet.locator('[data-scope-source="wish"]')).to_have_attribute('aria-pressed', 'true')
+    expect(sheet.locator('[data-scope-apply]')).to_contain_text('确定范围（2）')
+    assert_usable(page, '#sheet.open')
+    expect(page.locator('#toast')).to_have_css('opacity', '0')
+    page.wait_for_timeout(150)
+    page.screenshot(path=str(OUT / f'task-menu-{width}.png'), animations='disabled')
+    sheet.locator('[data-scope-apply]').click()
+    expect(sheet).to_have_count(0)
+    expect(chat.locator('[data-task-mode]')).to_contain_text('本次 · 账单、心愿')
+
+    def check_multi_scoped_tools(payload):
+        tool_names = [t['function']['name'] for t in payload.get('tools', [])]
+        assert tool_names == ['query_ledger', 'query_life', 'ledger_trial', 'draft_action'], tool_names
+        life_tool = next(t['function'] for t in payload['tools'] if t['function']['name'] == 'query_life')
+        assert life_tool['parameters']['properties']['sources']['items']['enum'] == ['wish', 'ledger']
+        return {'content': '已仅在账单和心愿范围内核对完毕。'}
+
+    push_script([check_multi_scoped_tools])
+    send('按限定范围帮我看一下')
+    expect(chat.locator('.life-chat-bubble.assistant').last).to_contain_text('仅在账单和心愿范围内')
 
     # 9. 未核验原生工具模型在 AI 设置与聊天页均显示可见提示，且设置页复选框同行对齐
     chat.locator('[data-chat-settings]').click()

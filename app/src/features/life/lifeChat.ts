@@ -3,7 +3,7 @@ import {turnScope,scopes} from '../../core/agentTurn';
 import {taskEvidence} from './lifeChatSession';
 import {getGrantedLiteSources,resetLiteSession,revokeLiteSessionConsent} from '../../core/agentLite/runLiteTask';
 import {nativeToolEndpoint,restoreToolMode} from '../../core/aiChatOptions';
-import {AI_PROVIDERS,matchProviderId} from '../../core/aiModels';
+import {formatModelDestination} from '../../core/aiModels';
 import {receipt,referredLife,recheckHistory} from './taskHistory';
 import {browseCatalog,reviewTask,chooseOrigin,showDirections} from './taskPanel';
 import { openAssistantAction } from './assistantAction';
@@ -329,7 +329,7 @@ function renderChat(host: HTMLElement, launch: Launch): void {
     paintLiteConsent();
     showToast('已撤回本会话资料授权');
   };
-  let address='',addressTitle='',requestVersion=0,liteFallbackHint='';
+  let address='',addressTitle='',requestVersion=0,liteFallbackHint='',liteActive=false;
   function paintRecipient(){
     const local=['local','trial','lookup'].includes(mode?.scope??'')||localOnly(input.value)||navigator.onLine===false;
     const text=local?'仅在本机处理':liteFallbackHint?address+' · 未核验原生工具（暂走旧模式）':address;
@@ -349,15 +349,15 @@ function renderChat(host: HTMLElement, launch: Launch): void {
     address='';
     addressTitle='';
     liteFallbackHint='';
+    liteActive=false;
     if(dest){
       await restoreToolMode(dest);
       if(disposed||version!==requestVersion)return;
       try{
         const hostName=new URL(dest.baseUrl).host;
-        const pid=matchProviderId(dest.baseUrl);
-        const providerName=AI_PROVIDERS.find(p=>p.id===pid)?.name??'自定义';
-        address=`${providerName} · ${dest.model}`;
+        address=formatModelDestination(dest);
         addressTitle=`${address}（${hostName}）`;
+        liteActive=!!(liteEnabled && nativeToolEndpoint(dest.baseUrl,dest.model));
       }catch{
         address='请检查 AI 接口地址';
         addressTitle=address;
@@ -391,7 +391,7 @@ function renderChat(host: HTMLElement, launch: Launch): void {
   host.querySelector<HTMLButtonElement>('[data-chat-task]')!.onclick=async()=>{
     if(sending||voiceOpen||disposed||keepsake)return;
     try{
-      const choice=await taskMenu(panelController.signal,!!mode);
+      const choice=await taskMenu(panelController.signal,{hasMode:!!mode,selectedSources:mode?.sources,includePlans:liteActive});
       if(!choice||disposed||sending)return;
       if(choice==='catalog'){await browseCatalog(panelController.signal);return;}
       if(choice==='settings')return await openExtensions();
@@ -1001,18 +1001,20 @@ function renderChat(host: HTMLElement, launch: Launch): void {
       voiceLayouts.cancel();
       const question = draft.messages[messageIndex].content;
       const useAgent=scope==='agent'&&!reference&&!photos.length;
-      const memoryGrant=useAgent&&!forced&&expectedDestination&&pickedMemory&&recallTopic(question)
+      const sourcesRestricted=!!forced?.sources?.length;
+      const allowMemory=!sourcesRestricted||forced!.sources!.includes('memory');
+      const memoryGrant=useAgent&&(!forced||(sourcesRestricted&&allowMemory))&&expectedDestination&&pickedMemory&&recallTopic(question)
         ? grantMemoryTurn(pickedMemory,question,expectedDestination) : undefined;
       if(useAgent)taskStop=new AbortController();
       const task = startChatReply(draft, messageIndex, regenerate, {
-        agent:useAgent?{auto:!forced,skillId:forced?.id,today,stopSignal:taskStop?.signal,
+        agent:useAgent?{auto:!forced||sourcesRestricted,skillId:forced?.id,allowedSources:forced?.sources,today,stopSignal:taskStop?.signal,
           origin:chooseOrigin,confirm:async(info,s)=>{
             if(disposed||!isCurrentSession())return false;
             const value=await reviewTask(info,s);
             if(disposed||!isCurrentSession())return false;
             return value;
           }}:undefined,
-        captureAt, memoryGrant, skipRecall:skipRecall||!!forced,
+        captureAt, memoryGrant, skipRecall:skipRecall||(!!forced&&!sourcesRestricted)||!allowMemory,
         photos: ledger ? [] : photos, ledgerGrant: ledger ? ledger.ledgerGrant : undefined,
         expectedDestination, localLookup, queryGrant, lifeGrant, ledgerAnalysis: !!ledger || localLookup || !!queryGrant || !!lifeGrant, ledgerReview: ledger ? ledger.review : undefined,
       });

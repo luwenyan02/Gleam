@@ -24,6 +24,7 @@ def refine(page, width):
     page.locator('#life-chat-input').fill(recipe)
     page.locator('[data-chat-task]').click()
     sheet = page.locator('#sheet.open')
+    sheet.locator('[data-task-more] > summary').click()
     sheet.locator('[data-task-draft]').click()
     refine_button = sheet.locator('[data-ext-refine]')
     expect(refine_button).to_have_text('帮我提炼')
@@ -214,6 +215,7 @@ def run(page, width):
         # 从对话起草的技能保留原输入，保存后可以直接指定本次使用。
         count = len(requests)
         page.locator('[data-chat-task]').click()
+        sheet.locator('[data-task-more] > summary').click()
         sheet.locator('[data-task-draft]').click()
         expect(sheet.locator('#ext-instructions')).to_have_value('虚构的聊天草稿')
         sheet.locator('#ext-name').fill('下周的船期')
@@ -223,6 +225,7 @@ def run(page, width):
         expect(page.locator('#life-chat-input')).to_have_value('虚构的聊天草稿')
         page.locator('[data-chat-task]').click()
         expect(sheet.locator('[data-task-select]')).to_contain_text('下周的船期')
+        sheet.locator('[data-task-more] > summary').click()
         sheet.locator('[data-task-settings]').click()
         hub.locator('[data-tab="services"]').click()
         hub.locator('[data-ext-new]').click()

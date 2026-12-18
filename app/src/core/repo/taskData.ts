@@ -1,18 +1,26 @@
-import {evidencePreview,evidenceLimitMessage} from '../ledgerEvidence';
+import {evidencePreview,evidenceLimitMessage,clueText} from '../ledgerEvidence';
 import {db} from '../db';
 import {assertMcpArgs} from '../mcpSchema';
 import {parseQueries,taskQueryTool,QueryPlanError,type LedgerRequest} from '../ledgerPlan';
 import {recordTool,parseRecordPlan} from '../recordPlan';
 import {lifeTool,parseLifePlan} from '../lifeSearchPlan';
+import type {Entry} from '../types';
 import type {Destination} from './readPlanner';
 import {readTaskLedger, type QueryReview} from './ledgerPlanner';
 import {readTaskLife,type LifeReview} from './lifePlanner';
 import {executeQueries} from './ledgerExecutor';
 import {trialFor} from './ledgerRecheck';
-import {isLifeResultCurrent,taskLifeProjection,type LifeSource} from './lifeEvidence';
+import {isLifeResultCurrent,taskLifeProjection,type LifeResult,type LifeSource} from './lifeEvidence';
+import {listWishes} from './wishRepo';
 
 const sources:LifeSource[]=['diary','wish','memory','ledger'];
-export const taskSchemas=[taskQueryTool,recordTool,lifeTool(sources),{type:'function',function:{
+export function taskLifeTool(allowedSources:readonly LifeSource[]=sources,allowLinked=true){
+  const base=lifeTool([...allowedSources],allowLinked);
+  return {...base,function:{...base.function,
+    description:'检索本机生活记录和关联证据（只读）。查看心愿或日记已明确关联的账单时，设 mode="linked"、from="all"（除非用户限定账单日期）且 sources 同时包含 "wish"/"diary" 与 "ledger"；未包含 ledger 时 related 为空不代表无关联账单。',
+  }};
+}
+export const taskSchemas=[taskQueryTool,recordTool,taskLifeTool(sources),{type:'function',function:{
   name:'query_habits',description:'按打卡天数列出习惯，未指定主题时 terms 填空数组。',
   parameters:{type:'object',required:['from','to','terms'],additionalProperties:false,properties:{
     from:{type:'string',description:'YYYY-MM-DD 或 all'},to:{type:'string',description:'截止日 YYYY-MM-DD'},
@@ -76,7 +84,9 @@ function ledgerInput(input:Record<string,unknown>){
 
 // 预检、范围比较和实际读取共用解析，避免过滤泛指词后把主题检索变成全量浏览。
 function lifePlan(args:Record<string,unknown>,today:string){
-  const normalized=args.from==='all'&&Array.isArray(args.terms)&&!args.terms.length?{...args,mode:args.mode??'browse'}:args;
+  const normalized=args.from==='all'&&Array.isArray(args.terms)&&!args.terms.length
+    ?{...args,mode:args.mode??(Array.isArray(args.sources)&&args.sources.includes('ledger')?'linked':'browse')}
+    :args;
   return parseLifePlan(JSON.stringify(normalized),{today,question:'',context:[],sources},sources);
 }
 
@@ -110,9 +120,94 @@ export function widensLifeSearch(args:Record<string,unknown>,today:string,record
       !plan.terms.some(old=>normalize(term).includes(normalize(old))))))return true;
     if(plan.exclude?.some(old=>!next.exclude?.some(term=>normalize(old).includes(normalize(term)))))return true;
     return plan.from!=='all'&&(next.from==='all'||next.from<plan.from)||next.to>plan.to||
-      next.mode!==plan.mode&&!!next.mode&&next.sources.includes('diary')||
-      next.sources.includes('ledger')&&!plan.sources.includes('ledger');
+      next.mode!==plan.mode&&!!next.mode&&next.mode!=='linked'&&next.sources.includes('diary')||
+      next.sources.includes('ledger')&&!plan.sources.includes('ledger')&&next.mode!=='linked';
   });
+}
+
+export async function enrichLifeTaskPayload(result:LifeResult,basePayload:Record<string,unknown>){
+  const baseItems=Array.isArray(basePayload.items)?(basePayload.items as Array<Record<string,unknown>>):[];
+  let enrichedItems=baseItems;
+  let linkedTotals:{expenseFen?:number;incomeFen?:number;transferFen?:number;loanFen?:number}|undefined;
+  let linkedBillsNote:string|undefined;
+
+  if(!result.plan.sources.includes('ledger')){
+    const hasWish=baseItems.some(item=>item.source==='wish');
+    const hasDiary=baseItems.some(item=>item.source==='diary');
+    let anyLinkedRef=false;
+    if(hasWish){
+      const wishById=new Map((await listWishes()).map(w=>[w.id,w]));
+      enrichedItems=baseItems.map(item=>{
+        if(item.source!=='wish'||typeof item.ref!=='number')return item;
+        const row=result.rows[item.ref-1];
+        if(!row||row.source!=='wish')return item;
+        const wish=wishById.get(String(row.id));
+        const refs=row.visitId?wish?.visits.find(v=>v.id===row.visitId)?.bills:wish?.bills;
+        if(refs?.length){
+          anyLinkedRef=true;
+          return {...item,linkedBillCount:refs.length};
+        }
+        return item;
+      });
+    }
+    if(hasWish||hasDiary){
+      linkedBillsNote=anyLinkedRef
+        ?'本次未包含 ledger 来源，仅标注心愿自身记录的关联账单引用数（linkedBillCount），未展开账单明细；查看关联账单详情与金额请调用 query_life(mode="linked", from="all", sources=["wish","ledger"])。'
+        :'本次未包含 ledger 来源，尚未核对关联账单；如用户询问关联账单，请调用 query_life(mode="linked", from="all", sources=["wish"或"diary","ledger"])，切勿在未查 ledger 时断言无关联账单。';
+    }
+  }else{
+    const ledgerIds=baseItems
+      .filter(item=>item.source==='ledger'&&typeof item.ref==='number')
+      .map(item=>Number(result.rows[(item.ref as number)-1]?.id))
+      .filter(id=>Number.isSafeInteger(id)&&id>0);
+    if(ledgerIds.length){
+      const [entries,accounts]=await db.transaction('r',[db.entries,db.accounts],()=>
+        Promise.all([db.entries.bulkGet(ledgerIds),db.accounts.toArray()]));
+      const entryById=new Map(entries.filter((e):e is Entry=>!!e).map(e=>[e.id,e]));
+      const accountNames=accounts.map(a=>a.name);
+      enrichedItems=baseItems.map(item=>{
+        if(item.source!=='ledger'||typeof item.ref!=='number')return item;
+        const row=result.rows[item.ref-1];
+        if(!row||row.source!=='ledger')return item;
+        const raw=entryById.get(Number(row.id));
+        const safeNote=raw?.note?clueText(raw.note,accountNames):undefined;
+        return {
+          ...item,
+          ...(safeNote?{note:safeNote}:{}),
+          ...(row.netFen!==undefined&&row.netFen!==item.amountFen?{netFen:row.netFen}:{}),
+        };
+      });
+    }
+    if(result.totals){
+      const {expense,income,transfers,loans}=result.totals;
+      const totalsObj={
+        ...(expense!=null?{expenseFen:expense}:{}),
+        ...(income!=null?{incomeFen:income}:{}),
+        ...(transfers?{transferFen:transfers}:{}),
+        ...(loans?{loanFen:loans}:{}),
+      };
+      if(Object.keys(totalsObj).length)linkedTotals=totalsObj;
+    }
+    if(result.plan.mode==='linked'&&result.plan.from!=='all'&&baseItems.some(item=>item.source==='wish')){
+      const wishById=new Map((await listWishes()).map(w=>[w.id,w]));
+      const truncated=baseItems.some(item=>{
+        if(item.source!=='wish'||typeof item.ref!=='number')return false;
+        const row=result.rows[item.ref-1];
+        if(!row||row.source!=='wish')return false;
+        const wish=wishById.get(String(row.id));
+        const refs=row.visitId?wish?.visits.find(v=>v.id===row.visitId)?.bills:wish?.bills;
+        return !!refs?.length&&refs.length>row.related.length;
+      });
+      if(truncated)linkedBillsNote='所选日期范围之外还有关联账单未纳入，如需全部关联账单请将 from 设为 "all"。';
+    }
+  }
+
+  return {
+    ...basePayload,
+    items:enrichedItems,
+    ...(linkedTotals?{linkedTotals}:{}),
+    ...(linkedBillsNote?{linkedBillsNote}:{}),
+  };
 }
 
 export async function readTaskData(name:string,input:object,q:LedgerRequest,destination:Destination,signal:AbortSignal):Promise<TaskData>{

@@ -149,7 +149,7 @@ export function getActiveChatReply(key: string): ChatReply | undefined { return 
 /** 仅在本次素材/目的地已获确认后启动。持有请求的是会话，而非聊天页面。 */
 export function startChatReply(
   draft: LifeDraft, messageIndex: number, regenerate: boolean,
-  options: {agent?:Pick<AgentOptions,'auto'|'today'|'origin'|'confirm'|'stopSignal'|'skillId'>} & Pick<LifeAiInput, 'photos' | 'localLookup' | 'lifeGrant' | 'queryGrant' | 'ledgerGrant' | 'memoryGrant' | 'expectedDestination'> & { captureAt?: number; skipRecall?: boolean; ledgerAnalysis?: boolean; ledgerReview?: LifeLedgerReview },
+  options: {agent?:Pick<AgentOptions,'auto'|'today'|'origin'|'confirm'|'stopSignal'|'skillId'|'allowedSources'>} & Pick<LifeAiInput, 'photos' | 'localLookup' | 'lifeGrant' | 'queryGrant' | 'ledgerGrant' | 'memoryGrant' | 'expectedDestination'> & { captureAt?: number; skipRecall?: boolean; ledgerAnalysis?: boolean; ledgerReview?: LifeLedgerReview },
 ): ChatReply {
   const running = active.get(draft.key);
   if (running) return running;
@@ -196,7 +196,8 @@ export function startChatReply(
       const capture = !regenerate && options.captureAt != null && !options.ledgerAnalysis
         && !options.ledgerGrant && !options.queryGrant && !options.lifeGrant && !options.localLookup && !draft.aiExcluded && !draft.messages[messageIndex].ledgerAnalysis;
       const directQuery = draft.messages[messageIndex].agent?.scope==='search';
-      const memoryGrant = options.memoryGrant ?? (capture && !directQuery && (!options.agent||options.agent.auto) && !options.skipRecall && options.expectedDestination && !options.photos?.length
+      const memoryAllowed = !options.agent?.allowedSources?.length || options.agent.allowedSources.includes('memory');
+      const memoryGrant = options.memoryGrant ?? (capture && memoryAllowed && !directQuery && (!options.agent||options.agent.auto) && !options.skipRecall && options.expectedDestination && !options.photos?.length
         ? await automaticMemoryTurn(question, options.expectedDestination, draft.messages.slice(0,messageIndex)).catch(() => undefined) : undefined);
       const input: LifeAiInput = {
         memoryGrant,

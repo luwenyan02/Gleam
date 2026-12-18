@@ -458,4 +458,56 @@ describe('agent-lite runLiteTask runner', () => {
     expect(sent3).toContain('stale');
     expect(getGrantedLiteSources('s1', destination)).toEqual([]);
   });
+
+  it('授权弹窗使用「平台 · 模型」格式，且 allowedSources 严格限定工具范围与读取授权', async () => {
+    const dashDest = { baseUrl: 'https://dashscope.aliyuncs.com/compatible-mode/v1', model: 'qwen4-max' };
+    await setSetting('ai.baseUrl', dashDest.baseUrl);
+    await setSetting('ai.model', dashDest.model);
+    setNativeTools(dashDest, true);
+    await setSetting('life.wishes', [
+      {
+        id: '00000000-0000-4000-8000-000000000301',
+        title: '学习紫砂壶修复',
+        category: '追剧',
+        who: '',
+        note: '',
+        createdAt: at(10),
+        updatedAt: at(10),
+        planned: true,
+        archived: false,
+        bills: [],
+        visits: [],
+      },
+    ]);
+
+    const seenTargets: string[] = [];
+    const confirm = vi.fn(async (info: { target: string }) => {
+      seenTargets.push(info.target);
+      return 'yes' as const;
+    });
+    const req = vi
+      .fn()
+      .mockResolvedValueOnce({
+        tool_calls: [tc('s1', 'query_life', { from: 'all', to: '2026-12-18', terms: [], mode: 'browse', sources: ['wish'] })],
+      })
+      .mockResolvedValueOnce({ content: '仅有 1 项心愿：学习紫砂壶修复。' });
+
+    const ans = await runLiteTask({
+      sessionKey: 'scoped-session',
+      turnCursor: 0,
+      question: '只看我的心愿和账单',
+      today: '2026-12-18',
+      destination: dashDest,
+      allowedSources: ['wish', 'ledger'],
+      signal: new AbortController().signal,
+      confirm,
+      check: async () => {},
+      requestFn: req,
+    });
+
+    expect(ans.reply).toContain('学习紫砂壶修复');
+    expect(seenTargets).toEqual(['阿里百炼 · qwen4-max']);
+    const sentTools = (req.mock.calls[0][1].tools as Array<{ function: { name: string } }>).map((t) => t.function.name);
+    expect(sentTools).toEqual(['query_ledger', 'query_life', 'ledger_trial', 'draft_action']);
+  });
 });

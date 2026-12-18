@@ -3,6 +3,10 @@
 
 def choose_scope(page, scope):
     page.locator('#sp-life-chat [data-chat-task]').click()
+    more = page.locator('#sheet.open [data-task-more]')
+    more.wait_for()
+    if more.get_attribute('open') is None:
+        more.locator('> summary').click()
     page.locator(f'#sheet.open [data-agent-scope="{scope}"]').click()
     page.locator('#sheet.open').wait_for(state='hidden')
 

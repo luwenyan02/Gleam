@@ -1,4 +1,5 @@
 import type { SkillDraft } from '../../core/extensionAssets';
+import { formatModelDestination } from '../../core/aiModels';
 import { getActiveAiConfig } from '../../core/repo/aiProviderRepo';
 import { requestAiChat } from '../../core/repo/aiRepo';
 import { guard, type Destination } from '../../core/repo/readPlanner';
@@ -73,7 +74,7 @@ export function mountRefinement(
       const chat = document.querySelector('#sp-life-chat');
       // reviewTask 复用全局抽屉并结束编辑器；仅在核对结束后重建同一份草稿。
       const allow = await reviewTask({
-        title: '提炼这份技能草稿？', target: destination.model + ' · ' + destination.baseUrl, content,
+        title: '提炼这份技能草稿？', target: formatModelDestination(destination), content,
         description: '只把以下草稿文字交给模型整理。参考资料、工具配置和其他记录留在本机。结果可修改，保存后才生效。',
         accept: '同意并提炼', decline: '返回编辑',
       }, new AbortController().signal);

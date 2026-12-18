@@ -67,7 +67,7 @@ def run(page, width):
     expect(test).to_be_hidden()
     summary.click()
     expect(block).to_contain_text(MODEL)
-    expect(block).to_contain_text(BASE + '/chat/completions')
+    expect(block.locator('[data-probe-endpoint]')).to_have_attribute('data-probe-endpoint', BASE + '/chat/completions')
     expect(block).to_contain_text('当前标签页')
     assert not requests
     page.locator('[data-act="ai-test"]').click()

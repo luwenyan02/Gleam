@@ -1,10 +1,11 @@
+import { formatModelDestination } from '../aiModels';
+import type { LiteSource } from '../agentLite/loop';
 import type { LiteTrialSnapshot } from '../agentLite/tools';
 import {createTrace,type TraceEvent} from '../agentTrace';
 import {deliverGoals,deliverAvailableGoals} from './agentDelivery';
 import {completeState,requestIdentity,pendingConditions,type TaskState} from './agentState';
 import {parseActionProposal,proposalSchema,type ActionProposal} from '../actionProposal';
 import type {ExtensionAssets,SkillBinding} from '../extensionAssets';
-import {lifeTool} from '../lifeSearchPlan';
 import type {LifeSource} from './lifeEvidence';
 import {QueryPlanError} from '../ledgerPlan';
 import {assertModelSend,oneUsePermit,searchBlocked} from '../outbound';
@@ -19,7 +20,7 @@ import {AiConfigError,requestAiChat} from './aiRepo';
 import {agentTransport} from './agentTransport';
 import {getExtensions} from './extensionRepo';
 import {guard,type Destination} from './readPlanner';
-import {readTaskData,widensLifeSearch,validateTaskArgs,taskSchemas,type TaskData} from './taskData';
+import {readTaskData,widensLifeSearch,validateTaskArgs,taskSchemas,taskLifeTool,enrichLifeTaskPayload,type TaskData} from './taskData';
 import {restoreToolMode} from '../aiChatOptions';
 import {discover,discoverSchema,exampleValuesSchema,localExample,type Capability} from '../agentCatalog';
 import {loadCatalog,datedResources,resources,definition,skillSection,visibleTools,toolEntries} from './agentRegistry';
@@ -40,7 +41,7 @@ export interface AgentOptions {
   /** 普通发送只覆盖当前问题和正常续聊。指定技能/手选综合任务另核对范围。 */
   auto?:boolean; history?:PriorTurn[]; memory?:string; onDelta?:(value:string)=>void;
   manualMemory?:boolean;
-  stopSignal?:AbortSignal; skillId?:string; previous?:string; verifyPrevious?:()=>Promise<void>;
+  stopSignal?:AbortSignal; skillId?:string; allowedSources?:readonly LiteSource[]; previous?:string; verifyPrevious?:()=>Promise<void>;
   check:()=>Promise<void>; onStep?:(step:string)=>void;
   confirm:(info:ReviewRequest,signal:AbortSignal)=>Promise<'yes'|'no'|false>;
   origin:(signal:AbortSignal)=>Promise<Origin|false>;
@@ -137,7 +138,7 @@ export async function runPersonalTask(opts:AgentOptions):Promise<TaskAnswer> {
   const privateCopy=(args:unknown)=>copiesPrivateText(args,opts.memory,[...result.records,...result.cited??[]])
     ||past.disclosed?.some(label=>copiesPrivateText(args,label,[]));
   const blockedCopy='查询条件含私人原文，已阻止发送。请另行指定公开条件';
-  const target=destination.model+' · '+destination.baseUrl;
+  const target=formatModelDestination(destination);
   const snapshot=JSON.stringify(assets);
   const index=objectIndex(result,approved,snapshot);
   let verifyHistory=()=>{};
@@ -193,9 +194,13 @@ export async function runPersonalTask(opts:AgentOptions):Promise<TaskAnswer> {
     skills:catalog.filter(c=>c.skill&&c.enabled&&(!skill||c.skill===skill)).slice(0,8)
       .map(c=>({id:c.id,name:c.name,description:c.description.slice(0,250)}))};
   const candidatesForSkill=new Set(details?.skills.map(c=>c.id));
+  const lockedSources=opts.allowedSources?.length
+    ?new Set<string>(opts.allowedSources.filter(id=>resources.some(([r])=>r===id)))
+    :undefined;
   let readAuthorized=false;
-  let scope:Set<string>|undefined;
-  const sourceField={type:'array',items:{type:'string',enum:resources.map(([id])=>id)},minItems:1,maxItems:resources.length,uniqueItems:true,
+  let scope:Set<string>|undefined=lockedSources?new Set(lockedSources):undefined;
+  const allowedResourceIds=lockedSources?[...lockedSources]:resources.map(([id])=>id);
+  const sourceField={type:'array',items:{type:'string',enum:allowedResourceIds},minItems:allowedResourceIds.length?1:0,maxItems:Math.max(1,allowedResourceIds.length),uniqueItems:true,
     description:'一次选全所有步骤需要的私人来源，含先后依赖。ledger 账单，habits 打卡，diary 日记，wish 心愿，memory 个人记忆。只能选择实际需要的来源，遗漏的独立来源必须另行核准。'};
   const canQuery=()=>!auto||plan.remaining!==0;
   if(details){
@@ -227,6 +232,15 @@ export async function runPersonalTask(opts:AgentOptions):Promise<TaskAnswer> {
     result.steps.push('已查 · '+record.label);
     result.sources.push({label:record.label,text:record.local});
     fields.project(record,availableExternal());
+    const lifeResult=record.life?.result;
+    if(
+      lifeResult &&
+      isObject(record.payload) &&
+      !JSON.stringify(record.payload).includes('@quantity') &&
+      (lifeResult.plan.mode==='linked' || !lifeResult.rows.some(r=>r.source==='diary'))
+    ){
+      record.payload=await enrichLifeTaskPayload(lifeResult,record.payload);
+    }
     // 原件与获准投影分别校验。范围、字段代号和本机次序仅在这个展示版本内有效。
     const projection=()=>JSON.stringify([record.label,record.local,record.period,record.subjects,record.sourceIds,record.payload]);
     const version=projection(),verifyOriginal=record.verify;
@@ -263,6 +277,8 @@ export async function runPersonalTask(opts:AgentOptions):Promise<TaskAnswer> {
     args.sources.length>0&&args.sources.every(id=>scope!.has(id)&&!datedResources.has(id));
   const locals:TaskTool[]=taskSchemas.map(schema=>({schema,label:'核对本机查询',
     validate(args,batched){
+      if(lockedSources&&readSources(schema.function.name,args).some(id=>!lockedSources.has(id)))
+        throw new AgentError('forbidden','查询超出了本次指定的资料范围');
       if(scope&&schema.function.name==='query_life'){
         if(!Array.isArray(args.sources)||!args.sources.length||args.sources.some(source=>typeof source!=='string'||!scope!.has(source))
           ||args.mode==='linked'&&!scope.has('ledger'))
@@ -501,6 +517,8 @@ export async function runPersonalTask(opts:AgentOptions):Promise<TaskAnswer> {
     if(!Array.isArray(value))return true;
     if(!recordsAllowed||declined.size&&scope?.size===0)
       throw new AgentError('forbidden','本轮已停止补充私人来源');
+    if(lockedSources&&value.some(id=>typeof id!=='string'||!lockedSources.has(id)))
+      throw new AgentError('forbidden','查询超出了本次指定的资料范围');
     if(!scope){scope=new Set(value);return true;}
     const extra=resources.filter(([id])=>value.includes(id)&&!scope!.has(id));
     if(!extra.length)return true;
@@ -640,12 +658,12 @@ export async function runPersonalTask(opts:AgentOptions):Promise<TaskAnswer> {
         case 'query_ledger':if(selected.has('ledger'))tools.push(t);break;
         case 'query_habits':if(selected.has('habits'))tools.push(t);break;
         case 'query_records':if(['ledger','diary','habits'].every(id=>selected.has(id)))tools.push(t);break;
-        case 'query_life':if(life.some(id=>id!=='ledger'))tools.push({...t,schema:lifeTool(life,selected.has('ledger'))});break;
+        case 'query_life':if(life.some(id=>id!=='ledger'))tools.push({...t,schema:taskLifeTool(life,selected.has('ledger'))});break;
       }
     }
     return tools;
   };
-  let recordsOpen=!auto;
+  let recordsOpen=!auto||!!lockedSources;
   const openRecords:TaskTool={changesScope:true,label:'查看个人资料检索方式',exclusive:true,
     schema:{type:'function',function:{name:'open_records',
       description:'限用户明确要求读取本人账本、打卡或本人保存的内容时。一次列全 goals 和 sources，混合查询可在 discover 的 plan 中指定来源。',
@@ -762,7 +780,7 @@ export async function runPersonalTask(opts:AgentOptions):Promise<TaskAnswer> {
       }
     };
   }
-  const canAddSource=()=>recordsAllowed&&(!hasRecords()||!!scope&&scope.size<resources.length&&(!declined.size||scope.size>0));
+  const canAddSource=()=>recordsAllowed&&!lockedSources&&(!hasRecords()||!!scope&&scope.size<resources.length&&(!declined.size||scope.size>0));
   const loadable=()=>!skill&&candidatesForSkill.size?[skillTool()]:[];
   const available=()=>matches?[...(matches.length?[pick(matches)]:[]),...loadable(),browse,clarify]:[
     ...historyTools.filter(t=>past.canRecall||t.schema.function.name!=='recall_previous'),browse,

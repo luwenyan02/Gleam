@@ -91,6 +91,14 @@ export function matchProviderId(baseUrl: string): string {
   return AI_PROVIDERS.find(p => url === p.baseUrl.toLowerCase() || url.startsWith(`${p.baseUrl.toLowerCase()}/`))?.id ?? 'custom';
 }
 
+/** 将模型目的地格式化为「平台名称 · 模型名称」，自定义地址回退为「自定义 · 模型名称」。 */
+export function formatModelDestination(dest: { baseUrl: string; model: string }): string {
+  const pid = matchProviderId(dest.baseUrl);
+  const providerName = AI_PROVIDERS.find(p => p.id === pid)?.name ?? '自定义';
+  const model = dest.model.trim();
+  return model ? `${providerName} · ${model}` : providerName;
+}
+
 export function recentModels(providerId: string, today = new Date()): AiModelPreset[] {
   const to = new Date(today.getFullYear(), today.getMonth(), today.getDate());
   const from = new Date(to.getFullYear(), to.getMonth() - 3, 1);
