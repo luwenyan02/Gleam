@@ -2,6 +2,7 @@
 import json
 from datetime import datetime, timezone
 from pathlib import Path
+from compat_model import action, dictionary, use_compatible
 from urllib.parse import urlsplit
 
 from playwright.sync_api import expect, sync_playwright
@@ -25,6 +26,7 @@ def run(browser, width):
     ctx = browser.new_context(viewport={'width': width, 'height': 780}, color_scheme=theme,
                               timezone_id='Asia/Shanghai', service_workers='block', reduced_motion='reduce',
                               has_touch=width < 500, is_mobile=width < 500)
+    use_compatible(ctx)
     page = ctx.new_page()
     page.clock.set_fixed_time(datetime(2026, 12, 16, 6, tzinfo=timezone.utc))
     page.set_default_timeout(6000)
@@ -44,9 +46,8 @@ def run(browser, width):
             name, args = [('open_records', {'sources': ['diary']}),
                           ('query_life', {'sources': ['diary'], 'from': '2026-12-01', 'to': '2026-12-15',
                                           'terms': ['荷花']})][len(calls) - 1]
-            msg = {'tool_calls': [{'id': name, 'type': 'function', 'function': {
-                'name': name, 'arguments': json.dumps(args)}}]}
-            reason = 'tool_calls'
+            assert any(d['代号'] == name for d in dictionary(payload))
+            msg, reason = action(name, args), 'stop'
         elif len(calls) == 3:
             return route.fulfill(status=503, json={'error': 'private_failure'})
         else:
@@ -124,7 +125,7 @@ def run(browser, width):
         yes.click()
         expect(bubble).to_contain_text(LEAD)
         expect(retry).to_have_count(0)
-        assert len(calls) == 4 and not calls[-1].get('tools')
+        assert len(calls) == 4 and not dictionary(calls[-1])
         assert [m['content'] for m in calls[-1]['messages'] if m['role']=='user'] == [approved]
         capture('summary', LEAD)
         assert ('已参考记忆' in bubble.locator('.chat-speaker').inner_text()) == picked

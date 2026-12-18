@@ -1,6 +1,6 @@
 import {restoreToolMode} from '../aiChatOptions';
 import {assertModelSend} from '../outbound';
-import { requestAiChat, requestToolTurn } from './aiRepo';
+import { requestAiChat, requestToolTurn, ToolSupportError } from './aiRepo';
 import { allowsLedgerTools } from './ledgerAgent';
 import { getSetting } from './settingsRepo';
 import { QueryPlanError } from '../ledgerPlan';
@@ -29,23 +29,27 @@ export async function requestPlans<T>(options:{
   const read=(raw:string)=>/^\s*\{\s*"clarify"\s*:\s*true\s*\}\s*$/.test(raw)?[]:parse(raw);
   await restoreToolMode(destination);
   if(allowsLedgerTools(destination)){
-    const reply=await requestToolTurn(destination,{signal,check:()=>guard(destination,signal,check),tools:[tool],
-      messages:[{role:'system',content:prompt},user]}) as {tool_calls?:unknown;content?:unknown};
-    if(reply.tool_calls!=null && !(Array.isArray(reply.tool_calls) && !reply.tool_calls.length)){
-      if(!Array.isArray(reply.tool_calls)||reply.tool_calls.length>maxPlans) throw new QueryPlanError();
-      const ids=new Set<string>();
-      const plans=reply.tool_calls.flatMap(call=>{
-        if(call?.type!=='function'||call.function?.name!==tool.function.name || typeof call.id!=='string'
-          || !/^[a-zA-Z0-9_.:-]{1,128}$/.test(call.id) || ids.has(call.id)) throw new QueryPlanError();
-        ids.add(call.id);
-        return parse(call.function.arguments);
-      });
-      if(plans.length>maxPlans) throw new QueryPlanError();
-      return plans;
+    try {
+      const reply=await requestToolTurn(destination,{signal,check:()=>guard(destination,signal,check),tools:[tool],
+        messages:[{role:'system',content:prompt},user]}) as {tool_calls?:unknown;content?:unknown};
+      if(reply.tool_calls!=null && !(Array.isArray(reply.tool_calls) && !reply.tool_calls.length)){
+        if(!Array.isArray(reply.tool_calls)||reply.tool_calls.length>maxPlans) throw new QueryPlanError();
+        const ids=new Set<string>();
+        const plans=reply.tool_calls.flatMap(call=>{
+          if(call?.type!=='function'||call.function?.name!==tool.function.name || typeof call.id!=='string'
+            || !/^[a-zA-Z0-9_.:-]{1,128}$/.test(call.id) || ids.has(call.id)) throw new QueryPlanError();
+          ids.add(call.id);
+          return parse(call.function.arguments);
+        });
+        if(plans.length>maxPlans) throw new QueryPlanError();
+        return plans;
+      }
+      // 只读取当前响应中的完整计划，格式错误时不重发。
+      if(typeof reply.content==='string' && /^\s*(?:[\[{]|```)/.test(reply.content))return read(reply.content);
+      return [];
+    } catch (error) {
+      if (!(error instanceof ToolSupportError && error.unsupported)) throw error;
     }
-    // 只有当前响应本身包含完整计划时才读取。协议失败不触发第二次请求。
-    if(typeof reply.content==='string' && /^\s*(?:[\[{]|```)/.test(reply.content))return read(reply.content);
-    return [];
   }
   const raw=await requestAiChat({privateContent:true,beforeSend:()=>guard(destination,signal,check),expectedDestination:destination,signal,messages:[
     {role:'system',content:prompt+'\n只输出符合以下 JSON Schema 的一个 JSON 对象。\n'+JSON.stringify(tool.function.parameters)},user,

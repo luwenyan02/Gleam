@@ -56,10 +56,14 @@ def run(page, width):
     page.locator('[data-act="ai-test"]').click()
     expect(page.locator('#toast')).to_contain_text('已保存此平台配置')
     expect(page.locator('#ai-provider')).to_be_enabled()
-    assert requests[-1] == ('https://fixture-bailian.invalid/v1/chat/completions',
+    assert len(requests) == 2
+    assert requests[0] == ('https://fixture-bailian.invalid/v1/chat/completions',
                             {'model': 'fixture-bailian-model', 'temperature': 0,
                              'messages': [{'role': 'user', 'content': '只回复两个字符：OK'}]},
                             'Bearer fixture-bailian-private-key')
+    assert requests[1][0] == requests[0][0] and requests[1][2] == requests[0][2]
+    assert requests[1][1]['model'] == 'fixture-bailian-model'
+    assert requests[1][1]['tools'][0]['function']['name'] == 'gleam_probe'
     choose(page, 'openai', 'OpenAI')
     assert stored(page) is None
     expect(page.locator('#ai-model-pick')).not_to_have_text('fixture-bailian-model')

@@ -1,4 +1,4 @@
-"""agent-lite 浏览器全流程回归：试算排除/仅查看、错额提示、线性引用、多源拒签、aiExcluded 失效、重答截断、草稿撤销与未核验提示。"""
+"""agent-lite 浏览器全流程回归：试算排除/仅查看、错额提示、线性引用、多源拒签、aiExcluded 失效、重答截断、草稿撤销与自动选择工具与降级。"""
 import json
 import os
 from datetime import datetime, timezone
@@ -37,7 +37,7 @@ def seed_lite(page, theme='light'):
           const set = (key, value) => tx.objectStore('settings').put({ key, value, updatedAt: stamp });
           set('life.aiEnabled', true);
           set('life.autoRecall', true);
-          set('life.agentLite', true);
+          if (theme === 'dark') set('life.agentLite', false); // 旧设置不再影响聊天
           set('ai.baseUrl', 'https://dashscope.aliyuncs.com/compatible-mode/v1');
           set('ai.model', 'qwen4-max');
           set('life.wishes', [{
@@ -124,6 +124,8 @@ def run(browser, width):
         assert script, f'脚本响应耗尽，收到：{payload.get("messages", [])[-1:]}'
         handler = script.pop(0)
         msg = handler(payload) if callable(handler) else handler
+        if msg.get('unsupported'):
+            return route.fulfill(status=400, headers=headers, json={'error': {'code': 'unsupported_parameter', 'param': 'tools'}})
         reason = 'tool_calls' if 'tool_calls' in msg else 'stop'
         route.fulfill(headers=headers, json={'choices': [{'message': msg, 'finish_reason': reason}]})
 
@@ -240,8 +242,11 @@ def run(browser, width):
         {'tool_calls': [tc('h2', 'query_habits', {'from': '2026-11-01', 'to': '2026-11-30', 'terms': [], 'order': 'desc'})]},
         {'content': '再次读取后：共 2 项习惯。'},
     ])
+    prior = len(requests)
     send('再列一次打卡')
     approve_once('习惯打卡')
+    assert [m['role'] for m in requests[prior]['payload']['messages']] == ['system', 'user']
+    assert '手语练习' not in requests[prior]['raw']
     expect(chat.locator('.life-chat-bubble.assistant').last).to_contain_text('共 2 项习惯')
 
     # 5. 多源逐一拒绝：diary 同意、wish 拒绝 -> 整次不读 wish 且网络无心愿隐私
@@ -423,27 +428,38 @@ def run(browser, width):
     send('按限定范围帮我看一下')
     expect(chat.locator('.life-chat-bubble.assistant').last).to_contain_text('仅在账单和心愿范围内')
 
-    # 9. 未核验原生工具模型在 AI 设置与聊天页均显示可见提示，且设置页复选框同行对齐
+    # 9. 新模型无需手动核验。明确不支持工具时只重试一次，后续同模型沿用检测结果。
     chat.locator('[data-chat-settings]').click()
     ai = page.locator('#sp-ai-settings')
-    expect(ai.locator('#ai-agent-lite')).to_be_checked()
+    expect(ai.locator('[data-act=ai-test]')).to_be_visible()
+    expect(ai.locator('#ai-agent-lite,[data-act="ai-test-tools"],[data-act="ai-tools-off"]')).to_have_count(0)
     assert_usable(page, '#sp-ai-settings section[aria-label="AI 记账"]')
-    for cid in ('#ai-remember', '#ai-agent-lite'):
-        cb = ai.locator(cid).bounding_box()
-        lbl = ai.locator(f'label:has({cid}) span').bounding_box()
-        assert cb and lbl and abs((cb['y'] + cb['height'] / 2) - (lbl['y'] + lbl['height'] / 2)) <= 6, (cid, cb, lbl)
+    cb = ai.locator('#ai-remember').bounding_box()
+    lbl = ai.locator('label:has(#ai-remember) span').bounding_box()
+    assert cb and lbl and abs((cb['y'] + cb['height'] / 2) - (lbl['y'] + lbl['height'] / 2)) <= 6
     ai.locator('#ai-model-pick').click()
     page.locator('.picker-panel').get_by_text('自定义输入…').click()
     ai.locator('#ai-model').fill('unverified-custom-model')
     ai.locator('#ai-model').dispatch_event('change')
-    expect(ai.locator('#ai-agent-lite-note')).to_contain_text('尚未核验原生工具协议')
-    page.wait_for_timeout(150)
-    ai.locator('#ai-agent-lite-note').scroll_into_view_if_needed()
+    page.wait_for_timeout(250)
+    ai.locator('[data-act=ai-test]').scroll_into_view_if_needed()
     page.screenshot(path=str(OUT / f'ai-settings-{width}.png'), animations='disabled')
-    check_layout('settings-fallback-hint')
+    check_layout('settings')
     ai.locator('.sub-head [data-act="back"]').click()
-    expect(chat.locator('#life-chat-status')).to_contain_text('尚未核验原生工具协议')
-    check_layout('chat-fallback-hint')
+    expect(chat.locator('#life-chat-status')).not_to_contain_text('核验')
+    n = len(requests)
+    push_script([{'unsupported': True}, {'content':'{"answer":"第一次自动适配成功"}'}])
+    send('问候一下')
+    expect(chat.locator('.life-chat-bubble.assistant').last).to_contain_text('第一次自动适配成功')
+    assert len(requests)==n+2
+    assert requests[n]['payload']['model']=='unverified-custom-model'
+    assert 'query_plans' in [t['function']['name'] for t in requests[n]['payload']['tools']]
+    assert 'tools' not in requests[n+1]['payload']
+    push_script([{'content':'{"answer":"第二次直接成功"}'}])
+    send('再问候一下')
+    expect(chat.locator('.life-chat-bubble.assistant').last).to_contain_text('第二次直接成功')
+    assert len(requests)==n+3 and 'tools' not in requests[-1]['payload']
+    check_layout('automatic-fallback')
 
     if width == 390:
         OUT.mkdir(parents=True, exist_ok=True)

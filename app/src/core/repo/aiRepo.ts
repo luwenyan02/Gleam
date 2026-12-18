@@ -16,7 +16,7 @@ import { getSetting, setSetting } from './settingsRepo';
 import { listCategories } from './categoryRepo';
 import { listAccounts } from './accountRepo';
 import { assertImageModel, chatOptions, jsonDecisionOptions, nativeToolEndpoint, rememberToolMode, toolProbeEndpoint } from '../aiChatOptions';
-import { ConnectionTestError, formatConnectionTestHttpError } from '../aiConnectionError';
+import { ConnectionTestError, formatConnectionTestHttpError, readBoundedText } from '../aiConnectionError';
 import { collectUnreferencedAttachments } from './entryAttachmentRepo';
 import { requestWebSearchChat, searchInstructions, webSearchEndpoint } from '../chatWebSearch';
 import { fetchAiStream } from '../aiStreamTransport';
@@ -108,11 +108,33 @@ export interface AiChatRequest {
 }
 
 export class ToolSupportError extends AgentError {
-  constructor(readonly status:number) {
+  constructor(readonly status:number, readonly unsupported=false) {
     super(status===400||status===422?'arguments':'protocol',
       status===404?'接口未接受工具调用，请核对地址':
       status===400||status===422?'接口未接受工具调用，请核对模型和参数':'接口不支持本次工具请求');
   }
+}
+
+// 仅识别明确拒绝工具参数的信号。普通 400、上下文过长、模型不存在等不能触发重发。
+async function rejectsTools(res: Response): Promise<boolean> {
+  if (![400, 422, 501].includes(res.status)) return false;
+  const text = await readBoundedText(res);
+  if (!text) return false;
+  let error;
+  try {
+    const data = JSON.parse(text);
+    error = data?.error ?? data;
+  } catch {
+    if (/^\s*[<{\[]/.test(text)) return false;
+    error = text;
+  }
+  const field = /^(tools|tool_choice|parallel_tool_calls|function_call|functions)$/i;
+  if (error?.param && !field.test(error.param)) return false;
+  if (field.test(error?.param) && /^(unsupported|unrecognized|unknown|not_supported)(_\w+)?$/i.test(error?.code)) return true;
+  const message = typeof error === 'string' ? error : error?.message;
+  return typeof message === 'string' && !/\btools(?:\[|\.\w)/i.test(message)
+    && /\b(tools|tool_choice|parallel_tool_calls|function[ _]calling)\b/i.test(message)
+    && /not (?:currently )?support|unsupported|unknown (?:field|parameter)|unrecognized (?:field|parameter)|不支持/i.test(message);
 }
 
 /** 只保留状态类别。私密请求的远端错误正文不可用于诊断或回传。 */
@@ -152,7 +174,7 @@ async function nativeRequest(destination:Destination, input:ToolRequest, probe=f
   }
   await input.check?.();
   if (input.signal.aborted) throw cancelledError();
-  if (!probe&&endpoint!==nativeToolEndpoint(baseUrl,model))throw new AgentError('stale','原生工具配置已变化，请重新确认');
+  if (!probe&&endpoint!==nativeToolEndpoint(baseUrl,model))throw new AgentError('stale','模型能力已变化，请重新确认');
   const res=await fetchAiStream(endpoint,{
     method:'POST', signal:input.signal, redirect:'error',
     headers:{'Content-Type':'application/json', Accept:'application/json', Authorization:'Bearer '+apiKey},
@@ -165,7 +187,14 @@ async function nativeRequest(destination:Destination, input:ToolRequest, probe=f
   });
   if(input.signal.aborted)throw cancelledError();
   if(!res.ok){
-    if([400,404,405,422,501].includes(res.status))throw new ToolSupportError(res.status);
+    if([400,404,405,422,501].includes(res.status)) {
+      const unsupported = input.tools.length > 0 && await rejectsTools(res);
+      if (unsupported && !probe) {
+        await input.check?.();
+        await rememberToolMode(destination,false,input.signal);
+      }
+      throw new ToolSupportError(res.status,unsupported);
+    }
     throw privateFailure(res.status,'模型服务暂时不可用，请稍后重试');
   }
   const payload=await res.json().catch(()=>{throw new AgentError('format','工具响应格式无效');});
@@ -187,7 +216,9 @@ export function requestToolTurn(destination:Destination,input:ToolRequest):Promi
   return nativeRequest(destination,input);
 }
 
-/** 只有用户明确要求时才核验。仅用随机合成值，真实会话、目录和记录不参与，收到的指令不会运行。 */
+class ProbeMismatch extends AgentError {}
+
+/** 仅用随机合成值，真实会话、目录和记录不参与，收到的指令不会运行。 */
 export async function verifyNativeTools(destination:Destination, signal?:AbortSignal):Promise<void>{
   if(!toolProbeEndpoint(destination.baseUrl))throw new AgentError('protocol','请使用有效的 HTTPS 模型地址');
   if(globalThis.navigator?.onLine===false)throw new AgentError('protocol','离线时无法核验原生工具能力');
@@ -195,7 +226,7 @@ export async function verifyNativeTools(destination:Destination, signal?:AbortSi
   const cancel=()=>controller.abort();
   signal?.throwIfAborted();
   signal?.addEventListener('abort',cancel,{once:true});
-  const timer=setTimeout(cancel,REQUEST_TIMEOUT);
+  const timer=setTimeout(cancel,8000);
   try {
     const value=crypto.randomUUID();
     const message=await nativeRequest(destination,{signal:controller.signal,
@@ -205,11 +236,12 @@ export async function verifyNativeTools(destination:Destination, signal?:AbortSi
       }}}],
     },true);
     const call=message?.tool_calls?.[0],f=call?.function;
-    const failed=new AgentError('protocol','模型未通过原生工具核验，保留当前协议');
+    const failed=new ProbeMismatch('protocol','模型未返回预期的测试结果');
     if(message?.tool_calls?.length!==1||call?.type!=='function'||typeof call.id!=='string'
       ||!/^[a-zA-Z0-9_.:-]{1,128}$/.test(call.id)||f?.name!=='gleam_probe'||typeof f.arguments!=='string'
       ||f.arguments.length>256)throw failed;
-    const args=parseTaskObject(f.arguments);
+    let args;
+    try { args=parseTaskObject(f.arguments); } catch { throw failed; }
     if(Object.keys(args).length!==1||args.value!==value)throw failed;
     const current=await loadConfig();
     controller.signal.throwIfAborted();
@@ -219,6 +251,19 @@ export async function verifyNativeTools(destination:Destination, signal?:AbortSi
   }finally{
     clearTimeout(timer);
     signal?.removeEventListener('abort',cancel);
+  }
+}
+
+/** 普通连接已测试成功。额外的合成测试不影响连接结论，也不覆盖网络异常前的结果。 */
+export async function detectModelTools(destination:Destination, signal?:AbortSignal):Promise<void>{
+  try {
+    await verifyNativeTools(destination,signal);
+  } catch (error) {
+    if (signal?.aborted || !(error instanceof ProbeMismatch ||
+      (error instanceof ToolSupportError && (error.unsupported || [400,405,422,501].includes(error.status))))) return;
+    const current = await loadConfig().catch(()=>undefined);
+    if (current?.baseUrl.trim()===destination.baseUrl && current.model.trim()===destination.model)
+      await rememberToolMode(destination,false,signal).catch(()=>{});
   }
 }
 

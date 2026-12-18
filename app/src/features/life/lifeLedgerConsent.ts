@@ -87,7 +87,7 @@ export async function confirmLifeLedgerAi(question: string, signal: AbortSignal,
       const error = el.querySelector<HTMLElement>('[data-ledger-error]')!;
       const approve = el.querySelector<HTMLButtonElement>('[data-ledger-approve]')!;
       el.querySelector('[data-agent-info]')!.textContent = agent
-        ? '千问可分步查阅以上汇总，最多请求 5 次。不联网搜索，不发送逐笔明细。'
+        ? '模型可分步查阅以上汇总，最多请求 5 次。不联网搜索，不发送逐笔明细。'
         : '当前接口使用单次汇总分析，不调用本机工具或联网搜索。';
       const size = el.querySelector<HTMLButtonElement>('[data-window-size]')!;
       const full = el.querySelector<HTMLInputElement>('[data-window-full]')!;

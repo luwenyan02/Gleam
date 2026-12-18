@@ -1,3 +1,4 @@
+import {setNativeTools} from '../src/core/aiChatOptions';
 import 'fake-indexeddb/auto';
 import {beforeEach,expect,it,vi} from 'vitest';
 import {db} from '../src/core/db';
@@ -37,6 +38,7 @@ function receipt(data:unknown,reply:string,patch:Partial<TaskAnswer>={}){
   return {result,index};
 }
 beforeEach(async()=>{
+  setNativeTools(destination,false); // 复用兼容协议的模拟回复
   vi.clearAllMocks();
   request.mockReset();
   await db.delete();await db.open();

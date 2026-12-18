@@ -3,7 +3,9 @@ import { beforeEach,afterEach,it,expect,vi } from 'vitest';
 import { db } from '../src/core/db';
 import { setSetting } from '../src/core/repo/settingsRepo';
 import { secretStore } from '../src/core/secretStore';
-import { nativeToolEndpoint } from '../src/core/aiChatOptions';
+import { nativeToolEndpoint, setNativeTools } from '../src/core/aiChatOptions';
+import { detectModelTools } from '../src/core/repo/aiRepo';
+import { requestPlans } from '../src/core/repo/readPlanner';
 import { agentTransport } from '../src/core/repo/agentTransport';
 import { runTaskLoop } from '../src/core/taskLoop';
 
@@ -29,6 +31,8 @@ const setup=(onDelta?:(text:string)=>void)=>({...base,request:agentTransport(cus
 beforeEach(async()=>{
   await db.delete();await db.open();
   await config(custom);
+  setNativeTools(custom,false);
+  setNativeTools(native,true);
   await secretStore.set('ai.apiKey','synthetic-test');
   vi.stubGlobal('fetch',network);
 });
@@ -37,15 +41,41 @@ afterEach(async()=>{
   vi.unstubAllGlobals();vi.resetAllMocks();
 });
 
-it('工具能力独立于搜索和模型名称，只在已核验端点使用原生通道',()=>{
-  expect(nativeToolEndpoint(native.baseUrl,native.model)).toBe(native.baseUrl+'/chat/completions');
-  expect(nativeToolEndpoint('https://llm-test.region.maas.aliyuncs.com/compatible-mode/v1/responses',native.model))
-    .toBe('https://llm-test.region.maas.aliyuncs.com/compatible-mode/v1/chat/completions');
-  for(const baseUrl of [custom.baseUrl,native.baseUrl+'?wrong=1',native.baseUrl+'#',native.baseUrl+'/proxy',
-    native.baseUrl.replace('https','http'),native.baseUrl.replace('.com/','.com.example.net/')]){
-    expect(nativeToolEndpoint(baseUrl,native.model)).toBeUndefined();
+it('安全模型地址默认优先使用工具，不按厂商或型号分流',()=>{
+  const other='https://new.example.net/v1';
+  expect(nativeToolEndpoint(other,'other')).toBe(other+'/chat/completions');
+  expect(nativeToolEndpoint(native.baseUrl,'another')).toBe(native.baseUrl+'/chat/completions');
+  expect(nativeToolEndpoint(other+'/responses','another')).toBe(other+'/chat/completions');
+  for(const baseUrl of [other+'?wrong=1',other+'#','http://example.net','https://user@host.invalid']){
+    expect(nativeToolEndpoint(baseUrl,'other')).toBeUndefined();
   }
-  expect(nativeToolEndpoint(native.baseUrl,'deepseek-v4.1-flash-1017')).toBeUndefined();
+  expect(nativeToolEndpoint(other,' ')).toBeUndefined();
+});
+
+it('明确不支持工具时仅切换一次，同一模型后续直接使用兼容请求',async()=>{
+  const endpoint={...custom,model:'declines-tools'};
+  await config(endpoint);
+  network.mockResolvedValueOnce(new Response(JSON.stringify({error:{code:'unsupported_parameter',param:'tools'}}),{status:400}))
+    .mockResolvedValueOnce(json('{"answer":"可以继续"}')).mockResolvedValueOnce(json('{"answer":"第二轮"}'));
+  for(const text of ['可以继续','第二轮'])expect(await runTaskLoop({...base,request:agentTransport(endpoint)})).toBe(text);
+  expect(body(0).tools).toEqual([schema]);
+  expect(body(1).tools).toBeUndefined();
+  expect(body(2).tools).toBeUndefined();
+  expect(nativeToolEndpoint(endpoint.baseUrl,endpoint.model)).toBeUndefined();
+  expect(nativeToolEndpoint(endpoint.baseUrl,'other')).toBeTruthy();
+  expect(network).toHaveBeenCalledTimes(3);
+  expect(run).not.toHaveBeenCalled();
+});
+
+it('已有工具执行时不重跑本轮或转发结果',async()=>{
+  const endpoint={...custom,model:'late-rejection'};
+  await config(endpoint);
+  const tool_calls=[{id:'first',type:'function',function:{name:'look',arguments:'{}'}}];
+  network.mockResolvedValueOnce(new Response(JSON.stringify({choices:[{message:{tool_calls},finish_reason:'tool_calls'}]})))
+    .mockResolvedValueOnce(new Response(JSON.stringify({error:{param:'tools',code:'unsupported_parameter'}}),{status:400}));
+  await expect(runTaskLoop({...base,request:agentTransport(endpoint)})).rejects.toThrow();
+  expect(run).toHaveBeenCalledOnce();
+  expect(network).toHaveBeenCalledTimes(2);
 });
 
 it('普通对话保留角色与历史，首轮可直接流式文字答复',async()=>{
@@ -134,12 +164,55 @@ it.each(['length','content_filter','tool_calls'])('不采纳截断或拒绝的�
   expect(network).toHaveBeenCalledTimes(2);
 });
 
-it.each([400,404,422])('原生工具接口错误 %i 不静默重发或降级',async status=>{
+it.each([400,404,422,401,403,429,500,503])('无法证明工具不兼容的错误 %i 不重发或降级',async status=>{
   await config(native);
   network.mockResolvedValueOnce(new Response('服务端原文',{status}));
-  await expect(runTaskLoop({...base,request:agentTransport(native)})).rejects.toMatchObject({status});
+  const request=runTaskLoop({...base,request:agentTransport(native)});
+  if ([400,404,422].includes(status)) await expect(request).rejects.toMatchObject({status});
+  else await expect(request).rejects.toThrow();
   expect(network).toHaveBeenCalledOnce();
   expect(body(0).tools).toEqual([schema]);
+  expect(nativeToolEndpoint(native.baseUrl,native.model)).toBeTruthy();
+});
+
+it.each([401,403,429,500,503])('连接后的工具检测遇到 %i 保留原有能力判断',async status=>{
+  await config(native);
+  network.mockResolvedValueOnce(new Response('tools not supported',{status}));
+  await detectModelTools(native);
+  expect(nativeToolEndpoint(native.baseUrl,native.model)).toBeTruthy();
+  expect(network).toHaveBeenCalledOnce();
+});
+
+it('模型不接受具体参数时，不改变整个模型的能力判断',async()=>{
+  await config(native);
+  const error={param:'tools[0].function.parameters',message:'Unsupported field in tools[0].function.parameters'};
+  network.mockResolvedValueOnce(new Response(JSON.stringify({error}),{status:400}));
+  await expect(runTaskLoop({...base,request:agentTransport(native)})).rejects.toMatchObject({status:400,unsupported:false});
+  expect(network).toHaveBeenCalledOnce();
+  expect(nativeToolEndpoint(native.baseUrl,native.model)).toBeTruthy();
+});
+
+it('超出错误正文读取上限的内容不影响模型能力判断',async()=>{
+  await config(native);
+  network.mockResolvedValueOnce(new Response(' '.repeat(8192)+'Tools are not supported',{status:400}));
+  await expect(runTaskLoop({...base,request:agentTransport(native)})).rejects.toMatchObject({status:400,unsupported:false});
+  expect(network).toHaveBeenCalledOnce();
+  expect(nativeToolEndpoint(native.baseUrl,native.model)).toBeTruthy();
+});
+
+it('只读计划遇到明确不支持工具的文本错误，重新检查授权后获取计划',async()=>{
+  await config(native);
+  await setSetting('life.aiEnabled',true);
+  const check=vi.fn(async()=>{});
+  network.mockResolvedValueOnce(new Response('Tools are not supported by this model',{status:400}))
+    .mockResolvedValueOnce(json('{"key":"甲"}'));
+  const plans=await requestPlans({destination:native,signal:new AbortController().signal,check,tool:schema,
+    prompt:'查询',input:{question:'查看记录'},parse:raw=>[JSON.parse(raw)],maxPlans:1});
+  expect(plans).toEqual([{key:'甲'}]);
+  expect(body(0).tools).toEqual([schema]);
+  expect(body(1).tools).toBeUndefined();
+  expect(check.mock.calls.length).toBeGreaterThanOrEqual(2);
+  expect(network).toHaveBeenCalledTimes(2);
 });
 
 it('原生返回的文字命令不能替代工具协议',async()=>{
@@ -149,11 +222,14 @@ it('原生返回的文字命令不能替代工具协议',async()=>{
   expect(run).not.toHaveBeenCalled();
 });
 
-it('用户核验合成回合后，仅同一地址、型号开启原生，不污染其他模型和搜索',async()=>{
+it('连接时核验合成回合后，仅同一地址、型号开启原生，不污染其他模型和搜索',async()=>{
   const {verifyNativeTools}=await import('../src/core/repo/aiRepo');
   const {setNativeTools}=await import('../src/core/aiChatOptions');
   const endpoint={baseUrl:'https://probe.invalid/v1',model:'flex'};
   await config(endpoint);
+  setNativeTools(endpoint,false);
+  setNativeTools({...endpoint,model:'another'},false);
+  setNativeTools({...endpoint,baseUrl:endpoint.baseUrl+'/other'},false);
   network.mockImplementationOnce(async (_url,init)=>{
     const data=JSON.parse(init.body);
     expect(data.messages).toHaveLength(1);
@@ -180,7 +256,7 @@ it('用户核验合成回合后，仅同一地址、型号开启原生，不污�
 it('普通文本冒充工具探测结果，不提升为已核验',async()=>{
   const {verifyNativeTools}=await import('../src/core/repo/aiRepo');
   network.mockResolvedValueOnce(json('{"name":"gleam_probe","args":{"value":"copy"}}'));
-  await expect(verifyNativeTools(custom)).rejects.toThrow(/核验/);
+  await expect(verifyNativeTools(custom)).rejects.toThrow(/测试结果/);
   expect(nativeToolEndpoint(custom.baseUrl,custom.model)).toBeUndefined();
 });
 
@@ -194,7 +270,7 @@ it('显式配置的自定义完整端点不改写路径',async()=>{
   const {toolProbeEndpoint}=await import('../src/core/aiChatOptions');
   const endpoint='https://sample.invalid/my-path/chat/completions';
   expect(toolProbeEndpoint(endpoint)).toBe(endpoint);
-  expect(nativeToolEndpoint('https://dashscope.aliyuncs.com/compatible-mode',native.model)).toBeUndefined();
+  expect(nativeToolEndpoint(endpoint,'custom')).toBe(endpoint);
 });
 
 it('Markdown 链接和正文照常呈现，代码块中的动作不能执行',async()=>{
@@ -276,6 +352,7 @@ it.each([400,404,422])('专项只读规划收到 %i 也不能擅自换协议重�
 
 it('已支持 JSON 输出的兼容模型约束动作格式，普通对话协议仍不要求工具能力',async()=>{
   const destination={...custom,model:'deepseek-v4.1-flash'};
+  setNativeTools(destination,false);
   await config(destination);
   network.mockResolvedValueOnce(json('{"answer":"完整回答"}'));
   expect(await runTaskLoop({...base,request:agentTransport(destination)})).toBe('完整回答');
@@ -363,7 +440,7 @@ it('核验状态按标签页、型号、地址和协议版本隔离，刷新保�
     expect(!!restored.nativeToolEndpoint(d.baseUrl,d.model)).toBe(enabled);
     for(const other of [{...d,model:'other'},{...d,baseUrl:d.baseUrl+'/changed'}]){
       await restored.restoreToolMode(other);
-      expect(restored.nativeToolEndpoint(other.baseUrl,other.model)).toBeUndefined();
+      expect(restored.nativeToolEndpoint(other.baseUrl,other.model)).toBeTruthy();
     }
   }
   expect(network).not.toHaveBeenCalled();

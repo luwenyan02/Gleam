@@ -138,7 +138,9 @@ async function preserveLegacy(store: AiStore, current: AiProviderConfig): Promis
 }
 
 /** The tested profile stays with credentials, never in backup settings. */
-export async function testAndSaveAiProvider(test: (config: AiProviderConfig) => Promise<unknown>, expected?: AiProviderDestination): Promise<void> {
+export async function testAndSaveAiProvider(
+  test: (config: AiProviderConfig) => Promise<unknown>, expected?: AiProviderDestination,
+): Promise<Pick<AiProviderConfig, 'baseUrl' | 'model'>> {
   const candidate = await getActiveAiConfig();
   assertDestination(candidate, expected);
   await test(candidate);
@@ -151,6 +153,7 @@ export async function testAndSaveAiProvider(test: (config: AiProviderConfig) => 
     }
     catch { throw new Error('连接成功，但平台配置保存失败，请重试'); }
   });
+  return { baseUrl: candidate.baseUrl.trim(), model: candidate.model.trim() };
 }
 
 export function switchAiProvider(id: string): Promise<void> {

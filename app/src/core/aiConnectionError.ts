@@ -1,6 +1,6 @@
 /**
  * 拾光 · AI 连接测试安全诊断
- * 仅用于不含用户隐私数据的「测试连接」最小探针。
+ * 诊断提示仅用于不含用户隐私数据的「测试连接」最小探针。
  * 只读取有界错误正文并匹配固定安全错误码白名单，绝不回显原始响应文本、URL 或密钥。
  */
 
@@ -13,7 +13,8 @@ export class ConnectionTestError extends Error {
   }
 }
 
-async function readBoundedText(res: Response): Promise<string> {
+/** 仅供本地分类，禁止记录或回显正文。 */
+export async function readBoundedText(res: Response): Promise<string> {
   try {
     if (res.body && typeof res.body.getReader === 'function') {
       const reader = res.body.getReader();

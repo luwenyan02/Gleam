@@ -1,6 +1,7 @@
-"""端到端验证任务、服务、连续追问。仅虚构资料，阻断实际外发。"""
+"""端到端验证兼容模型的任务、服务、连续追问。仅虚构资料，阻断实际外发。"""
 import json
 from agent_scope import choose_scope
+from compat_model import use_compatible, dictionary, observations, action
 from datetime import datetime, timezone
 from urllib.parse import urlsplit
 from playwright.sync_api import expect, sync_playwright
@@ -12,13 +13,12 @@ TOOL = {'name':'times', 'description':'查询时段', 'inputSchema':{'type':'obj
 def run(browser, width):
     ctx = browser.new_context(viewport={'width':width, 'height':862}, timezone_id='Asia/Shanghai',
                               service_workers='block', reduced_motion='reduce', has_touch=width < 500, is_mobile=width < 500)
+    use_compatible(ctx)
     p = ctx.new_page()
     p.set_default_timeout(11000)
     p.clock.set_fixed_time(datetime(2026, 12, 14, 6, tzinfo=timezone.utc))
     calls, model, errors = [], [], []
     p.on('pageerror',lambda e:errors.append(str(e)))
-    def tool(name,args,idx):
-        return {'type':'function','id':f'run-{idx}','function':{'name':name,'arguments':json.dumps(args, ensure_ascii=False)}}
     def fake(route):
         req=route.request
         if urlsplit(req.url)[:2]==urlsplit(URL)[:2] and req.method=='GET':return route.continue_()
@@ -39,44 +39,46 @@ def run(browser, width):
             return route.fulfill(headers=headers,json={'jsonrpc':'2.0','id':data['id'],'result':answer})
         if 'dashscope.aliyuncs.com' not in req.url:
             errors.append('unexpected request');return route.abort()
-        assert 'PRIVATE_' not in req.post_data and 'first.invalid' not in req.post_data and 'enable_search' not in data
+        assert 'PRIVATE_' not in req.post_data and all(urlsplit(url).netloc not in req.post_data for url in SERVICES)
+        assert 'enable_search' not in data and 'tools' not in data and data['model']=='qwen4-max'
         model.append(data)
         index=len(model)
         if index==1:
-            assert '演示服务1' not in req.post_data and '选时间' not in str(data.get('tools'))
-            reply={'tool_calls':[tool('discover',{'mode':'plan','kind':'skill'},0)]}
+            assert '演示服务1' not in req.post_data and '选时间' not in str(dictionary(data))
+            reply=action('discover',{'mode':'plan','kind':'skill'})
         elif index==2:
-            reply={'tool_calls':[tool('use_skill',{'index':1},1)]}
+            reply=action('use_skill',{'index':1})
         elif index==3:
-            reply={'tool_calls':[tool('query_life',{'from':'all','to':'2026-12-14','terms':[],'sources':['wish'],'mode':'browse'},2)]}
+            reply=action('query_life',{'from':'all','to':'2026-12-14','terms':[],'sources':['wish'],'mode':'browse'})
         elif index==4:
-            assert WISH in json.dumps(data,ensure_ascii=False)
-            reply={'tool_calls':[tool('mcp_1',{'title':WISH},3),tool('mcp_2',{'title':WISH},4)]}
+            assert WISH in str(observations(data))
+            reply={'content':json.dumps({'actions':[{'name':name,'args':{'title':WISH}} for name in ('mcp_1','mcp_2')]})}
         elif index==5:
-            assert all(t in json.dumps(data,ensure_ascii=False) for t in ['周日下午','周日上午'])
-            reply={'content':'两个时段不同，可以选周日上午。'}
+            assert all(t in str(observations(data)) for t in ['周日下午','周日上午'])
+            reply={'content':json.dumps({'answer':'两个时段不同，可以选周日上午。'})}
         elif index==6:
-            reply={'tool_calls':[tool('discover',{'mode':'show','service':'演示服务2'},9)]}
+            reply=action('discover',{'mode':'show','service':'演示服务2'})
         elif index==7:
-            assert all(item['function']['name']!='query_habits' for item in data['tools'])
-            reply={'tool_calls':[tool('open_records',{},11)]}
+            assert all(item['代号']!='query_habits' for item in dictionary(data))
+            reply=action('open_records',{})
         elif index==8:
-            assert any(item['function']['name']=='query_habits' for item in data['tools'])
-            reply={'tool_calls':[tool('query_habits',{'from':'2026-11-01','to':'2026-11-30','terms':[]},5)]}
+            assert any(item['代号']=='query_habits' for item in dictionary(data))
+            reply=action('query_habits',{'from':'2026-11-01','to':'2026-11-30','terms':[]})
         elif index==9:
             assert '拓印研习' not in json.dumps(data,ensure_ascii=False)
-            reply={'tool_calls':[tool('recall_previous',{'sources':['ledger'],'item':1},10)]}
+            reply=action('recall_previous',{'sources':['ledger'],'item':1})
         elif index==10:
-            assert '拓印研习' in json.dumps(data,ensure_ascii=False)
-            assert all(t['function']['name']!='query_habits' for t in data['tools'])
-            ledger=next(t['function'] for t in data['tools'] if t['function']['name']=='query_ledger')
-            assert 'subject' in ledger['parameters']['properties']['queries']['items']['required']
-            reply={'tool_calls':[tool('query_ledger',{'queries':[{'from':'2026-11-01','to':'2026-11-30','types':['expense'],'subject':'拓印研习','where':[]}]},6)]}
+            assert '拓印研习' in str(observations(data))
+            tools=dictionary(data)
+            assert all(t['代号']!='query_habits' for t in tools)
+            ledger=next(t for t in tools if t['代号']=='query_ledger')
+            assert 'subject' in ledger['参数约束']['properties']['queries']['items']['required']
+            reply=action('query_ledger',{'queries':[{'from':'2026-11-01','to':'2026-11-30','types':['expense'],'subject':'拓印研习','where':[]}]})
         elif index==11:
-            reply={'tool_calls':[tool('prepare_action',{'kind':'create','title':'试学拓印'},7)]}
+            reply=action('prepare_action',{'kind':'create','title':'试学拓印'})
         else:
             errors.append('unexpected model turn');return route.abort()
-        route.fulfill(headers=headers,json={'choices':[{'message':reply,'finish_reason':'tool_calls' if 'tool_calls' in reply else 'stop'}]})
+        route.fulfill(headers=headers,json={'choices':[{'message':reply,'finish_reason':'stop'}]})
     ctx.route('**/*',fake)
     chat=p.locator('#sp-life-chat')
     bottom=p.locator('#sheet.open')

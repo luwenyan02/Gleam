@@ -252,19 +252,9 @@ function renderChat(host: HTMLElement, launch: Launch): void {
   observer.observe(document.body, { childList: true, subtree: true });
   const subpage = host.closest('.subpage');
   subpage?.addEventListener(SUBPAGE_CLOSE_EVENT, dispose, { once: true });
-  let lastLiteFlag: boolean | undefined;
-  void getSetting('life.agentLite').then(v => { lastLiteFlag = v; });
   const off = on('settings-changed', () => {
     void refreshRecipient();
     void getSetting('life.aiEnabled').then(enabled => { if (!enabled) { controller?.abort(); voiceLayouts.cancel(); stopVoice?.(); } });
-    void getSetting('life.agentLite').then(enabled => {
-      if (disposed) return;
-      if (lastLiteFlag !== undefined && lastLiteFlag !== enabled && draft.messages.length > 0) {
-        status('智能体模式已切换，建议点击右上角「新聊天」以免新旧上下文混用。');
-      }
-      lastLiteFlag = enabled;
-      void refreshRecipient();
-    });
   });
   const offSource = on('life-changed', () => { void refreshSource().catch(() => {}); });
 
@@ -329,10 +319,10 @@ function renderChat(host: HTMLElement, launch: Launch): void {
     paintLiteConsent();
     showToast('已撤回本会话资料授权');
   };
-  let address='',addressTitle='',requestVersion=0,liteFallbackHint='',liteActive=false;
+  let address='',addressTitle='',requestVersion=0;
   function paintRecipient(){
     const local=['local','trial','lookup'].includes(mode?.scope??'')||localOnly(input.value)||navigator.onLine===false;
-    const text=local?'仅在本机处理':liteFallbackHint?address+' · 未核验原生工具（暂走旧模式）':address;
+    const text=local?'仅在本机处理':address;
     recipient.textContent=text;
     recipient.title=local?'仅在本机处理':addressTitle||text;
     recipient.hidden=!text;
@@ -340,16 +330,13 @@ function renderChat(host: HTMLElement, launch: Launch): void {
   }
   async function refreshRecipient(){
     const version=++requestVersion;
-    const [dest,liteEnabled]=await Promise.all([
-      getLifeAiDestination().catch(()=>undefined),
-      getSetting('life.agentLite').catch(()=>false),
-    ]);
+    const dest=await getLifeAiDestination().catch(()=>undefined);
     if(disposed||version!==requestVersion)return;
+    if(currentDestination && (currentDestination.model!==dest?.model || currentDestination.baseUrl!==dest?.baseUrl))
+      resetLiteSession(sessionKey);
     currentDestination=dest;
     address='';
     addressTitle='';
-    liteFallbackHint='';
-    liteActive=false;
     if(dest){
       await restoreToolMode(dest);
       if(disposed||version!==requestVersion)return;
@@ -357,14 +344,9 @@ function renderChat(host: HTMLElement, launch: Launch): void {
         const hostName=new URL(dest.baseUrl).host;
         address=formatModelDestination(dest);
         addressTitle=`${address}（${hostName}）`;
-        liteActive=!!(liteEnabled && nativeToolEndpoint(dest.baseUrl,dest.model));
       }catch{
         address='请检查 AI 接口地址';
         addressTitle=address;
-      }
-      if(liteEnabled && !nativeToolEndpoint(dest.baseUrl,dest.model)){
-        liteFallbackHint='当前模型尚未核验原生工具协议，agent-lite 暂走旧模式，请点击右上角「AI 设置」核验。';
-        if(!sending)status(liteFallbackHint,true);
       }
     }
     paintRecipient();
@@ -391,7 +373,8 @@ function renderChat(host: HTMLElement, launch: Launch): void {
   host.querySelector<HTMLButtonElement>('[data-chat-task]')!.onclick=async()=>{
     if(sending||voiceOpen||disposed||keepsake)return;
     try{
-      const choice=await taskMenu(panelController.signal,{hasMode:!!mode,selectedSources:mode?.sources,includePlans:liteActive});
+      const includePlans=!!currentDestination && !!nativeToolEndpoint(currentDestination.baseUrl,currentDestination.model);
+      const choice=await taskMenu(panelController.signal,{hasMode:!!mode,selectedSources:mode?.sources,includePlans});
       if(!choice||disposed||sending)return;
       if(choice==='catalog'){await browseCatalog(panelController.signal);return;}
       if(choice==='settings')return await openExtensions();
@@ -1060,8 +1043,8 @@ function renderChat(host: HTMLElement, launch: Launch): void {
         : task.saveFailed ? '回复暂存在本次运行中，请勿关闭应用；可重新打开重试保存。'
           : task.cancelled ? '已取消本次任务，消息仍保留在本机。'
             : checkpoint?.status === 'stopped' ? '已停止，已收到的内容仍保留在本机。'
-              : checkpoint ? task.error instanceof Error ? task.error.message : '回复中断，可重试。' : task.agentNotice || liteFallbackHint || '';
-      status(text, (!task.running && needsAiConfig(task.error)) || (!task.running && !checkpoint && !task.cancelled && !!(task.agentNotice || liteFallbackHint)));
+              : checkpoint ? task.error instanceof Error ? task.error.message : '回复中断，可重试。' : task.agentNotice || '';
+      status(text, !task.running && needsAiConfig(task.error));
       paintLiteConsent();
       setBusy(task.running);
       if (task.running) {

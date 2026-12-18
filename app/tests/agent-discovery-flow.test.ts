@@ -1,3 +1,4 @@
+import {setNativeTools} from '../src/core/aiChatOptions';
 import 'fake-indexeddb/auto';
 import {beforeEach,expect,it,vi} from 'vitest';
 import {db} from '../src/core/db';
@@ -18,6 +19,7 @@ const run=async(auto=true,target=destination)=>runPersonalTask({question:token()
 const actions=(i:number)=>model.mock.calls[i][0].messages[0].content;
 const approvals=()=>confirm.mock.calls.map(([r])=>r.kind);
 beforeEach(async()=>{
+  setNativeTools(destination,false); // 复用兼容协议的模拟回复
   vi.resetAllMocks();confirm.mockResolvedValue('yes');await db.delete();await db.open();
   await setSetting('ai.baseUrl',destination.baseUrl);await setSetting('ai.model',destination.model);
   for(let i=0;i<2;i++){

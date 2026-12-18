@@ -47,23 +47,17 @@ export function toolProbeEndpoint(baseUrl:string):string|undefined {
   }catch{return;}
 }
 
-/** 已核验的原生工具路径。未核验时走兼容通道，搜索权限、模型名或其他端点的检测结果不授予能力。 */
+// HTTPS 模型优先尝试标准工具调用。能力记忆不代表资料授权，也不打开搜索。
 export function nativeToolEndpoint(baseUrl:string,model:string):string|undefined {
-  const configured=toolModes.get(toolKey({baseUrl,model}));
-  const endpoint=toolProbeEndpoint(baseUrl);
-  if(!endpoint||configured===false||!model.trim())return;
-  if(configured)return endpoint;
-  const url=new URL(baseUrl.trim());
-  const path=url.pathname.replace(/\/+$/,'').replace(/\/(chat\/completions|responses)$/,'');
-  const official=/^(?:dashscope(?:-intl|-us)?\.aliyuncs\.com|[a-z0-9-]+\.[a-z0-9-]+\.maas\.aliyuncs\.com)$/.test(url.hostname);
-  if(official&&!url.port&&path==='/compatible-mode/v1'&&/^qwen4-max$/i.test(model))return endpoint;
+  if(!model.trim() || toolModes.get(toolKey({baseUrl,model}))===false)return;
+  return toolProbeEndpoint(baseUrl);
 }
 
 /** 仅在标签页内记住协议。散列覆盖端点、型号与协议版本，无原文、密钥和工具授权。 */
 async function modeKey(destination:ToolDestination){
   const bytes=new TextEncoder().encode(toolKey(destination));
   const digest=await crypto.subtle.digest('SHA-256',bytes);
-  return 'gleam.tool-mode.v1.'+Array.from(new Uint8Array(digest),b=>b.toString(16).padStart(2,'0')).join('');
+  return 'gleam.tool-mode.v2.'+Array.from(new Uint8Array(digest),b=>b.toString(16).padStart(2,'0')).join('');
 }
 
 export async function rememberToolMode(destination:ToolDestination,enabled:boolean,signal?:AbortSignal){

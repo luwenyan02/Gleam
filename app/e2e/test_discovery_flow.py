@@ -1,10 +1,11 @@
-"""虚构技能和绑定工具的逐次授权。模型与 MCP 请求均由 Playwright 在本机拦截。"""
+"""兼容协议下虚构技能和绑定工具的逐次授权。模型与 MCP 请求均由 Playwright 在本机拦截。"""
 import json
 from datetime import datetime, timezone
 from pathlib import Path
 from urllib.parse import urlsplit
 
 from playwright.sync_api import expect, sync_playwright
+from compat_model import action, dictionary, observations, use_compatible
 from test_life_ai import URL, open_life, read_rows
 from test_life_browse import seed
 from test_mcp_answers import MODEL
@@ -20,20 +21,17 @@ def assets(page):
     return config, read_rows(page, 'entries'), read_rows(page, 'lifeNotes')
 
 
-def observation(body, turn):
-    entry, = [m for m in body['messages'] if m.get('tool_call_id') == f'c{turn}']
-    return json.loads(entry['content'])
-
-
 def run(browser, width):
     theme = 'dark' if width == 390 else 'light'
     ctx = browser.new_context(viewport={'width': width, 'height': 862}, color_scheme=theme,
                               timezone_id='Asia/Shanghai', service_workers='block', reduced_motion='reduce',
                               has_touch=width < 500, is_mobile=width < 500)
+    use_compatible(ctx)
     page = ctx.new_page()
     page.clock.set_fixed_time(datetime(2026, 12, 15, 6, tzinfo=timezone.utc))
     page.set_default_timeout(8000)
     errors, model, methods, held = [], [], [], []
+    actions, approved = [], []
     page.on('pageerror', lambda error: errors.append(str(error)))
     field = f'zone_{width}'
     tool = {'name': f'list_{width}', 'description': '查询可用花材',
@@ -50,13 +48,15 @@ def run(browser, width):
         elif turn == 3:
             name, params = 'use_skill', {'index': index}
         elif turn == 4:
-            name, = [t['function']['name'] for t in model[-1]['tools'] if tool['name'] in t['function']['description']]
+            name, = [t['代号'] for t in dictionary(model[-1]) if tool['name'] in t['用途']]
             params = args
         else:
             assert turn == 5
             return {'content': ANSWER}
-        return {'tool_calls': [{'id': f'c{turn}', 'type': 'function', 'function': {
-            'name': name, 'arguments': json.dumps(params, ensure_ascii=False)}}]}
+        assert name in {t['代号'] for t in dictionary(model[-1])}
+        reply = action(name, params)
+        actions.append(json.loads(reply['content']))
+        return reply
 
     def intercept(route):
         req = route.request
@@ -76,8 +76,7 @@ def run(browser, width):
                     held.append(route)
                     return
                 reply = message()
-                reason = 'tool_calls' if 'tool_calls' in reply else 'stop'
-                return route.fulfill(headers=headers, json={'choices': [{'message': reply, 'finish_reason': reason}]})
+                return route.fulfill(headers=headers, json={'choices': [{'message': reply, 'finish_reason': 'stop'}]})
             assert 'authorization' not in req.headers and INSTRUCTIONS not in req.post_data
             method = body['method']
             methods.append(method)
@@ -123,19 +122,25 @@ def run(browser, width):
         assert len(model) == turns
         assert methods == (['initialize', 'notifications/initialized', 'tools/list', 'tools/call'] if called else [])
         for turn, body in enumerate(model, 1):
-            observations = [m['tool_call_id'] for m in body['messages'] if m['role'] == 'tool']
-            assert observations == [f'c{i}' for i in range(2, turn)]
-            tools = {t['function']['name'] for t in body.get('tools', [])}
+            # 兼容协议没有调用 ID，逐对核对第二个问题的动作和已核准观察。
+            count = max(0, turn - 2)
+            assert observations(body) == approved[:count]
+            history = body['messages'][-2 * count:]
+            for i in range(count):
+                request, response = history[2 * i:2 * i + 2]
+                assert request['role'] == 'assistant' and json.loads(request['content']) == actions[i + 1]
+                assert response['role'] == 'user' and json.loads(response['content']) == {'observation': approved[i]}
+            tools = {t['代号'] for t in dictionary(body)}
             assert not tools.intersection({'find_tools', 'recommend'})
             if turn <= 3:
                 assert 'discover' in tools and ('use_skill' in tools) == (turn == 3)
                 assert not any(t.startswith('mcp_') for t in tools)
-                assert INSTRUCTIONS not in str(body) and tool['name'] not in str(body['tools'])
+                assert INSTRUCTIONS not in str(body) and tool['name'] not in str(dictionary(body))
         assert assets(page) == before
         transcript = chat.inner_text()
         assert not any(key in transcript for key in ('PRIVATE_', INSTRUCTIONS, '{"花材"', MCP))
         print('PASS 目录与技能授权', width, text, '拦截模型请求', turns, '服务调用', methods.count('tools/call'),
-              '每轮工具数', [len(m.get('tools', [])) for m in model], flush=True)
+              '每轮工具数', [len(dictionary(m)) for m in model], flush=True)
 
     try:
         open_life(page)
@@ -174,11 +179,13 @@ def run(browser, width):
         with page.expect_request(lambda r: r.url == MODEL and r.method == 'POST') as request:
             sheet.locator('[data-task-yes]').click()
         payload = request.value.post_data_json
-        offered = {t['function']['name']: t['function']['parameters'] for t in payload['tools']}
+        offered = {t['代号']: t['参数约束'] for t in dictionary(payload)}
         assert 'use_skill' in offered, f'核准目录后未能直接申请技能，实际工具 {list(offered)}'
         assert offered['use_skill']['properties']['index']['enum'] == [index]
-        item, = observation(payload, 2)['items']
+        observed, = observations(payload)
+        item, = observed['items']
         assert item['name'] == '配色备忘' and item['id'] == f'skill_{index}' and item in catalog['items']
+        approved.append(observed)
         if width == 412:
             chat.locator('[data-life-chat-stop]').click()
             held.pop().abort()
@@ -194,8 +201,11 @@ def run(browser, width):
         expect(sheet).to_contain_text('仅本次调用')
         expect(sheet).to_contain_text(MCP)
         assert len(model) == 4 and not methods and json.loads(raw.text_content()) == args
-        assert observation(model[-1], 3) == skill['selected']
-        assert [t for t in model[-1]['tools'] if t['function']['name'].startswith('mcp_')] == skill['externalTools']
+        approved.append(skill['selected'])
+        assert observations(model[-1]) == approved
+        external, = [t['function'] for t in skill['externalTools']]
+        assert [t for t in dictionary(model[-1]) if t['代号'].startswith('mcp_')] == [
+            {'代号': external['name'], '用途': external['description'], '参数约束': external['parameters']}]
         sheet.locator('[data-task-yes]').click()
         expect(sheet).to_contain_text('交给模型')
         expect(sheet.locator('.task-review > pre')).to_contain_text('白风铃')
@@ -207,7 +217,9 @@ def run(browser, width):
             return finish('未回传给模型', 4, True)
         sheet.locator('[data-task-yes]').click()
         expect(reply).to_contain_text(ANSWER)
-        assert observation(model[-1], 4)['content'] == result
+        received = observations(model[-1])[-1]
+        assert received['content'] == result
+        approved.append(received)
         finish(ANSWER, 5, True)
     finally:
         ctx.close()

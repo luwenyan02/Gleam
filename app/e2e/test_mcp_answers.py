@@ -1,6 +1,7 @@
 """本机能力说明、跨服务查询与仅重试总结。虚构数据，所有模型及 MCP 请求均由本机拦截。"""
 import json
 from pathlib import Path
+from compat_model import action, dictionary, use_compatible
 from urllib.parse import urlsplit
 
 from playwright.sync_api import expect, sync_playwright
@@ -26,6 +27,7 @@ def run(browser, width):
     stop_summary = width == 430
     ctx = browser.new_context(viewport={'width': width, 'height': 862}, color_scheme='dark' if dark else 'light',
                               has_touch=width < 500, is_mobile=width < 500, reduced_motion='reduce', service_workers='block')
+    use_compatible(ctx)
     page = ctx.new_page()
     page.set_default_timeout(8000)
     errors, outgoing, methods, model = [], [], [], []
@@ -68,14 +70,13 @@ def run(browser, width):
             discovery.append(body)
             mode='show' if not offline and len(discovery)==1 else 'plan'
             args={'mode':mode,'service':'潮汐站'}
-            call={'id':'catalog-1','type':'function','function':{'name':'discover','arguments':json.dumps(args)}}
-            return route.fulfill(headers=headers,json={'choices':[{'message':{'tool_calls':[call]},'finish_reason':'tool_calls'}]})
+            assert any(d['代号'] == 'discover' for d in dictionary(body))
+            return route.fulfill(headers=headers,json={'choices':[{'message':action('discover', args),'finish_reason':'stop'}]})
         model.append(body)
         assert 'tide.invalid' not in req.post_data
         if len(model) == 1:
-            tool, = [t['function'] for t in body['tools'] if TOOL['name'] in t['function']['description']]
-            answer = {'tool_calls': [{'id': 'tide-1', 'type': 'function', 'function': {
-                'name': tool['name'], 'arguments': json.dumps({'港口': '纸船港'}, ensure_ascii=False)}}]}
+            tool, = [d for d in dictionary(body) if TOOL['name'] in d['用途']]
+            answer = action(tool['代号'], {'港口': '纸船港'})
         elif len(model) == 2:
             assert '1.82' in req.post_data
             if stop_summary:
@@ -83,12 +84,11 @@ def run(browser, width):
                 return
             return route.fulfill(status=503, headers=headers, json={'error': 'PRIVATE_MODEL_DEBUG'})
         else:
-            assert len(model) == 3 and not body.get('tools')
+            assert len(model) == 3 and not dictionary(body)
             assert all('tool_calls' not in m for m in body['messages'])
             assert QUESTION in req.post_data and '1.82' in req.post_data
             answer = {'content': FINAL}
-        reason = 'tool_calls' if 'tool_calls' in answer else 'stop'
-        route.fulfill(headers=headers, json={'choices': [{'message': answer, 'finish_reason': reason}]})
+        route.fulfill(headers=headers, json={'choices': [{'message': answer, 'finish_reason': 'stop'}]})
 
     ctx.route('**/*', intercept)
     chat = page.locator('#sp-life-chat')

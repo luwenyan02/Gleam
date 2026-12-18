@@ -1,4 +1,5 @@
-"""原生工具能力由用户主动核验。本机虚构数据和拦截的模型回复。"""
+"""测试连接后自动判断工具能力，保留不同模型各自的结果。本机虚构数据和拦截的模型回复。"""
+from compat_model import mode_key
 import json
 import os
 import re
@@ -21,7 +22,11 @@ def run(page, width):
     requests, unexpected, errors = [], [], []
     page.set_default_timeout(7000)
     page.on('pageerror', lambda error: errors.append(str(error)))
-    state = 'ordinary'
+    state = 'unsupported'
+    model = MODEL
+
+    def mode(name):
+        return page.evaluate('key => sessionStorage.getItem(key)', mode_key(BASE, name))
 
     def intercept(route):
         req = route.request
@@ -33,15 +38,20 @@ def run(page, width):
         body = req.post_data_json
         requests.append(body)
         assert req.headers['authorization'] == 'Bearer ' + KEY
-        assert body['model'] == MODEL
-        if state == 'ordinary':
-            assert not body.get('tools')
-            return route.fulfill(json={'choices': [{'message': {'content': 'OK'}}]})
-        assert state in ('invalid', 'success')
+        assert body['model'] == model
         assert 'PRIVATE' not in req.post_data and KEY not in req.post_data
+        if not body.get('tools'):
+            assert body['messages'] == [{'role': 'user', 'content': '只回复两个字符：OK'}]
+            if state == 'bad-key':
+                return route.fulfill(status=401, json={'error': {'code': 'invalid_api_key'}})
+            return route.fulfill(json={'choices': [{'message': {'content': 'OK'}}]})
+        assert state in ('unsupported', 'invalid', 'success')
         assert len(body['messages']) == 1 and len(body['tools']) == 1
         assert body['tools'][0]['function']['name'] == 'gleam_probe'
         value = re.search('[a-f0-9-]{36}', body['messages'][0]['content'])[0]
+        if state == 'unsupported':
+            return route.fulfill(status=400, json={'error': {'code': 'unsupported_parameter',
+                'param': 'tools', 'message': 'This model does not support tools'}})
         if state == 'invalid':
             value = 'wrong'
         call = {'type': 'function', 'id': 'probe',
@@ -60,55 +70,65 @@ def run(page, width):
     }""")
     open_settings(page)
     configure(page, BASE, MODEL, KEY)
-    block = page.locator('[data-settings-detail="agent-tools"]')
-    summary = block.locator('summary')
-    test = block.locator('[data-act="ai-test-tools"]')
-    expect(summary).to_contain_text('兼容模式')
-    expect(test).to_be_hidden()
-    summary.click()
-    expect(block).to_contain_text(MODEL)
-    expect(block.locator('[data-probe-endpoint]')).to_have_attribute('data-probe-endpoint', BASE + '/chat/completions')
-    expect(block).to_contain_text('当前标签页')
-    assert not requests
-    page.locator('[data-act="ai-test"]').click()
+    card = page.locator('#sp-ai-settings section[aria-label="AI 记账"]')
+    test = card.locator('[data-act="ai-test"]')
+    expect(card.locator('#ai-thres')).to_be_visible()
+    expect(card.locator('[data-act="ai-models"]')).to_be_enabled()
+    expect(card.locator('[data-settings-detail="agent-tools"], #ai-agent-lite, [data-act="ai-test-tools"]')).to_have_count(0)
+    for text in ('识别达到阈值且分类、账户完整时自动入账。', '精简智能体', '原生模式', '兼容模式', '当前标签页'):
+        expect(card).not_to_contain_text(text)
+    assert not requests and not mode(model)
+
+    # 双击也只测试一次。模型不支持工具时，已验证的平台配置照常保存。
+    test.evaluate('button => { button.click(); button.click(); }')
     expect(page.locator('#toast')).to_contain_text('连接成功')
     expect(test).to_be_enabled()
-    expect(summary).to_contain_text('兼容模式')
-    assert len(requests) == 1
-    state = 'invalid'
-    test.click()
-    expect(page.locator('#toast')).to_contain_text('未通过')
-    expect(test).to_be_enabled()
-    expect(summary).to_contain_text('兼容模式')
-    assert len(requests) == 2
-    state = 'success'
-    test.click()
-    expect(summary).to_contain_text('原生模式')
-    assert len(requests) == 3
-    assert_usable(page, '[data-settings-detail="agent-tools"]')
-    assert summary.bounding_box()['height'] >= 44
-    assert KEY not in block.inner_html()
-    block.scroll_into_view_if_needed()
+    assert len(requests) == 2 and mode(model) == 'json'
+    assert_usable(page, '#sp-ai-settings section[aria-label="AI 记账"]')
+    assert KEY not in card.inner_html()
+    test.scroll_into_view_if_needed()
     expect(page.locator('#toast')).to_have_css('opacity', '0')
     page.screenshot(path=str(OUT / f'active-{width}.png'), animations='disabled')
-    block.locator('[data-act="ai-tools-off"]').click()
-    expect(summary).to_contain_text('兼容模式')
-    assert len(requests) == 3
+
+    # 普通连接失败不启动额外探测，旧结果不被认证错误覆盖。
+    state = 'bad-key'
     test.click()
-    expect(summary).to_contain_text('原生模式')
-    assert len(requests) == 4
+    expect(page.locator('#toast')).to_contain_text('401')
+    expect(test).to_be_enabled()
+    assert len(requests) == 3 and mode(model) == 'json'
+
+    # 探测回执必须匹配随机值，失败时也不影响普通连接。
+    state = 'invalid'
+    test.click()
+    expect(page.locator('#toast')).to_contain_text('连接成功')
+    expect(test).to_be_enabled()
+    assert len(requests) == 5 and mode(model) == 'json'
+
+    state = 'success'
+    model = 'fixture-another-model'
+    card.locator('#ai-model').fill(model)
+    card.locator('#ai-model').press('Tab')
+    expect(card.locator('#ai-model-pick')).to_have_text(model)
+    assert len(requests) == 5 and not mode(model)
+    test.click()
+    expect(page.locator('#toast')).to_contain_text('连接成功')
+    expect(test).to_be_enabled()
+    assert len(requests) == 7 and mode(model) == 'native' and mode(MODEL) == 'json'
     page.reload()
     page.locator('#fab').wait_for()
     open_settings(page)
-    expect(summary).to_contain_text('原生模式')
-    summary.click()
-    block.locator('[data-act="ai-tools-off"]').click()
-    expect(summary).to_contain_text('兼容模式')
-    page.reload()
-    page.locator('#fab').wait_for()
-    open_settings(page)
-    expect(summary).to_contain_text('兼容模式')
-    assert len(requests) == 4
+    expect(card.locator('#ai-model-pick')).to_have_text(model)
+    assert len(requests) == 7 and mode(model) == 'native' and mode(MODEL) == 'json'
+    if width == 390:
+        # 服务端升级后可在原按钮重新确认，已有的降级记录不能永久锁死。
+        model = MODEL
+        card.locator('#ai-model').fill(model)
+        card.locator('#ai-model').press('Tab')
+        expect(card.locator('#ai-model-pick')).to_have_text(model)
+        test.click()
+        expect(page.locator('#toast')).to_contain_text('连接成功')
+        expect(test).to_be_enabled()
+        assert len(requests) == 9 and mode(model) == 'native'
     assert not errors and not unexpected, (errors, unexpected)
 
 

@@ -66,7 +66,6 @@
 .ai-check input[type=checkbox]:checked::before{content:"✓";background:var(--primary);color:white;border-color:var(--primary);font-size:15px;line-height:17px;text-align:center}
 .ai-check input[type=checkbox]:focus-visible{outline:2px solid var(--primary);outline-offset:-8px;border-radius:8px}
 .ai-hint{font-size:12px;line-height:1.45;color:var(--muted);margin:-2px 0 4px;overflow-wrap:anywhere}
-.settings-details.ai-section-sep .ai-actions{margin-top:6px;margin-bottom:4px}
 [data-voice-test]{min-height:44px}
 
 .manual-contents{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px;margin:14px 0 20px}

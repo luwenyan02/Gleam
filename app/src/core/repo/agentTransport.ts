@@ -3,7 +3,7 @@ import {hasProtocolMarkup} from '../taskPresentation';
 import { nativeToolEndpoint } from '../aiChatOptions';
 import { isObject } from '../mcpSchema';
 import { AgentError, MAX_ROUNDS, parseTaskObject, taskAnswer, type ToolRequest } from '../taskLoop';
-import { requestAiChat, requestToolTurn } from './aiRepo';
+import { requestAiChat, requestToolTurn, ToolSupportError } from './aiRepo';
 import type { Destination } from './readPlanner';
 
 const compatibleInstructions=[
@@ -84,7 +84,7 @@ function decodeText(raw:string,native:boolean,index:number,onReady?:(ready:boole
 /** 每项任务固定协议和目的地，用户确认后才能修复格式。普通文字从不作为命令执行。 */
 export function agentTransport(destination:Destination,onDelta?:(text:string)=>void,onReady?:(ready:boolean)=>void,render?:Render,verify?:Verify){
   const endpoint=()=>nativeToolEndpoint(destination.baseUrl,destination.model);
-  const native=endpoint();
+  let native=endpoint();
   const checkProtocol=()=>{
     if(endpoint()!==native)throw new AgentError('stale','工具协议已变化，请重新确认任务');
   };
@@ -112,7 +112,16 @@ export function agentTransport(destination:Destination,onDelta?:(text:string)=>v
         ?[{...first,content:first.content+'\n'+format},...rest]
         :[{role:'system',content:format},...input.messages];
       if(JSON.stringify([messages,input.tools]).length>60000)throw new AgentError('budget','任务内容过长，请缩小范围');
-      const output=await requestToolTurn(destination,{...input,messages});
+      let output:unknown;
+      try {
+        output=await requestToolTurn(destination,{...input,messages});
+      } catch(error) {
+        // 只在首次请求被明确拒绝、没有执行任何工具时切换一次。
+        if (count!==1 || !(error instanceof ToolSupportError && error.unsupported)) throw error;
+        native=undefined;
+        checkProtocol();
+        return compatible(input);
+      }
       checkProtocol();
       if(!isObject(output))throw new AgentError('format','模型回复格式无效');
       if(Array.isArray(output.tool_calls)&&output.tool_calls.length>3)
@@ -124,6 +133,10 @@ export function agentTransport(destination:Destination,onDelta?:(text:string)=>v
       if(typeof output.content==='string')return decodeText(output.content,true,count,onReady,input,render,verify);
       throw new AgentError('format','模型回复格式无效');
     }
+    return compatible(input);
+  };
+
+  async function compatible(input:ToolRequest) {
     const messages=compatibleMessages(input);
     if(JSON.stringify(messages).length>60000)throw new AgentError('budget','本次内容过长，请缩小范围');
     // 结构化指令和包含本机观察的答复必须等完整响应、授权及原件复核后才能展示。
@@ -136,5 +149,5 @@ export function agentTransport(destination:Destination,onDelta?:(text:string)=>v
     });
     checkProtocol();
     return decodeText(raw,false,count,onReady,input,render,verify);
-  };
+  }
 }

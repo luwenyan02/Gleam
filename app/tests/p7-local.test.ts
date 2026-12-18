@@ -34,6 +34,7 @@ async function recordFor(input=plan):Promise<TaskData>{
     life:{result,request:{question:'核对',today,sources:input.sources,context:[]},destination}};
 }
 beforeEach(async()=>{
+  setNativeTools(destination,false); // 复用兼容协议的模拟回复
   vi.resetAllMocks();
   vi.useFakeTimers({toFake:['Date']});vi.setSystemTime(stamp);
   await db.delete();await db.open();

@@ -1,5 +1,6 @@
 import {getLifeNote} from '../../core/repo/lifeRepo';
-import {runLiteTask} from '../../core/agentLite/runLiteTask';
+import {requestToolTurn,ToolSupportError} from '../../core/repo/aiRepo';
+import {runLiteTask,resetLiteSession} from '../../core/agentLite/runLiteTask';
 import {nativeToolEndpoint,restoreToolMode} from '../../core/aiChatOptions';
 import {runPersonalTask,type AgentOptions,type TaskAnswer} from '../../core/repo/taskAgent';
 import {getExtensions} from '../../core/repo/extensionRepo';
@@ -249,31 +250,32 @@ export function startChatReply(
           }
           if(memory)await assertTurnFresh(memory);
         };
-        const [assets, liteEnabled] = await Promise.all([getExtensions(), getSetting('life.agentLite')]);
         await restoreToolMode(destination);
         const user=draft.messages[messageIndex];
         if(user.unanswered&&!regenerate&&!memory&&!hasMaterial(user)&&!options.ledgerAnalysis&&!options.photos?.length&&
           !localOnly(question)&&!draft.aiExcluded)failedQuestion=user;
-        if (liteEnabled && !agent.skillId) {
-          if (nativeToolEndpoint(destination.baseUrl, destination.model)) {
-            return runLiteTask({
-              ...agent,
-              signal,
-              sessionKey: draft.key,
-              turnCursor: messageIndex,
-              regenerate,
-              question,
-              destination,
-              check,
-              memory: memory?.item.text,
-              onStep: input.onAgentStep,
+        // 普通聊天默认走本机智能体。显式综合任务和指定技能仍需完整的扩展目录。
+        if (agent.auto !== false && !agent.skillId && nativeToolEndpoint(destination.baseUrl, destination.model)) {
+          let requests = 0;
+          try {
+            return await runLiteTask({
+              ...agent, signal, sessionKey:draft.key, turnCursor:messageIndex, regenerate,
+              question, destination, check, memory:memory?.item.text, onStep:input.onAgentStep,
+              autoRecall:!memoryAllowed || options.skipRecall ? false : undefined,
+              requestFn:(target,request) => {
+                requests++;
+                return requestToolTurn(target,request);
+              },
             });
+          } catch (error) {
+            if (requests!==1 || !(error instanceof ToolSupportError && error.unsupported)) throw error;
+            signal.throwIfAborted();
+            agent.stopSignal?.throwIfAborted();
+            resetLiteSession(draft.key);
+            reply.agentNotice='当前模型不支持部分工具，已自动调整。';
           }
-          const fallbackTask = await runPersonalTask({...agent,question,signal,destination,check,assets,history,memory:memory?.item.text,
-            manualMemory:memory?.automatic===false,onDelta:input.onDelta,onStep:input.onAgentStep});
-          fallbackTask.liteFallbackNotice = '当前模型尚未核验原生工具协议，本次暂沿用旧模式（可在「AI 配置 → 工具调用」核验）。';
-          return fallbackTask;
         }
+        const assets=await getExtensions();
         return runPersonalTask({...agent,question,signal,destination,check,assets,history,memory:memory?.item.text,
           manualMemory:memory?.automatic===false,onDelta:input.onDelta,onStep:input.onAgentStep});
       };
@@ -326,7 +328,6 @@ export function startChatReply(
       if(task){
         taskEvidence.set(draft.messages.at(-1)!,task);
         owners.set(task,owner);
-        if(task.liteFallbackNotice) reply.agentNotice = task.liteFallbackNotice;
       }
       if (options.ledgerReview && options.expectedDestination) reportEvidence.set(draft.messages.at(-1)!,{
         review:options.ledgerReview,destination:{...options.expectedDestination},

@@ -1,3 +1,4 @@
+import {setNativeTools} from '../src/core/aiChatOptions';
 import 'fake-indexeddb/auto';
 import {it,expect,vi,beforeEach} from 'vitest';
 import {db} from '../src/core/db';
@@ -21,6 +22,7 @@ const run=async(question:string,deny?:(r:ReviewRequest)=>boolean)=>runPersonalTa
   confirm:async info=>{reviews.push(info);return deny?.(info)?'no':'yes';}
 });
 beforeEach(async()=>{
+  setNativeTools(destination,false); // 复用兼容协议的模拟回复
   vi.resetAllMocks();reviews.length=0;await db.delete();await db.open();
   await setSetting('ai.baseUrl',destination.baseUrl);await setSetting('ai.model',destination.model);
   const tool={name:'sample',description:'按版本核实纸型',enabled:true,readOnlyHint:true,

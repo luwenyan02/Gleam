@@ -1,10 +1,8 @@
 import './settings.css';
 import { esc } from '../../core/esc';
 import { emit, on } from '../../core/store';
-import { getSetting, setSetting } from '../../core/repo/settingsRepo';
-import { testAiConnection, listAiModels, verifyNativeTools } from '../../core/repo/aiRepo';
-import { nativeToolEndpoint, rememberToolMode, restoreToolMode, toolProbeEndpoint } from '../../core/aiChatOptions';
-import { formatModelDestination } from '../../core/aiModels';
+import { getSetting } from '../../core/repo/settingsRepo';
+import { testAiConnection, listAiModels, detectModelTools } from '../../core/repo/aiRepo';
 import { AI_PROVIDERS, buildModelChoices, matchProviderId, modelPreset } from './providers';
 import { registerSubpage, openSubpage, SUBPAGE_CLOSE_EVENT } from '../shell/router';
 import { showToast } from '../shell/toast';
@@ -66,7 +64,7 @@ async function refresh(): Promise<void> {
   if (token !== settingsRefreshToken || !el.isConnected) return;
   // [AI] AI 记账配置（OpenAI 兼容接口 + 自动入账阈值）
   const loaded = await Promise.all([
-    initializeAiProviderProfiles(), getSetting('ai.modelCatalogCache'), isAiRemembered(), getSetting('life.agentLite'),
+    initializeAiProviderProfiles(), getSetting('ai.modelCatalogCache'), isAiRemembered(),
   ]).catch(() => undefined);
   if (!loaded) {
     const saved = await isAiRemembered().catch(() => false);
@@ -76,12 +74,11 @@ async function refresh(): Promise<void> {
     syncVoiceConnectionTest(el);
     return;
   }
-  const [config, modelCache, remembered, agentLite] = loaded;
+  const [config, modelCache, remembered] = loaded;
   const { baseUrl: aiBase, model: aiModel, apiKey: aiKey, threshold: aiThreshold, providerId } = config;
   if (!el.isConnected) return;
 
   // [AI] 平台回显（按 baseUrl 前缀匹配，匹配不上=自定义）
-  await restoreToolMode({baseUrl:aiBase,model:aiModel});
   const providerLabel = providerId !== 'custom'
     ? (AI_PROVIDERS.find((p) => p.id === providerId)?.name ?? '自定义')
     : '自定义';
@@ -96,9 +93,6 @@ async function refresh(): Promise<void> {
   const restoreAiKeyDraft = el.dataset.aiProvider === providerId && el.dataset.aiBase === aiBase ? preserveAiKeyDraft(el) : () => {};
   el.dataset.aiProvider = providerId;
   el.dataset.aiBase = aiBase;
-  el.dataset.aiModel = aiModel;
-  const nativeTools = !!nativeToolEndpoint(aiBase,aiModel);
-  const probeEndpoint = toolProbeEndpoint(aiBase);
   const voiceWorkspaceInput = el.querySelector<HTMLInputElement>('#voice-bailian-workspace');
   const voiceWorkspaceDraft = voiceWorkspaceInput?.dataset.voiceDirty ? voiceWorkspaceInput.value : undefined;
   const voiceKeyDraft = isVoiceKeyWritePending() ? '' : el.querySelector<HTMLInputElement>('#voice-bailian-key')?.value ?? '';
@@ -126,37 +120,17 @@ async function refresh(): Promise<void> {
             <label class="ai-check"><input type="checkbox" id="ai-remember" aria-describedby="ai-remember-note"${remembered ? ' checked' : ''}><span>在此浏览器记住 AI 配置</span></label>
             <p class="ai-hint" id="ai-remember-note">${remembered
               ? '关闭后将清除本浏览器保存的密钥与配置。'
-              : '仅当前标签页有效；开启后在本机加密保存。'}</p>
+              : '关闭此页后需重填，开启后在本机加密保存。'}</p>
           </div>` : ''}
         <label>自动入账阈值
           <div class="ai-thres"><input id="ai-thres" type="range" min="50" max="100" step="5" value="${aiThreshold}"><span class="num" id="ai-thres-val">${aiThreshold}%</span></div>
         </label>
-        <p class="ai-hint">识别达到阈值且分类、账户完整时自动入账。</p>
       </div>
       <div class="field ai-section-sep"><span>连接测试</span>
         <div class="ai-actions">
           <button class="chip" data-act="ai-models">获取模型列表</button>
           <button class="chip" data-act="ai-test">测试连接</button>
         </div>
-      </div>
-      <details class="settings-details ai-section-sep" data-settings-detail="agent-tools">
-        <summary>工具调用 · ${nativeTools ? '原生模式' : '兼容模式'}</summary>
-        ${probeEndpoint && aiModel.trim() ? `
-          <p class="ai-hint" data-probe-endpoint="${esc(probeEndpoint)}" title="${esc(probeEndpoint)}">${nativeTools
-            ? `当前标签页已启用（${esc(formatModelDestination({ baseUrl: aiBase, model: aiModel }))}），仅发测试题核验。`
-            : `当前标签页未核验（${esc(formatModelDestination({ baseUrl: aiBase, model: aiModel }))}），核验仅发测试题。`}</p>
-          <div class="ai-actions">
-            ${nativeTools ? '<button class="chip" data-act="ai-tools-off">改用兼容模式</button>' : ''}
-            <button class="chip" data-act="ai-test-tools">${nativeTools ? '重新核验' : '核验原生工具'}</button>
-          </div>` : '<p class="ai-hint">请先配置 HTTPS 地址和模型。</p>'}
-      </details>
-      <div class="ai-opt-block ai-section-sep">
-        <label class="ai-check"><input type="checkbox" id="ai-agent-lite" aria-describedby="ai-agent-lite-note"${agentLite ? ' checked' : ''}><span>精简智能体（实验）</span></label>
-        <p class="ai-hint" id="ai-agent-lite-note">${agentLite && !nativeTools
-          ? '尚未核验原生工具协议，暂沿用旧模式，请先在上方核验。'
-          : agentLite
-          ? '已启用，同会话免重复授权（不含扩展技能）。'
-          : '开启后同会话免重复授权，需先核验原生工具。'}</p>
       </div>
     </section>
 
@@ -193,9 +167,9 @@ export function initAiSettings(): void {
       body = el;
       customModel = false;
       mountVoiceConnectionTest(el);
-      let probe: AbortController | undefined;
+      const lifetime = new AbortController();
       el.closest('.subpage')?.addEventListener(SUBPAGE_CLOSE_EVENT, () => {
-        probe?.abort();
+        lifetime.abort();
         if (body === el) { body = undefined; settingsRefreshToken++; }
       }, { once: true });
       el.addEventListener('click', (e) => {
@@ -204,40 +178,18 @@ export function initAiSettings(): void {
         const act = t.closest<HTMLElement>('[data-act]')?.dataset.act;
         if (act === 'ai-reload') { void refresh(); }
         else if (act === 'ai-forget') { rememberAi(el, false); }
-        else if (act === 'ai-test-tools' || act === 'ai-tools-off') {
-          if (probe) { probe.abort(); return; }
-          if (aiActionPending) return;
-          const destination = { baseUrl: el.dataset.aiBase!.trim(), model: el.dataset.aiModel!.trim() };
-          if (act === 'ai-tools-off') {
-            void rememberToolMode(destination,false).then(()=>{
-              if(body===el){showToast('已改用兼容模式');void refresh();}
-            });
-            return;
-          }
-          // 使用已展示的地址与型号，等待输入保存后再次核对，防止在旧表单上误测其他目的地。
-          const controller = new AbortController();
-          probe = controller;
-          const button = t.closest<HTMLButtonElement>('[data-act]')!;
-          void aiAction(el, async () => {
-            if (controller.signal.aborted || body !== el) return;
-            await verifyNativeTools(destination,controller.signal).catch(error=>{
-              if (!controller.signal.aborted) throw error;
-            });
-            if (body === el) showToast(controller.signal.aborted ? '已停止核验' : '已通过核验，当前标签页启用原生工具');
-          }).finally(()=>{ probe = undefined; });
-          button.disabled = false;
-          button.textContent = '停止核验';
-        }
         else if (act === 'ai-test') {
-          // [AI] 发一次最小请求验证 baseUrl/model/apiKey 可用
           const btn = t.closest<HTMLButtonElement>('[data-act]')!;
           if (btn.disabled) return;
           btn.disabled = true;
           btn.textContent = '测试中…';
           const expected = { providerId: el.dataset.aiProvider!, baseUrl: el.dataset.aiBase! };
           void aiAction(el, async () => {
-            await testAndSaveAiProvider(testAiConnection, expected);
+            if (lifetime.signal.aborted) return;
+            const destination = await testAndSaveAiProvider(testAiConnection, expected);
+            if (lifetime.signal.aborted || body !== el) return;
             showToast('连接成功，已保存此平台配置');
+            await detectModelTools(destination, lifetime.signal);
           });
         } else if (act === 'ai-models') {
           // [AI] 拉取平台 /models：成功后存 'ai.recentModels' 并重渲染进下拉；失败 toast 引导
@@ -312,13 +264,6 @@ export function initAiSettings(): void {
       el.addEventListener('change', (e) => {
         const t = e.target as HTMLInputElement;
         if (t.id === 'ai-remember') { rememberAi(el, t.checked); return; }
-        if (t.id === 'ai-agent-lite') {
-          void setSetting('life.agentLite', t.checked).then(() => {
-            emit('settings-changed', { key: 'life.agentLite' });
-            showToast(t.checked ? '已开启 agent-lite 实验模式' : '已关闭 agent-lite 实验模式');
-          });
-          return;
-        }
         if (handleVoiceSettingsChange(t)) return;
         if (handleAiKeyChange(t)) return;
         const value = t.value.trim();

@@ -29,10 +29,11 @@ def test_model_connection(page, provider, calls, destinations):
     base=page.locator('#ai-base').input_value().rstrip('/')
     page.locator('[data-act="ai-test"]').click()
     page.wait_for_function('document.querySelector("[data-act=ai-test]").textContent==="测试连接"')
-    assert len(calls)==before+1, '本次连接测试必须发出一次新请求'
-    assert calls[-1]['model']==model
+    assert len(calls)==before+2, '连接测试和虚构工具检测各一次'
+    assert not calls[-2].get('tools') and calls[-1]['tools'][0]['function']['name']=='gleam_probe'
+    assert calls[-2]['model']==calls[-1]['model']==model
     endpoint=base+('/chat/completions' if base.endswith(('/v1','/v4')) else '/v1/chat/completions')
-    assert destinations[-1]==(endpoint,f'Bearer {FIXTURE_KEYS[provider]}'), '请求地址和Key必须属于当前平台'
+    assert destinations[-2]==destinations[-1]==(endpoint,f'Bearer {FIXTURE_KEYS[provider]}'), '请求地址和Key必须属于当前平台'
 
 def fixture(page):
     seed(page, amount=4865025)
@@ -129,12 +130,12 @@ def models(page, width):
     expect(page.locator('#ai-model')).to_be_focused()
     expect(page.locator('#ai-model-capability')).to_have_text('图片、文字')
     test_model_connection(page,'dashscope',calls,destinations)
-    assert calls[-1]['model']=='deepseek-v4.1-flash-1017'
+    assert calls[-2]['model']=='deepseek-v4.1-flash-1017'
     page.locator('#ai-model-pick').click();page.locator('.picker-panel.open').wait_for()
     page.locator('.picker-item[data-value="qwen3.8-flash"]').click();page.locator('.picker-mask').wait_for(state='detached')
     page.wait_for_function('document.querySelector("#ai-model").value==="qwen3.8-flash"')
     test_model_connection(page,'dashscope',calls,destinations)
-    assert calls[-1]['enable_thinking'] is False and calls[-1]['temperature']==0
+    assert calls[-2]['enable_thinking'] is False and calls[-2]['temperature']==0
     page.locator('#ai-provider').click();page.locator('.picker-item[data-value="openai"]').click();page.locator('.picker-mask').wait_for(state='detached')
     expect(page.locator('#ai-base')).to_have_value(PROVIDER_DEFAULTS['openai'][0])
     expect(page.locator('#ai-model')).to_have_value(PROVIDER_DEFAULTS['openai'][1])
@@ -143,7 +144,7 @@ def models(page, width):
     page.locator('#ai-model-pick').click();page.locator('.picker-item[data-value="gpt-6-astra"]').click();page.locator('.picker-mask').wait_for(state='detached')
     page.wait_for_function('document.querySelector("#ai-model").value==="gpt-6-astra"')
     test_model_connection(page,'openai',calls,destinations)
-    assert calls[-1]['model']=='gpt-6-astra' and 'temperature' not in calls[-1]
+    assert calls[-2]['model']=='gpt-6-astra' and 'temperature' not in calls[-2]
     page.route('**/models',lambda route:route.fulfill(json={'data':[{'id':'gpt-6-astra'}]+[{'id':f'api-extra-{i}'} for i in range(20)]}))
     page.locator('[data-act="ai-models"]').click()
     page.wait_for_function('document.querySelector("[data-act=ai-models]").textContent==="获取模型列表"')
@@ -211,7 +212,7 @@ def catalog_models(page, width, calls, destinations):
         expect(page.locator('#ai-model-capability')).to_have_text(capability)
         test_model_connection(page,provider,calls,destinations)
         saved_models[provider]=model
-        payload=calls[-1]
+        payload=calls[-2]
         assert payload['model']==model, payload
         if provider in ('openai','moonshot','zhipu'):
             assert 'temperature' not in payload, payload

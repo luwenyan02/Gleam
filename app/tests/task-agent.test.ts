@@ -1,3 +1,4 @@
+import {setNativeTools} from '../src/core/aiChatOptions';
 import 'fake-indexeddb/auto';
 import {it,expect,vi,beforeEach} from 'vitest';
 import {db} from '../src/core/db';
@@ -15,6 +16,7 @@ const run=async()=>runPersonalTask({...options,assets:await getExtensions()});
 const request=vi.mocked(requestAiChat),mcp=vi.mocked(callMcpTool);
 const offer=(name:string,args:object={})=>request.mockResolvedValueOnce(JSON.stringify({name,args}));
 beforeEach(async()=>{
+  setNativeTools(destination,false); // 复用兼容协议的模拟回复
   vi.resetAllMocks();await db.delete();await db.open();
   await setSetting('ai.baseUrl',destination.baseUrl);await setSetting('ai.model',destination.model);
   const tool={name:'availability',description:'空闲时间',inputSchema:{type:'object',properties:{where:{type:'string'}},additionalProperties:false},enabled:true};
@@ -335,6 +337,7 @@ it('跨来源个人资料需要先选择本机目录，选择本身不查资料�
 });
 it('只要用户禁止搜索，即使支持搜索也不向模型提供该入口',async()=>{
   const endpoint={model:'qwen3.8-max',baseUrl:'https://dashscope.aliyuncs.com/compatible-mode/v1'};
+  setNativeTools(endpoint,false);
   await setSetting('ai.baseUrl',endpoint.baseUrl);await setSetting('ai.model',endpoint.model);
   request.mockResolvedValue('{"answer":"好的"}');
   const run=(question:string)=>runPersonalTask({...options,question,auto:true,assets:current,destination:endpoint});

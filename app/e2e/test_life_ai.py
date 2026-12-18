@@ -1,4 +1,5 @@
 """生活 AI 对话验收：所有数据均为虚构，外部请求由本地 mock 拦截。"""
+from compat_model import mode_key
 import json
 import os
 from pathlib import Path
@@ -28,7 +29,14 @@ def set_life_ai_enabled(page, enabled):
     })''', enabled)
 
 
+def text_only_model(page, model):
+    # 此虚构接口仅提供文本和流式回复，模拟已检测到的工具能力；其他地址、型号仍走默认路径。
+    key = mode_key('https://life-ai.invalid/v1', model)
+    page.evaluate("key => sessionStorage.setItem(key, 'json')", key)
+
+
 def configure(page):
+    text_only_model(page, 'test-model')
     page.evaluate('''async () => {
       sessionStorage.setItem('gleam-secret:ai.apiKey', 'synthetic-test-key');
       const db = await new Promise(resolve => { const r = indexedDB.open('GleamDB'); r.onsuccess = () => resolve(r.result); });
@@ -91,6 +99,7 @@ def run(page, width):
 
     def mock(route):
         payload = route.request.post_data_json
+        assert 'tools' not in payload
         payloads.append(payload)
         if hold[0]:
             held.append(route)
@@ -131,6 +140,7 @@ def run(page, width):
     same_photo = image(page, '虚构聊天首图.png', '#cfa66e')
     page.locator('[data-life-chat-photo]').click()
     page.locator('#lchat-file').set_input_files(same_photo)
+    text_only_model(page, 'test-model-2')
     page.evaluate('''async () => { const db=await new Promise(r=>{const q=indexedDB.open('GleamDB');q.onsuccess=()=>r(q.result)}); const tx=db.transaction('settings','readwrite');tx.objectStore('settings').put({key:'ai.model',value:'test-model-2'});await new Promise(r=>tx.oncomplete=r);db.close(); }''')
     page.locator('#life-chat-input').fill('还有一杯热茶。')
     page.locator('[data-life-chat-send]').click()

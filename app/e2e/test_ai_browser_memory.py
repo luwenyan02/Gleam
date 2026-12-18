@@ -77,9 +77,12 @@ def connect(page, calls, profile):
     page.locator('[data-act="ai-test"]').click()
     expect(page.locator('#toast')).to_contain_text('已保存此平台配置')
     expect(page.locator('#ai-provider')).to_be_enabled()
-    assert calls == [(base + '/chat/completions', 'Bearer ' + key, {
+    assert len(calls) == 2
+    assert calls[0] == (base + '/chat/completions', 'Bearer ' + key, {
         'model': model, 'temperature': 0, 'messages': [{'role': 'user', 'content': '只回复两个字符：OK'}],
-    })]
+    })
+    assert calls[1][:2] == calls[0][:2] and calls[1][2]['model'] == model
+    assert calls[1][2]['tools'][0]['function']['name'] == 'gleam_probe'
     calls.clear()
 
 

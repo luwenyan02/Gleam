@@ -1,3 +1,4 @@
+import {setNativeTools} from '../src/core/aiChatOptions';
 import 'fake-indexeddb/auto';
 import {it,expect,vi,beforeEach} from 'vitest';
 import {db} from '../src/core/db';
@@ -21,6 +22,7 @@ const run=async(params:Partial<AgentOptions>={})=>runPersonalTask({
   assets:await getExtensions(),confirm:async info=>{reviews.push(info);return 'yes';},...params,
 });
 beforeEach(async()=>{
+  setNativeTools(destination,false); // 复用兼容协议的模拟回复
   vi.resetAllMocks();reviews.length=0;await db.delete();await db.open();
   await setSetting('ai.baseUrl',destination.baseUrl);await setSetting('ai.model',destination.model);
   const tool={name:'sizes',description:'清单',enabled:true,readOnlyHint:true,

@@ -134,6 +134,54 @@ describe('agent-lite runLiteTask runner', () => {
     expect(ans2.reply).toBe('排除第 2 笔和第 4 笔后，剩余 165.55 元。');
   });
 
+  it.each(['撤回授权', '更换模型', '切换后换回原模型'])('%s 后不重发旧观察和助手摘要，试算引用失效', async (action) => {
+    const options = {
+      sessionKey: 's1', today: '2026-11-30', destination, signal: new AbortController().signal,
+      check: async () => {}, confirm: vi.fn(async () => 'yes' as const),
+    };
+    const query = tc('q', 'query_ledger', {
+      queries: [{ from: '2026-11-01', to: '2026-11-30', types: ['expense'], where: [], order: 'oldest' }],
+    });
+    await runLiteTask({
+      ...options, question: '查十一月支出',
+      requestFn: vi.fn().mockResolvedValueOnce({ tool_calls: [query] }).mockResolvedValueOnce({ content: '摘要：239.55 元。' }),
+    });
+    expect(getGrantedLiteSources('s1', destination)).toEqual(['ledger']);
+    if (action === '撤回授权') revokeLiteSessionConsent('s1');
+    else if (action === '切换后换回原模型') expect(getGrantedLiteSources('s1', otherDest)).toEqual([]);
+    const next = action === '更换模型' ? otherDest : destination;
+    await setSetting('ai.model', next.model);
+    const req = vi.fn().mockResolvedValueOnce({ tool_calls: [tc('t', 'ledger_trial', { ref: 'L1', op: 'inspect' })] })
+      .mockResolvedValueOnce({ content: '无法读取原试算。' });
+    const result = await runLiteTask({ ...options, destination: next, turnCursor: 2, question: '还有什么？', requestFn: req });
+    const sent = JSON.stringify(req.mock.calls.map(([, input]) => input.messages));
+    expect(sent).not.toMatch(/23955|239\.55|保鲜盒/);
+    expect(sent).toContain('未找到账单引用');
+    expect(result.records).toEqual([]);
+    expect(getGrantedLiteSources('s1', next)).toEqual([]);
+    await runLiteTask({
+      ...options, destination: next, turnCursor: 4, question: '重新查一下',
+      requestFn: vi.fn().mockResolvedValueOnce({ tool_calls: [query] }).mockResolvedValueOnce({ content: '已查。' }),
+    });
+    expect(options.confirm).toHaveBeenCalledTimes(2);
+  });
+
+  it('回传账单前撤回授权会停止待发送请求', async () => {
+    const req = vi.fn().mockResolvedValueOnce({ tool_calls: [
+      tc('q', 'query_ledger', { queries: [{ from: '2026-11-01', to: '2026-11-30', types: ['expense'], where: [], order: 'oldest' }] }),
+    ] }).mockResolvedValueOnce({ content: '不应收到此响应' });
+    const result = await runLiteTask({
+      sessionKey: 's1', today: '2026-11-30', destination, signal: new AbortController().signal,
+      confirm: async () => 'yes', question: '查看账单', requestFn: req,
+      check: async () => {
+        if (getGrantedLiteSources('s1', destination).length) revokeLiteSessionConsent('s1');
+      },
+    });
+    expect(req).toHaveBeenCalledTimes(1);
+    expect(result.cancelled).toBe(true);
+    expect(getGrantedLiteSources('s1', destination)).toEqual([]);
+  });
+
   it('只 inspect 未排除时卡片标明未调整且回答末尾附原始合计说明', async () => {
     const confirm = vi.fn(async () => 'yes' as const);
     const req = vi

@@ -1,3 +1,4 @@
+import {setNativeTools} from '../src/core/aiChatOptions';
 import 'fake-indexeddb/auto';
 import {expect,it,vi} from 'vitest';
 import {createPlan} from '../src/core/repo/agentPlan';
@@ -199,6 +200,7 @@ it('重试仍占原执行预算，映射只在本次执行中可核对，重复�
 it.each([true,false])('入口实测 auto=%s，首次与重试分别显示依赖，拒绝重试不出站，服务收不到映射',async auto=>{
   await db.delete();await db.open();
   const destination={model:'fixture',baseUrl:'https://synthetic.invalid/v1'};
+  setNativeTools(destination,false); // 复用兼容协议的模拟回复
   await setSetting('ai.baseUrl',destination.baseUrl);
   await setSetting('ai.model',destination.model);
   const first={name:'start',description:'读值',inputSchema:shape({}),enabled:true};

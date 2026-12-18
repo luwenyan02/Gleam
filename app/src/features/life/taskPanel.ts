@@ -71,7 +71,7 @@ export async function taskMenu(signal:AbortSignal,options:boolean|TaskMenuOption
     </div>
     <h4>快捷操作</h4>
     ${option('拾光代办','完成心愿、关联账单或保存日程安排','check','data-assistant-action')}
-    ${option('综合分析任务','跨多类资料分步查核、对比或规划','spark','data-task-general')}
+    ${option('综合分析任务','可使用个人技能和 MCP 服务，跨资料分析','spark','data-task-general')}
     ${active.length?'<h4>我的技能</h4>':''}
     ${active.map(s=>option(s.name,s.description,'idea',`data-task-select="${esc(s.id)}"`)).join('')}
     ${hasMode?option('恢复默认对话','取消本次范围或任务限定','chat','data-task-reset'):''}

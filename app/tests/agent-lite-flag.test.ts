@@ -8,32 +8,24 @@ import {
   sanitizeDumpForBackup,
   undoSnapshot,
 } from '../src/core/repo/backupRepo';
-import { getSetting, setSetting } from '../src/core/repo/settingsRepo';
+import { SETTING_DEFAULTS } from '../src/core/types';
 
 beforeEach(async () => {
   await db.delete();
   await db.open();
 });
 
-it('life.agentLite 默认关闭且可在本机持久化切换', async () => {
-  expect(await getSetting('life.agentLite')).toBe(false);
-  await setSetting('life.agentLite', true);
-  expect(await getSetting('life.agentLite')).toBe(true);
-});
-
-it('备份脱敏导出不包含 life.agentLite，外部恢复不开启且本机快照恢复保留状态', async () => {
-  await setSetting('life.agentLite', true);
-  const dump = await exportAll();
-  const sanitized = sanitizeDumpForBackup(dump);
-  expect(sanitized.settings.some((row) => (row as { key?: string }).key === 'life.agentLite')).toBe(false);
-
+it('不再注册实验开关，旧记录不随备份导入导出，快照保留本地数据', async () => {
+  expect(SETTING_DEFAULTS).not.toHaveProperty(['life.agentLite']);
+  const key = 'life.agentLite';
+  await db.settings.put({key,value:false,updatedAt:1});
+  const dump = sanitizeDumpForBackup(await exportAll());
+  expect(dump.settings.some((row) => (row as {key?:string}).key === key)).toBe(false);
   const snapId = await createSnapshot('restore', '测试快照');
-  await setSetting('life.agentLite', false);
+  await db.settings.put({key,value:true,updatedAt:2});
   await undoSnapshot(snapId);
-  expect(await getSetting('life.agentLite')).toBe(true);
-
-  const externalDump = sanitizeDumpForBackup(await exportAll());
-  externalDump.settings.push({ key: 'life.agentLite', value: true, updatedAt: 1 });
-  await restoreAll(externalDump);
-  expect(await getSetting('life.agentLite')).toBe(false);
+  expect((await db.settings.get(key))?.value).toBe(false);
+  dump.settings.push({key,value:true,updatedAt:1});
+  await restoreAll(dump);
+  expect(await db.settings.get(key)).toBeUndefined();
 });

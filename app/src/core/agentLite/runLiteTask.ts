@@ -9,7 +9,7 @@ import { guard, type Destination } from '../repo/readPlanner';
 import { getSetting } from '../repo/settingsRepo';
 import type { AgentOptions, TaskAnswer } from '../repo/taskAgent';
 import { AgentError, type ToolRequest } from '../taskLoop';
-import { createSessionConsent, type SessionConsent } from './consent';
+import { createSessionConsent, destinationKey, type SessionConsent } from './consent';
 import { runLiteLoop, type LiteObservation, type LiteSource } from './loop';
 import { applyMoneyCheck } from './money';
 import { createToolsContext, createLiteTools, type LiteTrialSnapshot, type ToolsContext } from './tools';
@@ -53,6 +53,8 @@ const TOOL_STEPS: Record<string, string> = {
 };
 
 interface LiteSessionState {
+  destination: string;
+  lifetime: AbortController;
   consent: SessionConsent;
   transcript: LiteTranscript;
   ledgerRefs: ToolsContext['ledgerRefs'];
@@ -61,10 +63,18 @@ interface LiteSessionState {
 
 const sessions = new Map<string, LiteSessionState>();
 
+function currentSession(sessionKey: string, destination: Destination): LiteSessionState | undefined {
+  const state = sessions.get(sessionKey);
+  if (!state || state.destination === destinationKey(destination)) return state;
+  resetLiteSession(sessionKey);
+}
+
 function getOrCreateSession(sessionKey: string, destination: Destination): LiteSessionState {
-  let state = sessions.get(sessionKey);
+  let state = currentSession(sessionKey, destination);
   if (!state) {
     state = {
+      destination: destinationKey(destination),
+      lifetime: new AbortController(),
       consent: createSessionConsent(destination),
       transcript: createLiteTranscript(),
       ledgerRefs: new Map(),
@@ -76,16 +86,19 @@ function getOrCreateSession(sessionKey: string, destination: Destination): LiteS
 }
 
 export function getGrantedLiteSources(sessionKey: string, destination: Destination): LiteSource[] {
-  const state = sessions.get(sessionKey);
+  const state = currentSession(sessionKey, destination);
   return state ? state.consent.grantedList(destination) : [];
 }
 
 export function revokeLiteSessionConsent(sessionKey: string): void {
-  sessions.get(sessionKey)?.consent.revoke();
+  // 模型上下文和试算引用都可能含已撤回的原文。仅丢弃发送缓存，保留本机聊天记录。
+  resetLiteSession(sessionKey);
 }
 
 export function resetLiteSession(sessionKey: string): void {
+  const state = sessions.get(sessionKey);
   sessions.delete(sessionKey);
+  state?.lifetime.abort();
 }
 
 export interface LiteTaskOptions extends Pick<
@@ -139,7 +152,7 @@ export async function runLiteTask(opts: LiteTaskOptions): Promise<TaskAnswer> {
   assertModelSend(opts.question);
   await restoreToolMode(opts.destination);
   if (!nativeToolEndpoint(opts.destination.baseUrl, opts.destination.model)) {
-    throw new AgentError('protocol', '当前模型未核验原生工具协议，暂不可使用精简模式');
+    throw new AgentError('protocol', '当前模型能力已变化，请重试');
   }
 
   const session = getOrCreateSession(opts.sessionKey, opts.destination);
@@ -150,12 +163,6 @@ export async function runLiteTask(opts: LiteTaskOptions): Promise<TaskAnswer> {
       if (entry.createdTurnCursor >= turnCursor) session.ledgerRefs.delete(ref);
     }
   }
-
-  const linkedController = new AbortController();
-  const abortLinked = () => linkedController.abort();
-  opts.signal.addEventListener('abort', abortLinked, { once: true });
-  opts.stopSignal?.addEventListener('abort', abortLinked, { once: true });
-  if (opts.signal.aborted || opts.stopSignal?.aborted) linkedController.abort();
 
   const steps: string[] = [];
   let proposal: ActionProposal | undefined;
@@ -207,6 +214,11 @@ export async function runLiteTask(opts: LiteTaskOptions): Promise<TaskAnswer> {
 
   const systemPrompt = buildSystemPrompt(opts.today, opts.allowedSources);
 
+  const signals = [opts.signal, session.lifetime.signal, ...(opts.stopSignal ? [opts.stopSignal] : [])];
+  if (signals.some((signal) => signal.aborted)) return { reply: '', steps, sources: [], records: [], cancelled: true };
+  const linkedController = new AbortController();
+  const abortLinked = () => linkedController.abort();
+  for (const signal of signals) signal.addEventListener('abort', abortLinked, { once: true });
   try {
     const beforeModelRequest = async (sig: AbortSignal) => {
       sig.throwIfAborted();
@@ -224,6 +236,7 @@ export async function runLiteTask(opts: LiteTaskOptions): Promise<TaskAnswer> {
       const currentTurnSlice = loopMessages.slice(1) as Array<Record<string, unknown>>;
       const built = session.transcript.buildRequestMessages(systemPrompt, currentTurnSlice, opts.destination, 60_000);
       opts.onStep?.(loopTools.length ? '思考下一步' : '整理回复');
+      sig.throwIfAborted();
       const out = await requestFn(opts.destination, {
         messages: built,
         tools: loopTools,
@@ -255,6 +268,7 @@ export async function runLiteTask(opts: LiteTaskOptions): Promise<TaskAnswer> {
         },
         sig,
       );
+      sig.throwIfAborted();
       if (!ans) throw new DOMException('已取消任务', 'AbortError');
       if (ans === 'yes') {
         session.consent.grant(source, opts.destination);
@@ -287,7 +301,7 @@ export async function runLiteTask(opts: LiteTaskOptions): Promise<TaskAnswer> {
       };
     }
 
-    if (loopRes.status === 'stopped') {
+    if (loopRes.status === 'stopped' || linkedController.signal.aborted) {
       return { reply: '', steps, sources: [], records: [], cancelled: true };
     }
 
@@ -355,7 +369,6 @@ export async function runLiteTask(opts: LiteTaskOptions): Promise<TaskAnswer> {
       ...(trials.length ? { liteTrials: trials } : {}),
     };
   } finally {
-    opts.signal.removeEventListener('abort', abortLinked);
-    opts.stopSignal?.removeEventListener('abort', abortLinked);
+    for (const signal of signals) signal.removeEventListener('abort', abortLinked);
   }
 }

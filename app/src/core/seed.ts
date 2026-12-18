@@ -104,8 +104,6 @@ export async function seedIfNeeded(): Promise<void> {
     );
     // 默认设置全量落库（含 seeded 标记）
     for (const [key, value] of Object.entries(SETTING_DEFAULTS)) {
-      // 实验开关仅在用户显式切换时落库，避免默认库导出脱敏后与恢复行数不一致
-      if (key === 'life.agentLite') continue;
       await setSetting(key as keyof typeof SETTING_DEFAULTS, key === 'app.seeded' ? true : (value as never));
     }
   });
