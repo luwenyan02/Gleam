@@ -165,8 +165,8 @@ function isNeutral(source: PaymentSource, kind: string, direction: string): bool
 }
 
 function invalidStatus(status: string): string | undefined {
-  if (/退款/.test(status)) return '退款交易缺少可核对的原账单关联，默认不导入';
-  if (/关闭|失败|撤销|未支付|等待|处理中/.test(status)) return `交易状态为「${status}」，不是已完成收支`;
+  if (/退款/.test(status)) return '退款无法关联原账单。';
+  if (/关闭|失败|撤销|未支付|等待|处理中/.test(status)) return `交易未完成（${status}）。`;
   return undefined;
 }
 
@@ -210,12 +210,12 @@ export async function parsePaymentFile(file: File, source: PaymentSource): Promi
       if (statusError) throw new Error(statusError);
       const refund = cell(raw, index, 'refund');
       if (refund && amountFen(refund, true) > 0) {
-        throw new Error(`成功退款 ${refund} 元，但缺少可核对的原账单关联，默认不导入`);
+        throw new Error(`退款 ${refund} 元，无法关联原账单。`);
       }
       const direction = cell(raw, index, 'direction').replace(/\s/g, '');
       const kind = cell(raw, index, 'kind');
       if (isNeutral(source, kind, direction)) {
-        throw new Error(`${direction || kind || '该行'}属于中性或账户间资金流转，缺少双账户信息，默认不导入`);
+        throw new Error(`中性或划转交易（${direction || kind || '方向未知'}），缺少双方账户。`);
       }
       const type = direction === '支出' ? 'expense' : 'income';
       const categoryKey = type === 'expense'

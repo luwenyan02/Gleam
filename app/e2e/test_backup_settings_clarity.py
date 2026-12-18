@@ -127,6 +127,19 @@ def run(browser, width, scheme):
         formats = chooser.value.element.get_attribute('accept').split(',')
         expect(backup.locator('#bk-import-formats')).to_have_text(' / '.join(formats))
         assert ('.csv' in formats) == (source != 'wacai')
+        if width == 360 and source != 'wacai':
+            label = '微信账单' if source == 'wechat' else '支付宝账单'
+            csv = ('\ufeff交易时间,交易类型,交易对方,商品,收/支,金额(元),支付方式,交易状态,交易单号\n'
+                   '2026-09-01 12:00:00,商户消费,虚构小馆,午饭,支出,28.50,余额,支付成功,demo-1')
+            chooser.value.set_files({'name': label + '.csv', 'mimeType': 'text/csv', 'buffer': csv.encode()})
+            wizard = page.locator('#sp-import')
+            expect(wizard.locator('.sub-head h2')).to_have_text('导入账单')
+            expect(wizard.locator('.card-title')).to_have_text(label)
+            expect(wizard.locator('[data-act="to-map"]')).to_be_enabled()
+            assert wizard.locator('.imp-steps span').evaluate_all(
+                'steps => steps.length === 5 && steps.every(s => s.offsetTop === steps[0].offsetTop)')
+            wizard.locator('[data-act="cancel"]').click()
+            wizard.wait_for(state='detached')
     expect(backup.locator('#migrate-block')).to_contain_text('7 天内可撤销')
     if width == 360:
         page.set_viewport_size({'width': 320, 'height': 720})

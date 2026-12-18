@@ -1,5 +1,5 @@
 /**
- * 拾光 · 挖财账单导入向导（features/import，PRD 4.16，入口在备份页）
+ * 拾光 · 账单导入向导（features/import，PRD 4.16，入口在备份页）
  * 五步：①选文件（备份页触发）→ ②解析预检 → ③映射确认（支持整批自动处理）→
  * ④事务化导入（前置自动快照 + importBatch，失败全回滚）→ ⑤完成报告。
  * 解析规则见 wacai.ts；导入经 entryRepo.importEntriesBatch 复用硬规则驱动余额。
@@ -397,7 +397,7 @@ function rowToEntry(
 /* ── 渲染 ── */
 
 function stepsHtml(cur: number): string {
-  const names = ['选文件', '解析预检', '映射确认', '导入', '完成'];
+  const names = ['文件', '预览', '匹配', '导入', '完成'];
   return `<div class="imp-steps">${names.map((n, i) => `<span${i + 1 === cur ? ' class="on"' : ''}>${i + 1} ${n}</span>`).join('')}</div>`;
 }
 
@@ -417,7 +417,8 @@ function precheckHtml(st: WizardState): string {
   const unAcct = st.accts.filter((p) => p.matchedId == null).length;
   return `
     <section class="card">
-      <h3 class="card-title">解析预检 · ${esc(st.file.name)}<span class="tiny" style="margin-left:8px">来源：${esc(SOURCE_LABEL[st.result.source ?? 'wacai'])}</span></h3>
+      <h3 class="card-title">${esc(SOURCE_LABEL[st.result.source ?? 'wacai'])}</h3>
+      <p class="tiny">${esc(st.file.name)}</p>
       <p class="sub">有效流水 <b>${rows.length}</b> 条，已跳过空行</p>
       <div class="imp-stat">
         <b>支出 ${counts.expense}</b><b>收入 ${counts.income}</b>
@@ -426,7 +427,7 @@ function precheckHtml(st: WizardState): string {
       <p class="sub" style="margin-top:10px">待匹配：分类 ${unCat} 项 · 账户 ${unAcct} 项</p>
       ${issues.length ? `
       <div class="imp-issues">
-        <p><b>格式异常 ${issues.length} 行（将跳过）</b></p>
+        <p><b>将跳过 ${issues.length} 行</b></p>
         ${issues.map((i) => `<p>第 ${i.rowNo} 行：${esc(i.message)}</p>`).join('')}
       </div>` : ''}
       ${st.result.source === 'wacai' ? `<div class="imp-mode" role="group" aria-label="导入方式">
@@ -482,7 +483,7 @@ function mappingHtml(st: WizardState): string {
       </div>` : '';
   return `
     <section class="card imp-map">
-      <h3 class="card-title">映射确认</h3>
+      <h3 class="card-title">核对分类和账户</h3>
       ${st.replaceLedger ? '<p class="sub">替换账本，保留文件中所有流水</p>' : ''}
       ${unCats.length || unAccts.length ? `
       <p class="sub">未匹配的项目可自动新建，遇到同名项请手动选择。</p>
@@ -556,7 +557,7 @@ export async function openImportWizardFor(file: File, source: ImportSource): Pro
 /** 注册导入向导子页（sp-import），main.ts 调用一次 */
 export function initImport(): void {
   registerSubpage('sp-import', {
-    title: '挖财账单导入',
+    title: '导入账单',
     render(el) {
       body = el;
       el.addEventListener('click', (e) => {
