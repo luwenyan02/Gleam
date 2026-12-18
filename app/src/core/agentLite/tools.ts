@@ -1,4 +1,6 @@
-import { parseActionProposal, proposalSchema, type ActionProposal } from '../actionProposal';
+import { isActionDay, parseActionProposal, proposalSchema, type ActionProposal } from '../actionProposal';
+import { PLAN_BUCKETS, formatPlanDate, groupAssistantPlans, type PlanBucket, type PlanFilter } from '../assistantPlanGroups';
+import { MANUAL_PLAN_SESSION, listAssistantPlans, type AssistantPlan } from '../repo/assistantActionRepo';
 import { db } from '../db';
 import { clueText, evidenceLimitMessage } from '../ledgerEvidence';
 import { taskQueryTool } from '../ledgerPlan';
@@ -506,6 +508,152 @@ export function createLiteTools(ctx: ToolsContext): LiteTool[] {
     },
   };
 
+  const planBucketLabels = new Map<PlanBucket, string>(PLAN_BUCKETS.map((b) => [b.key, b.label]));
+  const queryPlans: LiteTool = {
+    schema: {
+      type: 'function',
+      function: {
+        name: 'query_plans',
+        description:
+          '读取本机「我的安排」（待办/日程清单，只读）。支持按分组 filter（all/today/upcoming/undated/overdue）、日期范围 from/to（支持未来日期）或关键词 terms 筛选；返回按今天、近期、未定日期、已过期整理好的安排列表与统计。',
+        parameters: {
+          type: 'object',
+          additionalProperties: false,
+          properties: {
+            filter: {
+              type: 'string',
+              enum: ['all', 'today', 'upcoming', 'undated', 'overdue'],
+              description: '按日期分组筛选，默认 all',
+            },
+            from: { type: 'string', description: '可选起始日期 YYYY-MM-DD（支持未来日期）' },
+            to: { type: 'string', description: '可选截止日期 YYYY-MM-DD（允许晚于今天）' },
+            terms: {
+              type: 'array',
+              maxItems: 12,
+              items: { type: 'string', minLength: 1, maxLength: 32 },
+              description: '可选关键词列表（匹配标题、内容或日期）',
+            },
+          },
+        },
+      },
+    },
+    sources: () => ['plans'],
+    async run(args, signal) {
+      signal?.throwIfAborted();
+      let from = '';
+      if (args.from !== undefined) {
+        if (typeof args.from !== 'string' || !isActionDay(args.from)) {
+          throw new LiteToolError('日程起始日期 from 无效，请使用存在的 YYYY-MM-DD 日期。');
+        }
+        from = args.from;
+      }
+      let to = '';
+      if (args.to !== undefined) {
+        if (typeof args.to !== 'string' || !isActionDay(args.to)) {
+          throw new LiteToolError('日程截止日期 to 无效，请使用存在的 YYYY-MM-DD 日期。');
+        }
+        to = args.to;
+      }
+      if (from && to && from > to) {
+        throw new LiteToolError('日程起始日期 from 不能晚于截止日期 to。');
+      }
+
+      const rawFilter = args.filter;
+      const filter: PlanFilter =
+        rawFilter === 'all' ||
+        rawFilter === 'today' ||
+        rawFilter === 'upcoming' ||
+        rawFilter === 'undated' ||
+        rawFilter === 'overdue'
+          ? rawFilter
+          : 'all';
+
+      const terms = [
+        ...new Set(
+          (Array.isArray(args.terms) ? args.terms : [])
+            .filter((t): t is string => typeof t === 'string')
+            .map((t) => t.trim().toLowerCase())
+            .filter(Boolean),
+        ),
+      ];
+
+      const selectPlans = async (sig?: AbortSignal) => {
+        sig?.throwIfAborted();
+        const all = await listAssistantPlans();
+        const matched = all.filter((p) => {
+          if ((from || to) && !p.date) return false;
+          if (from && p.date < from) return false;
+          if (to && p.date > to) return false;
+          if (terms.length) {
+            const hay = [p.title, p.note, p.date, formatPlanDate(p.date, ctx.today)].join(' ').toLowerCase();
+            if (!terms.some((t) => hay.includes(t))) return false;
+          }
+          return true;
+        });
+        const { counts, groups } = groupAssistantPlans(matched, ctx.today);
+        const visibleGroups = filter === 'all' ? groups : groups.filter((g) => g.key === filter);
+        const selected: Array<{ bucket: PlanBucket; bucketLabel: string; plan: AssistantPlan }> = [];
+        for (const g of visibleGroups) {
+          for (const p of g.items) {
+            selected.push({ bucket: g.key, bucketLabel: planBucketLabels.get(g.key)!, plan: p });
+          }
+        }
+        return { counts, selected };
+      };
+
+      const { counts, selected } = await selectPlans(signal);
+      const snapshot = JSON.stringify(selected);
+      const verify = async (sig?: AbortSignal) => {
+        const current = await selectPlans(sig);
+        if (JSON.stringify(current.selected) !== snapshot) {
+          throw new Error('安排清单已变化，请重新查询');
+        }
+      };
+
+      const items = selected.slice(0, 50).map(({ bucket, bucketLabel, plan }, idx) => {
+        const cleanNote = plan.note.replace(/\s+/g, ' ').trim();
+        const note = cleanNote.length > 300 ? `${cleanNote.slice(0, 300)}…` : cleanNote;
+        return {
+          n: idx + 1,
+          bucket,
+          bucketLabel,
+          title: plan.title,
+          date: plan.date,
+          dateLabel: formatPlanDate(plan.date, ctx.today),
+          ...(note ? { note } : {}),
+          source: plan.sessionKey === MANUAL_PLAN_SESSION ? '手动创建' : '来自聊天',
+        };
+      });
+      const omitted = selected.length - items.length;
+      const payload = {
+        today: ctx.today,
+        filter,
+        total: selected.length,
+        counts,
+        items,
+        omitted,
+      };
+
+      const lines = items.map(
+        (it) =>
+          `${it.n}. [${it.bucketLabel}] ${it.dateLabel} · ${it.title}${it.note ? `（${it.note}）` : ''}`,
+      );
+      if (omitted > 0) lines.push(`另有 ${omitted} 条未展示，可缩小分组或日期范围查询。`);
+      const local = lines.length ? lines.join('\n') : '当前没有匹配的安排。';
+
+      ctx.records.push({
+        label: '我的安排',
+        sourceIds: ['plans'],
+        ...(from && to ? { period: { from, to } } : {}),
+        local,
+        payload,
+        verify,
+      });
+      ctx.onObservation?.({ sourceKey: 'plans', label: '我的安排', verify });
+      return payload;
+    },
+  };
+
   const queryHabits: LiteTool = {
     schema: {
       type: 'function',
@@ -760,5 +908,5 @@ export function createLiteTools(ctx: ToolsContext): LiteTool[] {
     },
   };
 
-  return [queryLedger, queryLife, queryHabits, queryRecords, ledgerTrial, draftAction];
+  return [queryLedger, queryLife, queryPlans, queryHabits, queryRecords, ledgerTrial, draftAction];
 }

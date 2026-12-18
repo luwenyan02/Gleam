@@ -310,7 +310,7 @@ function renderChat(host: HTMLElement, launch: Launch): void {
   const liteRevokeBtn=host.querySelector<HTMLButtonElement>('[data-lite-revoke-consent]')!;
   let currentDestination: { baseUrl: string; model: string } | undefined;
   const LITE_SOURCE_LABELS: Record<string, string> = {
-    ledger: '账单', diary: '日记', habits: '打卡', wish: '心愿', memory: '记忆',
+    ledger: '账单', diary: '日记', habits: '打卡', wish: '心愿', memory: '记忆', plans: '安排',
   };
   function paintLiteConsent(){
     if(disposed)return;

@@ -111,6 +111,7 @@ const SOURCE_LABELS: Record<string, string> = {
   habits: '习惯打卡',
   wish: '心愿清单',
   memory: '个人记忆',
+  plans: '我的安排',
 };
 
 const SOURCE_HINTS: Record<string, string[]> = {
@@ -119,6 +120,7 @@ const SOURCE_HINTS: Record<string, string[]> = {
   habits: ['习惯打卡', '打卡', '"habits"', 'query_habits'],
   wish: ['心愿清单', '心愿', '"wish"'],
   memory: ['个人记忆', '记忆', '"memory"'],
+  plans: ['我的安排', '安排', '"plans"', 'query_plans'],
 };
 
 export function resolveEvalConfig() {

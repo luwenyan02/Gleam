@@ -299,4 +299,48 @@ describe('agent-lite query_records, query_habits, query_life & draft_action', ()
       draftTool.run({ kind: 'plan', title: '', date: '2026-99-99' }, new AbortController().signal),
     ).rejects.toBeInstanceOf(LiteToolError);
   });
+
+  it('query_plans 只读返回分组排序后的安排、支持未来日期与关键词筛选，且不泄露内部 id', async () => {
+    const t = +new Date(2026, 11, 18, 10);
+    await setSetting('life.assistantPlans', [
+      { id: '00000000-0000-4000-8000-000000000011', sessionKey: 'chat:new', title: '阅读计划', date: '2026-12-28', note: '晚间读两章', updatedAt: t + 10 },
+      { id: '00000000-0000-4000-8000-000000000012', sessionKey: 'life:plans', title: '周日采买', date: '2026-12-20', note: '牛奶蔬菜', updatedAt: t + 2 },
+      { id: '00000000-0000-4000-8000-000000000013', sessionKey: 'life:plans', title: '整理书桌', date: '2026-12-18', note: '清理票据', updatedAt: t + 5 },
+      { id: '00000000-0000-4000-8000-000000000014', sessionKey: 'life:plans', title: '想学水彩', date: '', note: '挑颜料', updatedAt: t + 4 },
+      { id: '00000000-0000-4000-8000-000000000015', sessionKey: 'chat:old', title: '寄明信片', date: '2026-12-10', note: '给外婆', updatedAt: t + 1 },
+    ]);
+
+    const ctx = createToolsContext({ today: '2026-12-18', question: '我有哪些安排？', destination });
+    const tools = new Map(createLiteTools(ctx).map((tool) => [tool.schema.function.name, tool]));
+    const plansTool = tools.get('query_plans')!;
+    expect(plansTool.sources?.({})).toEqual(['plans']);
+
+    const all = (await plansTool.run({}, new AbortController().signal)) as {
+      total: number;
+      counts: Record<string, number>;
+      items: Array<{ bucket: string; title: string; source: string }>;
+    };
+    expect(all.total).toBe(5);
+    expect(all.counts).toEqual({ all: 5, today: 1, upcoming: 2, undated: 1, overdue: 1 });
+    expect(all.items.map((i) => i.title)).toEqual(['整理书桌', '周日采买', '阅读计划', '想学水彩', '寄明信片']);
+    expect(all.items.find((i) => i.title === '阅读计划')?.source).toBe('来自聊天');
+    expect(all.items.find((i) => i.title === '周日采买')?.source).toBe('手动创建');
+    expect(JSON.stringify(all)).not.toContain('00000000-0000-4000-8000');
+    expect(JSON.stringify(all)).not.toContain('chat:new');
+    expect(JSON.stringify(all)).not.toContain('life:plans');
+
+    const ranged = (await plansTool.run(
+      { filter: 'upcoming', from: '2026-12-21', to: '2026-12-31', terms: ['阅读'] },
+      new AbortController().signal,
+    )) as { total: number; items: Array<{ title: string }> };
+    expect(ranged.total).toBe(1);
+    expect(ranged.items[0].title).toBe('阅读计划');
+
+    await expect(
+      plansTool.run({ from: '2026-02-30' }, new AbortController().signal),
+    ).rejects.toBeInstanceOf(LiteToolError);
+    await expect(
+      plansTool.run({ from: '2026-12-30', to: '2026-12-20' }, new AbortController().signal),
+    ).rejects.toBeInstanceOf(LiteToolError);
+  });
 });

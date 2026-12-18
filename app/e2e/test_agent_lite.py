@@ -346,6 +346,46 @@ def run(browser, width):
     expect(wish_reply).to_contain_text('104.99 元')
     expect(wish_reply).not_to_contain_text('以下金额无法与本次查询结果对应')
 
+    # 8c. query_plans 只读查询「我的安排」（含未来日期），走同会话授权且不外发 UUID
+    page.evaluate("""async () => {
+      const req = indexedDB.open('GleamDB');
+      await new Promise((ok, fail) => {
+        req.onsuccess = () => {
+          const db = req.result;
+          const tx = db.transaction('settings', 'readwrite');
+          const t = +new Date(2026, 10, 30, 10);
+          tx.objectStore('settings').put({
+            key: 'life.assistantPlans',
+            updatedAt: t,
+            value: [{
+              id: '00000000-0000-4000-8000-000000000901',
+              sessionKey: 'life:plans',
+              title: '年底阅读计划',
+              date: '2026-12-28',
+              note: '每天读一章',
+              updatedAt: t,
+            }],
+          });
+          tx.oncomplete = () => { db.close(); ok(); };
+          tx.onerror = () => fail(tx.error);
+        };
+      });
+    }""")
+
+    def check_plans_payload(payload):
+        tool_msg = [m for m in payload['messages'] if m.get('role') == 'tool'][-1]['content']
+        assert '年底阅读计划' in tool_msg and '00000000-0000-4000-8000' not in tool_msg
+        return {'content': '近期有 1 项安排：2026-12-28（周一）「年底阅读计划」（每天读一章）。'}
+
+    push_script([
+        {'tool_calls': [tc('pl1', 'query_plans', {'filter': 'upcoming'})]},
+        check_plans_payload,
+    ])
+    send('我接下来有哪些安排？')
+    approve_once('我的安排')
+    expect(chat.locator('.life-chat-bubble.assistant').last).to_contain_text('年底阅读计划')
+    expect(chat.locator('[data-lite-revoke-consent]')).to_contain_text('安排')
+
     # 9. 未核验原生工具模型在 AI 设置与聊天页均显示可见提示，且设置页复选框同行对齐
     chat.locator('[data-chat-settings]').click()
     ai = page.locator('#sp-ai-settings')

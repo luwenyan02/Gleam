@@ -392,4 +392,70 @@ describe('agent-lite runLiteTask runner', () => {
     expect(sent3).not.toContain('小象超市买螃蟹');
     expect(sent3).toContain('stale');
   });
+
+  it('query_plans 走同会话授权、返回我的安排，并在安排变更后触发失效与撤回授权', async () => {
+    const t = +new Date(2026, 11, 18, 10);
+    const id = '00000000-0000-4000-8000-000000000201';
+    await setSetting('life.assistantPlans', [
+      { id, sessionKey: 'life:plans', title: '年末整理书架', date: '2026-12-28', note: '清理旧杂志', updatedAt: t },
+    ]);
+
+    const confirm = vi.fn(async () => 'yes' as const);
+    const req1 = vi
+      .fn()
+      .mockResolvedValueOnce({ tool_calls: [tc('p1', 'query_plans', { filter: 'upcoming' })] })
+      .mockResolvedValueOnce({ content: '近期有 1 项安排：2026-12-28「年末整理书架」（清理旧杂志）。' });
+
+    const ans1 = await runLiteTask({
+      sessionKey: 's1',
+      turnCursor: 0,
+      question: '我接下来有哪些安排？',
+      today: '2026-12-18',
+      destination,
+      signal: new AbortController().signal,
+      confirm,
+      check: async () => {},
+      requestFn: req1,
+    });
+    expect(ans1.reply).toContain('年末整理书架');
+    expect(confirm).toHaveBeenCalledTimes(1);
+    expect(getGrantedLiteSources('s1', destination)).toEqual(['plans']);
+
+    // 第二轮未改动安排不重复弹窗
+    const req2 = vi
+      .fn()
+      .mockResolvedValueOnce({ tool_calls: [tc('p2', 'query_plans', { filter: 'all' })] })
+      .mockResolvedValueOnce({ content: '还是那条「年末整理书架」。' });
+    await runLiteTask({
+      sessionKey: 's1',
+      turnCursor: 1,
+      question: '再核对一下全部安排',
+      today: '2026-12-18',
+      destination,
+      signal: new AbortController().signal,
+      confirm,
+      check: async () => {},
+      requestFn: req2,
+    });
+    expect(confirm).toHaveBeenCalledTimes(1);
+
+    // 原安排被删除后下一轮触发失效复核并撤回 plans 授权
+    await db.settings.delete('life.assistantPlans');
+    const req3 = vi.fn().mockResolvedValueOnce({ content: '原安排已移除。' });
+    await runLiteTask({
+      sessionKey: 's1',
+      turnCursor: 2,
+      question: '刚才那个安排是哪天？',
+      today: '2026-12-18',
+      destination,
+      signal: new AbortController().signal,
+      confirm,
+      check: async () => {},
+      requestFn: req3,
+    });
+    const sent3 = JSON.stringify(req3.mock.calls[0][1].messages);
+    expect(sent3).not.toContain('年末整理书架');
+    expect(sent3).toContain('stale');
+    expect(getGrantedLiteSources('s1', destination)).toEqual([]);
+  });
 });

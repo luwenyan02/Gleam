@@ -2,7 +2,7 @@ import { QueryPlanError } from '../ledgerPlan';
 import { assertMcpArgs, isObject } from '../mcpSchema';
 import { parseTaskObject } from '../taskLoop';
 
-export type LiteSource = 'ledger' | 'diary' | 'habits' | 'wish' | 'memory';
+export type LiteSource = 'ledger' | 'diary' | 'habits' | 'wish' | 'memory' | 'plans';
 
 export class LiteToolError extends Error {
   constructor(message: string) {
@@ -56,6 +56,7 @@ const SOURCE_LABELS: Record<LiteSource, string> = {
   habits: '打卡',
   wish: '心愿',
   memory: '个人记忆',
+  plans: '我的安排',
 };
 
 function normalizeCalls(rawCalls: unknown[]): ParsedCall[] {
