@@ -11,6 +11,7 @@ import type { QueryReview } from '../repo/ledgerPlanner';
 import { matchingLifeDays } from '../repo/recordDays';
 import { readTaskData, type TaskData } from '../repo/taskData';
 import type { Destination } from '../repo/readPlanner';
+import type { Entry } from '../types';
 import { LiteToolError, type LiteSource, type LiteTool } from './loop';
 
 export interface LiteTrialExcludedItem {
@@ -117,6 +118,47 @@ function sanitizeLedgerSummary(
   };
 }
 
+function groupText(value: string, empty: string): string {
+  if (!value) return empty;
+  let depth = 0;
+  while (value[depth] === '「' && value.at(-depth - 1) === '」') depth++;
+  return value.slice(depth, value.length - depth) === empty ? `「${value}」` : value;
+}
+
+function resolveExpenseGroupLabel(
+  row: QueryReview['results'][number]['rows'][number],
+  raw: Entry | undefined,
+  groupBy: QueryReview['plans'][number]['groupBy'],
+  accountById: ReadonlyMap<number, string>,
+  categoryById: ReadonlyMap<number, { name: string; parentId?: number }>,
+  merchantById: ReadonlyMap<number, string>,
+): string {
+  if (groupBy === 'day') return row.date;
+  if (groupBy === 'month') return row.date.slice(0, 7);
+  if (groupBy === 'year') return row.date.slice(0, 4);
+  if (groupBy === 'weekday') {
+    const at = raw?.occurredAt ?? +new Date(`${row.date}T00:00:00`);
+    return `周${'日一二三四五六'[new Date(at).getDay()]}`;
+  }
+  if (groupBy === 'type') return row.kind;
+  if (groupBy === 'note') return groupText(raw?.note?.trim() ?? '', '无备注');
+  if (groupBy === 'category') {
+    const cat = raw?.categoryId != null ? categoryById.get(raw.categoryId) : undefined;
+    const parent = cat?.parentId != null ? categoryById.get(cat.parentId) : undefined;
+    return groupText([cat?.name ?? '', parent?.name ?? ''].filter(Boolean).join(' / '), '未指定');
+  }
+  if (groupBy === 'merchant') {
+    return groupText((raw?.merchantId != null ? merchantById.get(raw.merchantId) : '') ?? '', '未指定');
+  }
+  if (groupBy === 'account') {
+    const names = [raw?.accountId, raw?.fromAccountId, raw?.toAccountId]
+      .map((id) => (id != null ? accountById.get(id) ?? '' : ''))
+      .filter(Boolean);
+    return groupText(names.join(' → '), '未指定');
+  }
+  return '';
+}
+
 async function projectLedgerGroup(
   review: QueryReview,
   groupIndex: number,
@@ -136,27 +178,49 @@ async function projectLedgerGroup(
     };
   }
   const detailOverLimit = plan.analysis === 'detail' ? evidenceLimitMessage({ ...review, plans: [plan], results: [result] }, 'detail') : '';
-  const showRows = !detailOverLimit && (result.totalRows <= 50 || (plan.analysis === 'detail' && result.rows.length === result.totalRows));
-  if (!showRows) {
+  const hasCompleteRows = result.rows.length === result.totalRows;
+  const showRows = !detailOverLimit && (result.totalRows <= 50 || (plan.analysis === 'detail' && hasCompleteRows));
+
+  if (!hasCompleteRows) {
+    const enhancedSummary = {
+      ...summary,
+      ...(result.summary.refundFen > 0
+        ? { expenseNote: 'expenseFen 已扣除关联退款与已冲抵报销，本身就是净支出，切勿再减去 refundFen' }
+        : {}),
+    };
     return {
       group: groupIndex + 1,
-      summary,
+      summary: enhancedSummary,
       omitted: detailOverLimit || `共 ${result.totalRows} 笔流水，请缩小日期或关键词范围查看逐笔行号`,
       totalRows: result.totalRows,
     };
   }
 
   const ids = result.rows.map((r) => r.id);
-  const [entries, accounts] = await db.transaction('r', [db.entries, db.accounts], async () => [
-    await db.entries.bulkGet(ids),
-    await db.accounts.toArray(),
-  ]);
+  const [entries, accounts, categories, merchants] = await db.transaction(
+    'r',
+    [db.entries, db.accounts, db.categories, db.merchants],
+    async () => [
+      await db.entries.bulkGet(ids),
+      await db.accounts.toArray(),
+      plan.groupBy === 'category' ? await db.categories.toArray() : [],
+      plan.groupBy === 'merchant' ? await db.merchants.toArray() : [],
+    ],
+  );
+  const accountById = new Map(accounts.map((a) => [a.id, a.name]));
+  const categoryById = new Map(categories.map((c) => [c.id, { name: c.name, parentId: c.parentId }]));
+  const merchantById = new Map(merchants.map((m) => [m.id, m.name]));
   const accountNames = accounts.map((a) => a.name);
   const rowIndexById = new Map<number, number>();
   result.rows.forEach((r, idx) => {
     if (r.kind !== '支出退款' && r.kind !== '收入冲回') rowIndexById.set(r.id, idx + 1);
   });
 
+  const refundByTargetRow = new Map<number, number>();
+  const groupGrossByLabel = new Map<string, number>();
+  const groupOffsetByLabel = new Map<string, number>();
+  let grossExpenseFen = 0;
+  let reimbursedOffsetFen = 0;
   const rows = result.rows.map((row, idx) => {
     const raw = entries[idx];
     const isRefund = !!raw?.refundFlag || row.kind === '支出退款' || row.kind === '收入冲回';
@@ -166,6 +230,21 @@ async function projectLedgerGroup(
       : row.linkedTo != null
       ? row.linkedTo + 1
       : undefined;
+    const offsetFen =
+      !isRefund && row.kind === '支出' && result.summary.reimburseMode === 'offset' && raw?.reimburseStatus === 'done'
+        ? raw.reimbursedAmount ?? 0
+        : 0;
+    if (isRefund && refundTarget != null) {
+      refundByTargetRow.set(refundTarget, (refundByTargetRow.get(refundTarget) ?? 0) + row.amount);
+    } else if (!isRefund && row.kind === '支出') {
+      grossExpenseFen += row.amount;
+      if (offsetFen > 0) reimbursedOffsetFen += offsetFen;
+      if (plan.groupBy !== 'none') {
+        const label = resolveExpenseGroupLabel(row, raw, plan.groupBy, accountById, categoryById, merchantById);
+        groupGrossByLabel.set(label, (groupGrossByLabel.get(label) ?? 0) + row.amount);
+        if (offsetFen > 0) groupOffsetByLabel.set(label, (groupOffsetByLabel.get(label) ?? 0) + offsetFen);
+      }
+    }
     return {
       n: idx + 1,
       date: row.date,
@@ -176,10 +255,60 @@ async function projectLedgerGroup(
       note: safeNote || row.label,
       ...(refundTarget != null ? { linkedRefundOf: refundTarget } : {}),
       ...(row.netFen !== undefined ? { netFen: row.netFen } : {}),
+      _offsetFen: offsetFen,
     };
   });
 
-  return { group: groupIndex + 1, summary, totalRows: result.totalRows, rows };
+  let anyGroupAdjusted = false;
+  const rawGroups = (summary as { groups?: Array<Record<string, unknown>> }).groups;
+  const enhancedGroups = Array.isArray(rawGroups)
+    ? rawGroups.map((g) => {
+        const keyStr = String(g.key ?? '');
+        const label = result.labels[keyStr] ?? keyStr;
+        const gGross = groupGrossByLabel.get(label) ?? 0;
+        const gOffset = groupOffsetByLabel.get(label) ?? 0;
+        const adjusted =
+          plan.types.includes('expense') && gGross > 0 && typeof g.expenseFen === 'number' && gGross !== g.expenseFen;
+        if (adjusted) anyGroupAdjusted = true;
+        return {
+          ...g,
+          ...(adjusted ? { grossExpenseFen: gGross } : {}),
+          ...(gOffset > 0 ? { reimbursedOffsetFen: gOffset } : {}),
+        };
+      })
+    : undefined;
+
+  const hasAdjustedExpense =
+    plan.types.includes('expense') && grossExpenseFen > 0 && grossExpenseFen !== result.summary.expenseFen;
+  const enhancedSummary = {
+    ...summary,
+    ...(enhancedGroups ? { groups: enhancedGroups } : {}),
+    ...(hasAdjustedExpense ? { grossExpenseFen } : {}),
+    ...(reimbursedOffsetFen > 0 ? { reimbursedOffsetFen } : {}),
+    ...(result.summary.refundFen > 0 || hasAdjustedExpense || anyGroupAdjusted
+      ? { expenseNote: 'expenseFen 已扣除关联退款与已冲抵报销，本身就是净支出，切勿再减去 refundFen' }
+      : {}),
+  };
+
+  if (!showRows) {
+    return {
+      group: groupIndex + 1,
+      summary: enhancedSummary,
+      omitted: detailOverLimit || `共 ${result.totalRows} 笔流水，请缩小日期或关键词范围查看逐笔行号`,
+      totalRows: result.totalRows,
+    };
+  }
+
+  const projectedRows = rows.map(({ _offsetFen, ...item }) => {
+    if (item.kind !== '支出' || item.netFen !== undefined) return item;
+    const linkedRefund = refundByTargetRow.get(item.n) ?? 0;
+    if (linkedRefund > 0 || _offsetFen > 0) {
+      return { ...item, netFen: Math.max(0, item.amountFen - linkedRefund - _offsetFen) };
+    }
+    return item;
+  });
+
+  return { group: groupIndex + 1, summary: enhancedSummary, totalRows: result.totalRows, rows: projectedRows };
 }
 
 export function createLiteTools(ctx: ToolsContext): LiteTool[] {

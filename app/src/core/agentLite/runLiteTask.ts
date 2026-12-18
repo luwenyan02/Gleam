@@ -14,11 +14,16 @@ import { applyMoneyCheck } from './money';
 import { createToolsContext, createLiteTools, type LiteTrialSnapshot, type ToolsContext } from './tools';
 import { createLiteTranscript, type LiteTranscript, type ToolRecordMeta } from './transcript';
 
-const SYSTEM_PROMPT = [
-  '你是拾光，本地优先的个人记账与生活记录助手。本机提供查账、生活记录、打卡、试算和代办草稿工具。',
-  '账本口径：人民币以分核算；转账与借贷不算日常收支；支出按口径扣除关联退款；涉及试算调整后必须以最新 totalFen 为准。',
-  '缺少关键条件时可直接向用户提问；如果工具提示用户拒绝或未授权某项资料，请基于其余已获准内容或如实说明，不得编造数据。',
-].join('\n');
+function buildSystemPrompt(today: string): string {
+  return [
+    '你是拾光，本地优先的个人记账与生活记录助手。本机提供查账、生活记录、打卡、试算和代办草稿工具。',
+    `当前本地日期：${today}。未指定年份的相对时间（如“本月”“十一月”“上个月”“去年”）均以此日期为准推算；查询截止日 to 不得晚于今天。`,
+    '账本口径：人民币以分核算（1 元 = 100 分）；转账与借贷不算日常收支；query_ledger 返回的 summary.expenseFen 与分组 groups[].expenseFen 均已扣除关联退款与已冲抵报销，本身就是净支出，切勿再减去 refundFen；若含 grossExpenseFen 则为扣减前原支出合计；涉及试算调整后必须以最新 totalFen 为准。',
+    '金额严谨性：回复中只直接引用工具返回的金额字段（如 expenseFen、grossExpenseFen、refundFen、reimbursedOffsetFen、amountFen、netFen、totalFen 及 statistics 返回的极值/均值）或用户原话中的数字；不要自行心算并输出工具未提供的差额、超支/结余额、部分项小计、近似取整金额或衍生均值（对比两项或对照预算时，直接并列各自金额说明高低或是否超出即可；如需极值或均值，请通过 query_ledger 的 statistics 参数获取）。',
+    '查账先调用 query_ledger 取得 ref 与行号，需要假设排除/恢复/重置时对已有 ref 调用 ledger_trial；起草安排或心愿请调用 draft_action。',
+    '缺少关键条件时可直接向用户提问；如果工具提示用户拒绝或未授权某项资料，请基于其余已获准内容或如实说明，不得编造数据。',
+  ].join('\n');
+}
 
 const SOURCE_NAMES: Record<LiteSource, string> = {
   ledger: '账单',
@@ -179,6 +184,8 @@ export async function runLiteTask(opts: LiteTaskOptions): Promise<TaskAnswer> {
   const initialUserMsg = { role: 'user', content: userContent };
   const requestFn = opts.requestFn ?? requestToolTurn;
 
+  const systemPrompt = buildSystemPrompt(opts.today);
+
   try {
     const beforeModelRequest = async (sig: AbortSignal) => {
       sig.throwIfAborted();
@@ -194,7 +201,7 @@ export async function runLiteTask(opts: LiteTaskOptions): Promise<TaskAnswer> {
     const request = async (loopMessages: unknown[], loopTools: unknown[], sig: AbortSignal) => {
       // loopMessages[0] 为占位系统提示词，由 transcript.buildRequestMessages 组装完整跨轮历史
       const currentTurnSlice = loopMessages.slice(1) as Array<Record<string, unknown>>;
-      const built = session.transcript.buildRequestMessages(SYSTEM_PROMPT, currentTurnSlice, opts.destination, 60_000);
+      const built = session.transcript.buildRequestMessages(systemPrompt, currentTurnSlice, opts.destination, 60_000);
       opts.onStep?.(loopTools.length ? '思考下一步' : '整理回复');
       const out = await requestFn(opts.destination, {
         messages: built,
@@ -233,7 +240,7 @@ export async function runLiteTask(opts: LiteTaskOptions): Promise<TaskAnswer> {
     };
 
     const loopRes = await runLiteLoop({
-      messages: [{ role: 'system', content: SYSTEM_PROMPT }, initialUserMsg],
+      messages: [{ role: 'system', content: systemPrompt }, initialUserMsg],
       tools,
       beforeModelRequest,
       request,

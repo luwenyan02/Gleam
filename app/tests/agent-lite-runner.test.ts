@@ -98,6 +98,10 @@ describe('agent-lite runLiteTask runner', () => {
     expect(confirm).toHaveBeenCalledTimes(1);
     expect(getGrantedLiteSources('s1', destination)).toEqual(['ledger']);
     expect(ans1.reply).toBe('十一月共 6 笔记录，净支出 239.55 元。');
+    const sysPrompt = String((req1.mock.calls[0][1].messages as Array<{ role: string; content: string }>)[0]?.content ?? '');
+    expect(sysPrompt).toContain('当前本地日期：2026-11-30');
+    expect(sysPrompt).toContain('groups[].expenseFen');
+    expect(sysPrompt).toContain('不要自行心算并输出工具未提供的差额');
 
     // 第 2 轮复用同一会话与模型：不再弹窗，且可连续执行 inspect + exclude
     const req2 = vi
@@ -161,7 +165,7 @@ describe('agent-lite runLiteTask runner', () => {
     expect(ans.reply).toContain('本次仅查看试算状态，未排除任何流水，当前仍为原始合计 239.55 元。');
   });
 
-  it('日记设为 aiExcluded 后续轮彻底剥离并撤回授权；regenerate 截断后续轮与引用', async () => {
+  it('日记设为 aiExcluded 后续轮彻底剥离工具与 assistant 摘录并撤回授权；regenerate 截断后续轮与引用', async () => {
     const confirm = vi.fn(async () => 'yes' as const);
     const req1 = vi
       .fn()
@@ -170,7 +174,7 @@ describe('agent-lite runLiteTask runner', () => {
           tc('c1', 'query_life', { from: '2026-11-01', to: '2026-11-30', terms: ['拉坯'], sources: ['diary'] }),
         ],
       })
-      .mockResolvedValueOnce({ content: '已读取陶艺日记摘要。' });
+      .mockResolvedValueOnce({ content: '已读取陶艺日记：青瓷配方A3。' });
 
     await runLiteTask({
       sessionKey: 's1',
@@ -255,5 +259,46 @@ describe('agent-lite runLiteTask runner', () => {
       requestFn: reqSwitch,
     });
     expect(ans.reply).toBe('新模型独立回复。');
+  });
+
+  it('切换模型后新模型请求不含上一模型读取日记后的 assistant 摘录', async () => {
+    const confirm = vi.fn(async () => 'yes' as const);
+    const reqFirst = vi
+      .fn()
+      .mockResolvedValueOnce({
+        tool_calls: [
+          tc('c1', 'query_life', { from: '2026-11-01', to: '2026-11-30', terms: ['拉坯'], sources: ['diary'] }),
+        ],
+      })
+      .mockResolvedValueOnce({ content: '已读取陶艺日记：青瓷配方A3。' });
+
+    await runLiteTask({
+      sessionKey: 's2',
+      turnCursor: 0,
+      question: '查看陶艺日记',
+      today: '2026-11-30',
+      destination,
+      signal: new AbortController().signal,
+      confirm,
+      check: async () => {},
+      requestFn: reqFirst,
+    });
+
+    await setSetting('ai.model', otherDest.model);
+    const reqSwitched = vi.fn().mockResolvedValueOnce({ content: '好的，新模型继续。' });
+    await runLiteTask({
+      sessionKey: 's2',
+      turnCursor: 2,
+      question: '继续聊吧',
+      today: '2026-11-30',
+      destination: otherDest,
+      signal: new AbortController().signal,
+      confirm,
+      check: async () => {},
+      requestFn: reqSwitched,
+    });
+
+    const sentPayload = JSON.stringify(reqSwitched.mock.calls[0][1].messages);
+    expect(sentPayload).not.toContain('青瓷配方A3');
   });
 });

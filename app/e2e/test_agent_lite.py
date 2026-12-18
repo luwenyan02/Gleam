@@ -242,10 +242,10 @@ def run(browser, width):
     expect(sheet).to_have_count(0)
     expect(chat.locator('.life-chat-bubble.assistant').last).to_contain_text('拒绝读取心愿')
 
-    # 6. 日记设为 aiExcluded 后续轮请求剥离原文
+    # 6. 日记设为 aiExcluded 后续轮请求剥离原文及 assistant 摘录
     push_script([
         {'tool_calls': [tc('d1', 'query_life', {'from': '2026-11-01', 'to': '2026-11-30', 'terms': ['拉坯'], 'sources': ['diary']})]},
-        {'content': '已记录陶艺拉坯信息（占位版本1）。'},
+        {'content': '已记录陶艺拉坯信息：青瓷釉料A3（占位版本1）。'},
     ])
     send('看下陶艺日记')
     expect(chat.locator('.life-chat-bubble.assistant').last).to_contain_text('占位版本1')
@@ -265,6 +265,7 @@ def run(browser, width):
     def check_diary_stripped(payload):
         body_text = json.dumps(payload['messages'], ensure_ascii=False)
         assert '青瓷釉料A3' not in body_text
+        assert '占位版本1' not in body_text
         assert 'stale' in body_text
         return {'content': '该日记已设为排除 AI，已不再发送原文。'}
 
