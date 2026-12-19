@@ -168,10 +168,23 @@ def run(browser, width):
         input_box.fill(text)
         send_btn.click()
 
+    captured_consent_modal = False
+
     def approve_once(expected_title_frag):
+        nonlocal captured_consent_modal
         expect(sheet).to_contain_text(expected_title_frag)
         expect(sheet.locator('.task-dest')).to_contain_text('阿里百炼 · qwen4-max')
         expect(sheet.locator('.task-dest')).not_to_contain_text('dashscope.aliyuncs.com')
+        expect(sheet.locator('.task-review.task-review-compact')).to_have_count(1)
+        expect(sheet.locator('.task-review details')).to_have_count(0)
+        expect(sheet.locator('.task-review p')).to_have_text('仅当前对话有效，可随时撤回。')
+        assert sheet.inner_text().count('阿里百炼 · qwen4-max') == 1
+        assert_usable(page, '#sheet.open')
+        if not captured_consent_modal:
+            captured_consent_modal = True
+            OUT.mkdir(parents=True, exist_ok=True)
+            page.wait_for_timeout(200)
+            page.screenshot(path=str(OUT / f'consent-modal-{width}.png'), animations='disabled')
         sheet.locator('[data-task-yes]').click()
         expect(sheet).to_have_count(0)
 

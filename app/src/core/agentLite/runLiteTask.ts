@@ -305,11 +305,11 @@ export async function runLiteTask(opts: LiteTaskOptions): Promise<TaskAnswer> {
       const ans = await opts.confirm(
         {
           kind: 'read',
-          title: `允许本次聊天读取${SOURCE_NAMES[source]}？`,
+          title: `允许读取${SOURCE_NAMES[source]}？`,
           target: formattedTarget,
-          content: `本会话内向当前模型（${formattedTarget}）开放读取「${SOURCE_NAMES[source]}」资料。切换模型、关闭页面或点击「撤回授权」后立即失效。`,
-          description: '同一会话同一模型不重复弹窗；原件修改、删除或设为「排除 AI」时会自动撤销对应内容。',
-          accept: '允许本会话读取',
+          content: '',
+          description: '仅当前对话有效，可随时撤回。',
+          accept: '允许读取',
           decline: '暂不允许',
         },
         sig,

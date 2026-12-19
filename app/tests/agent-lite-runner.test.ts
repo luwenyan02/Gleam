@@ -528,9 +528,9 @@ describe('agent-lite runLiteTask runner', () => {
       },
     ]);
 
-    const seenTargets: string[] = [];
-    const confirm = vi.fn(async (info: { target: string }) => {
-      seenTargets.push(info.target);
+    const seenRequests: Array<{ title: string; target: string; content: string; description: string; accept: string; decline: string }> = [];
+    const confirm = vi.fn(async (info: { title: string; target: string; content: string; description: string; accept: string; decline: string }) => {
+      seenRequests.push(info);
       return 'yes' as const;
     });
     const req = vi
@@ -554,7 +554,17 @@ describe('agent-lite runLiteTask runner', () => {
     });
 
     expect(ans.reply).toContain('学习紫砂壶修复');
-    expect(seenTargets).toEqual(['阿里百炼 · qwen4-max']);
+    expect(seenRequests).toEqual([
+      {
+        kind: 'read',
+        title: '允许读取心愿清单？',
+        target: '阿里百炼 · qwen4-max',
+        content: '',
+        description: '仅当前对话有效，可随时撤回。',
+        accept: '允许读取',
+        decline: '暂不允许',
+      },
+    ]);
     const sentTools = (req.mock.calls[0][1].tools as Array<{ function: { name: string } }>).map((t) => t.function.name);
     expect(sentTools).toEqual(['query_ledger', 'query_life', 'ledger_trial', 'draft_action']);
   });

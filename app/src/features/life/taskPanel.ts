@@ -142,12 +142,18 @@ export interface Consent {
 }
 const plainCatalog=(value:string)=>value.replace(/^- [*]{2}(.+?)[*]{2}　/gm,'• $1　');
 export function reviewTask(info:Consent,signal:AbortSignal){
-  const structured=isStructuredReply(info.content);
-  const preview=info.summary?plainCatalog(info.summary):structured?readableResult(info.content):undefined;
-  return panel<'yes'|'no'>(info.title,signal,`<div class="sheet-scroll task-review"><p>${esc(info.description)}</p>
+  const content=info.content.trim();
+  const structured=content?isStructuredReply(content):false;
+  const preview=info.summary?plainCatalog(info.summary):structured?readableResult(content):undefined;
+  const desc=info.description.trim();
+  const compact=!content&&!preview;
+  const body=compact
+    ? `<div class="sheet-scroll task-review task-review-compact"><div class="task-dest">${esc(info.target)}</div>${desc?`<p>${esc(desc)}</p>`:''}</div>`
+    : `<div class="sheet-scroll task-review">${desc?`<p>${esc(desc)}</p>`:''}
     <div class="task-dest">${esc(info.target)}</div>
     ${preview?`<pre>${esc(preview)}</pre>`:''}
-    <details ${preview?'':'open'}><summary>${preview?'核对发送原文':'核对本次内容'}</summary><pre dir="ltr">${esc(info.content)}</pre></details></div>
+    ${content?`<details ${preview?'':'open'}><summary>${preview?'核对发送原文':'核对本次内容'}</summary><pre dir="ltr">${esc(info.content)}</pre></details>`:''}</div>`;
+  return panel<'yes'|'no'>(info.title,signal,`${body}
     <div class="task-buttons"><button class="btn ghost" data-task-no>${esc(info.decline)}</button>
     <button class="btn primary" data-task-yes>${esc(info.accept)}</button></div>`,(el,done)=>{
       el.querySelector<HTMLButtonElement>('[data-task-yes]')!.onclick=()=>done('yes');

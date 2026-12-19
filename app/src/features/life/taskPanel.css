@@ -26,6 +26,9 @@
 .task-more-body .task-option:last-child{border-bottom:0}
 .task-subhead{font-size:12px;font-weight:600;color:var(--muted);margin:10px 0 6px}
 .task-review{font-size:15px;line-height:1.65;padding-bottom:8px}
+.task-review-compact{padding-bottom:6px}
+.task-review-compact .task-dest{margin:4px 0 10px}
+.task-review-compact p{margin:0;font-size:14px;line-height:1.5;color:var(--muted)}
 .task-review label{display:block;font-weight:600;margin-top:16px}
 .task-review input{display:block;border:1px solid var(--border);width:100%;padding:12px;background:var(--bg);color:var(--fg);border-radius:var(--r-s);font-size:16px;margin:6px 0}
 .task-review pre,.task-receipt pre{font:inherit;font-size:14px;white-space:pre-wrap;overflow-wrap:anywhere;background:var(--bg);color:var(--fg);border-radius:var(--r-s);padding:12px;margin:0;line-height:1.55;unicode-bidi:plaintext}
