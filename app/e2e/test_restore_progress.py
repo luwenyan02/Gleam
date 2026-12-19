@@ -62,7 +62,7 @@ def run(browser, width, dark, count, fail=False):
         progress=page.locator('.restore-progress');expect(progress).to_be_visible(timeout=10000)
         page.keyboard.press('Escape')
         expect(progress).to_be_visible()
-        page.wait_for_function('!!history.state?.gleamLayer')
+        page.wait_for_function('() => (!!history.state?.gleamLayer)')
         marker = page.evaluate('history.state.gleamLayer')
         for _ in range(3):
             page.evaluate("() => new Promise(resolve => { addEventListener('popstate', () => resolve(null), {once:true}); history.back(); })")

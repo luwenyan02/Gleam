@@ -81,7 +81,7 @@ def overlays(page):
     page.evaluate('document.dispatchEvent(new CustomEvent("gleam:system-back"))');page.locator('.dw-panel').wait_for(state='detached')
     assert page.locator('#sheet.open').count()==1 and page.locator('#amt').inner_text()=='8'
     page.locator('#date-chip').click();page.locator('.dw-panel.dw-open').wait_for()
-    page.wait_for_function('!!document.activeElement.closest(".dw-panel")')
+    page.wait_for_function('() => (!!document.activeElement.closest(".dw-panel"))')
     page.keyboard.press('Escape')
     page.locator('.dw-panel').wait_for(state='detached');assert page.locator('#sheet.open').count()==1
 

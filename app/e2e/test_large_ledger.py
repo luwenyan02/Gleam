@@ -138,7 +138,7 @@ def main() -> None:
         page.wait_for_selector('#toast.show', timeout=20_000)
         assert '已改分类 10000 笔' in page.locator('#toast').inner_text()
         commit_toast_elapsed = time.monotonic() - batch_started_at
-        page.wait_for_function("document.querySelector('#sr-results')?.getAttribute('aria-busy') === 'false'")
+        page.wait_for_function("() => (document.querySelector('#sr-results')?.getAttribute('aria-busy') === 'false')")
         batch_elapsed = time.monotonic() - batch_started_at
         target_count = category_count(page, TARGET_CATEGORY_ID)
         source_count = category_count(page, SOURCE_CATEGORY_ID)

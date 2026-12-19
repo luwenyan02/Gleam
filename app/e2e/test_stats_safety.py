@@ -85,7 +85,7 @@ def offset_consistency(page):
         'reimbursedAmount': 6000, 'reimbursedAt': today, 'reimburseAccountId': 1,
     }])
 
-    page.wait_for_function("document.querySelector('#m-spend')?.textContent === '40.00'")
+    page.wait_for_function("() => (document.querySelector('#m-spend')?.textContent === '40.00')")
     assert '支出 ¥40.00' in page.locator('#hm-today .day-sum').inner_text()
 
     page.locator('[data-qa="cal"]').click()
@@ -94,7 +94,7 @@ def offset_consistency(page):
     page.locator('#sp-calendar .sub-head [data-act="back"]').click()
 
     page.locator('.tab[data-page="page-life"]').click()
-    page.wait_for_function("document.querySelector('#lf-today-sum')?.textContent.includes('40.00')")
+    page.wait_for_function("() => (document.querySelector('#lf-today-sum')?.textContent.includes('40.00'))")
     assert '今天共花了 ¥40.00' in page.locator('#lf-today-sum').inner_text()
     page.screenshot(path=str(SHOTS / f'offset-consistency-{page.viewport_size["width"]}.png'))
 
@@ -219,13 +219,13 @@ def calendar_refund_direction(page):
     assert '退款净流入' in (refund_mark.get_attribute('aria-label') or '')
 
     page.locator('#sp-calendar [data-m="heat"]').click()
-    page.wait_for_function("document.querySelector('#sp-calendar [data-m=heat]')?.classList.contains('active')")
+    page.wait_for_function("() => (document.querySelector('#sp-calendar [data-m=heat]')?.classList.contains('active'))")
     heat_style = cell.get_attribute('style') or ''
     assert '-%' not in heat_style, heat_style
 
     page.locator('#sp-calendar [data-m="std"]').click()
     cell.click()
-    page.wait_for_function("document.querySelector('#sp-calendar .cd-sum')?.textContent.includes('-¥50.00')")
+    page.wait_for_function("() => (document.querySelector('#sp-calendar .cd-sum')?.textContent.includes('-¥50.00'))")
     detail = page.locator('#sp-calendar .cd-sum').inner_text()
     assert '净支出' in detail and '-¥-50.00' not in detail
     page.screenshot(path=str(SHOTS / 'calendar-refund-direction-390.png'))
@@ -251,12 +251,12 @@ def calendar_picker_layered_back(page):
     page.locator('#sp-calendar .cal-title').click()
     page.locator('#sp-calendar .ym-mask [data-mo].sel').click()
     page.locator('#sp-calendar .ym-mask').wait_for(state='detached')
-    page.wait_for_function("!history.state?.gleamLayer")
+    page.wait_for_function("() => (!history.state?.gleamLayer)")
 
     page.locator('#sp-calendar .cal-title').click()
     page.locator('#sp-calendar .ym-mask').click(position={'x': 4, 'y': 4})
     page.locator('#sp-calendar .ym-mask').wait_for(state='detached')
-    page.wait_for_function("!history.state?.gleamLayer")
+    page.wait_for_function("() => (!history.state?.gleamLayer)")
 
 
 def home_dense_single_day_page(page):
@@ -278,7 +278,7 @@ def home_dense_single_day_page(page):
     } for index in range(60)]
     seed(page, entries)
 
-    page.wait_for_function("document.querySelectorAll('#hm-today [data-entry-row]').length === 60")
+    page.wait_for_function("() => (document.querySelectorAll('#hm-today [data-entry-row]').length === 60)")
     assert page.locator('#hm-today .home-empty').count() == 0
     assert '¥60.00' in page.locator('#hm-today .day-sum').inner_text()
     assert page.locator('#hm-more').inner_text() == '已展示全部流水'
@@ -292,13 +292,13 @@ def home_dense_single_day_page(page):
         'id': 61, 'type': 'expense', 'amount': 200, 'occurredAt': dates['older'],
         'categoryId': 1, 'accountId': 1, 'note': '虚构更早流水',
     }])
-    page.wait_for_function("document.querySelectorAll('#hm-today [data-entry-row]').length === 60")
+    page.wait_for_function("() => (document.querySelectorAll('#hm-today [data-entry-row]').length === 60)")
     assert page.locator('#hm-more').inner_text().startswith('再上拉加载')
     page.locator('#page-home').evaluate('element => { element.scrollTop = element.scrollHeight; }')
     page.wait_for_timeout(250)
     assert page.locator('#hm-days [data-entry-row]').count()==60
     page.locator('#hm-more').click()
-    page.wait_for_function("document.querySelectorAll('#hm-days [data-entry-row]').length === 61")
+    page.wait_for_function("() => (document.querySelectorAll('#hm-days [data-entry-row]').length === 61)")
     assert page.locator('#hm-today [data-entry-row]').count() == 60
     assert page.locator('#hm-more').inner_text() == '已展示全部流水'
 
@@ -317,13 +317,13 @@ def home_dense_multi_page_day(page):
         'id': 101, 'type': 'expense', 'amount': 200, 'occurredAt': dates[1],
         'categoryId': 1, 'accountId': 1, 'note': '虚构更早流水',
     }])
-    page.wait_for_function("document.querySelectorAll('#hm-today [data-entry-row]').length === 100")
+    page.wait_for_function("() => (document.querySelectorAll('#hm-today [data-entry-row]').length === 100)")
     assert page.locator('#hm-more').inner_text().startswith('再上拉加载')
     page.locator('#page-home').evaluate('element => { element.scrollTop = element.scrollHeight; }')
     page.wait_for_timeout(250)
     assert page.locator('#hm-days [data-entry-row]').count()==100
     page.locator('#hm-more').click()
-    page.wait_for_function("document.querySelectorAll('#hm-days [data-entry-row]').length === 101")
+    page.wait_for_function("() => (document.querySelectorAll('#hm-days [data-entry-row]').length === 101)")
     assert page.locator('#hm-today [data-entry-row]').count() == 100
     assert page.locator('#hm-more').inner_text() == '已展示全部流水'
 

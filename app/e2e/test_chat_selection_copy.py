@@ -57,7 +57,7 @@ def direct_stream_and_copy(browser,width):
         user_has_no_controls(page)
         page.evaluate('window.__chatRequests.at(-1).finish()');expect(page.locator('[data-life-chat-stop]')).to_be_hidden()
         copy=page.locator('.assistant [data-chat-copy]').last;expect(copy).to_be_visible();copy.click()
-        page.wait_for_function("window.__copied==='第一段实时文字。第二段实时文字。'")
+        page.wait_for_function("() => (window.__copied==='第一段实时文字。第二段实时文字。')")
         page.locator('[data-chat-regenerate]').click();request_started(page,2)
         page.evaluate('window.__chatRequests.at(-1).fail()');expect(page.locator('[data-life-chat-stop]')).to_be_hidden()
         expect(page.locator('#life-chat-status')).not_to_be_empty();expect(page.locator('[data-life-chat-retry]')).to_be_visible();user_has_no_controls(page)

@@ -67,7 +67,7 @@ def run_case(page, width):
     page.locator('#af-limit').fill('10000')
     page.locator('#sheet [data-act="save"]').click()
     page.locator('#sheet.open').wait_for(state='detached')
-    page.wait_for_function("document.querySelector('#sp-account-detail')?.textContent.includes('剩余额度')")
+    page.wait_for_function("() => (document.querySelector('#sp-account-detail')?.textContent.includes('剩余额度'))")
     assert '¥7,000.00' in page.locator('#sp-account-detail').inner_text()
     page.screenshot(path=str(OUT / f'credit-detail-{width}.png'), animations='disabled')
 
@@ -92,10 +92,10 @@ def run_case(page, width):
 
     page.locator('#sp-account-detail .sub-head [data-act="back"]').click()
     page.locator('#sp-account-detail').wait_for(state='detached')
-    page.wait_for_function("document.querySelector('[data-acct=\"2\"]')?.textContent.includes('¥7,500.00')")
+    page.wait_for_function("() => (document.querySelector('[data-acct=\"2\"]')?.textContent.includes('¥7,500.00'))")
     page.screenshot(path=str(OUT / f'credit-account-{width}.png'), animations='disabled')
     page.locator('.tab[data-page="page-report"]').click()
-    page.wait_for_function("document.querySelector('#r-income')?.textContent.includes('500.00')")
+    page.wait_for_function("() => (document.querySelector('#r-income')?.textContent.includes('500.00'))")
     assert page.evaluate('document.documentElement.scrollWidth <= innerWidth + 1')
     page.screenshot(path=str(OUT / f'account-reconcile-credit-{width}.png'), animations='disabled')
 

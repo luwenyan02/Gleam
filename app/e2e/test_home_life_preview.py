@@ -120,13 +120,13 @@ def delayed_read_and_urls(page):
     expect(sheet).to_contain_text('正在读取记录')
     assert page.evaluate('window.__previewPendingReads')>0
     close_and_check(page,row,page.locator('#page-home').evaluate('e=>e.scrollTop'))
-    page.wait_for_function('window.__previewPendingReads===0')
+    page.wait_for_function('() => (window.__previewPendingReads===0)')
     expect(page.locator('#sheet')).to_have_attribute('aria-hidden','true')
     page.evaluate('window.__previewDelayStore="attachments"')
     row,sheet=open_note(page,102)
     expect(sheet).to_contain_text('正在读取照片')
     close_and_check(page,row,page.locator('#page-home').evaluate('e=>e.scrollTop'))
-    page.wait_for_function('window.__previewPendingReads===0')
+    page.wait_for_function('() => (window.__previewPendingReads===0)')
     assert page.evaluate('window.__previewCreatedUrls')==0, 'Closed loading preview created late URLs'
     page.evaluate('window.__previewDelayStore=""')
     row,sheet=open_note(page,102)

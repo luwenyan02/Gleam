@@ -144,7 +144,7 @@ def search_only(browser):
     enter(page)
     choose_scope(page,'search')
     page.locator('#life-chat-input').fill('虚构问题：现在天气怎么样？');page.locator('[data-life-chat-send]').click()
-    page.wait_for_function('window.__searchRequests.length===1');observe(page)
+    page.wait_for_function('() => (window.__searchRequests.length===1)');observe(page)
     emit(page,[{'type':'response.web_search_call.searching'}])
     deadline=time.monotonic()+6
     while time.monotonic()<deadline:
@@ -170,13 +170,13 @@ def retry_cleanup(browser):
     page.locator('#dialog-scrim [data-act="cancel"]').click()
     expect(page.locator('[data-chat-cancelled]')).to_have_count(1)
     page.locator('[data-life-chat-retry]').click();page.locator('#dialog-scrim [data-act="ok"]').click()
-    page.wait_for_function('window.__chatRequests.length===1')
+    page.wait_for_function('() => (window.__chatRequests.length===1)')
     expect(page.locator('.life-chat-failed')).to_have_count(0)
     page.evaluate('window.__chatRequests.at(-1).fail()')
     expect(page.locator('[data-life-chat-stop]')).to_be_hidden()
     expect(page.locator('.life-chat-failed')).to_have_count(1)
     page.locator('[data-life-chat-retry]').click()
-    page.wait_for_function('window.__chatRequests.length===2')
+    page.wait_for_function('() => (window.__chatRequests.length===2)')
     expect(page.locator('.life-chat-failed')).to_have_count(0)
     page.evaluate("window.__chatRequests.at(-1).delta('重试完成。');window.__chatRequests.at(-1).finish()")
     expect(page.locator('[data-life-chat-stop]')).to_be_hidden()
@@ -210,7 +210,7 @@ def foreground_priority(browser, kind):
         page.evaluate('''async()=>{const db=await new Promise(r=>{const q=indexedDB.open('GleamDB');q.onsuccess=()=>r(q.result)});const tx=db.transaction(['entries','accounts','categories'],'readwrite');tx.objectStore('accounts').put({id:999001,name:'虚构现金',type:'cash',balance:0,initialBalance:0,createdAt:1,updatedAt:1,deletedAt:0});tx.objectStore('categories').put({id:999001,kind:'expense',name:'虚构餐饮',icon:'餐',sortOrder:1,createdAt:1,updatedAt:1});tx.objectStore('entries').put({id:999001,type:'expense',categoryId:999001,accountId:999001,amount:100,occurredAt:Date.now(),deletedAt:0,reimburseStatus:'none',createdAt:1,updatedAt:1});await new Promise(r=>tx.oncomplete=r);db.close();}''')
     enter(page);start_voice(page)
     emit_voice(page,[{'id':'u1','role':'user','content':'说说周末安排'},{'id':'a1','role':'assistant','content':RAW,'complete':True}])
-    page.wait_for_function('window.__layoutRequests.length===1')
+    page.wait_for_function('() => (window.__layoutRequests.length===1)')
     page.locator('[data-voice-end]').click();expect(page.locator('.chat-voice-overlay')).to_have_count(0)
     if kind=='regenerate':page.locator('[data-chat-regenerate]').click()
     else:
@@ -227,7 +227,7 @@ def foreground_priority(browser, kind):
         page.locator('[data-ledger-approve]:enabled').click()
     else:
         expect(page.locator('#dialog-scrim.show')).to_have_count(0)
-    page.wait_for_function('window.__foregroundRequests.length===1')
+    page.wait_for_function('() => (window.__foregroundRequests.length===1)')
     assert page.evaluate('window.__layoutRequests[0].signal.aborted'), '实际发送的前台文字请求必须取消后台排版'
     expect(page.locator('[data-life-chat-stop]')).to_be_hidden()
     if kind!='regenerate':expect(page.locator('#life-chat-messages')).to_contain_text(RAW)

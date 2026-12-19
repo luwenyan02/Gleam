@@ -99,7 +99,7 @@ def run(browser, width, theme, scale):
 
         # Changing the destination cancels a pending success and discards its late ACK.
         workspace.fill(''); page.evaluate('window.__holdTest=true'); button.click()
-        page.wait_for_function("typeof window.__finishTest==='function'")
+        page.wait_for_function("() => (typeof window.__finishTest==='function')")
         commits = page.evaluate('window.__voiceCommitCount')
         workspace.fill('changed-before-ack')
         page.evaluate('window.__finishTest()')

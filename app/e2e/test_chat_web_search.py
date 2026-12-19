@@ -69,7 +69,7 @@ def run(browser, width, height, theme, scale):
         choose_scope(page,'search')
         page.locator('#life-chat-input').fill('今天贵阳天气怎么样？')
         page.locator('[data-life-chat-send]').click()
-        page.wait_for_function('window.__searchRequests.length===1')
+        page.wait_for_function('() => (window.__searchRequests.length===1)')
         payload = page.evaluate('window.__searchRequests[0]')
         assert payload['url'].endswith('/responses') and payload['body']['tools'] == [{'type': 'web_search'}]
         assert payload['body']['store'] is False and '没有联网工具' not in json.dumps(payload, ensure_ascii=False)
@@ -110,7 +110,7 @@ def run(browser, width, height, theme, scale):
         assert page.evaluate('window.__searchRequests.length') == 0
         # 同一句重新回答未调用搜索，不能继承旧来源或声称已搜索。
         page.locator('[data-chat-regenerate]').click()
-        page.wait_for_function('window.__searchRequests.length===1')
+        page.wait_for_function('() => (window.__searchRequests.length===1)')
         finish(page, '本次没有执行搜索，实时天气尚未核实。', False)
         expect(page.locator('.assistant .chat-message-text')).to_have_text('本次没有执行搜索，实时天气尚未核实。')
         assert_no_search_info(page)
@@ -125,7 +125,7 @@ def run(browser, width, height, theme, scale):
         assert page.evaluate('window.__searchRequests.length') == 2
         assert 'synthetic-private-error-marker' not in page.locator('#sp-life-chat').inner_text()
         page.evaluate('window.__searchFailure=false')
-        page.locator('[data-life-chat-retry]').click(); page.wait_for_function('window.__searchRequests.length===3')
+        page.locator('[data-life-chat-retry]').click(); page.wait_for_function('() => (window.__searchRequests.length===3)')
         emit(page, [{'type': 'response.web_search_call.searching'}])
         expect(page.locator('#life-chat-status')).to_have_text('拾光正在想…')
         assert_no_search_info(page)

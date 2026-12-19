@@ -45,7 +45,7 @@ def run(browser, action, reply=False, dark=False):
         expect(page.locator('.assistant')).to_contain_text('虚构未落盘的完整回复')
     else:
         page.locator('#life-chat-input').fill('虚构未落盘的新输入')
-    page.wait_for_function('window.__draftWrites.failed>0')
+    page.wait_for_function('() => (window.__draftWrites.failed>0)')
     failures = page.evaluate('window.__draftWrites.failed')
     leave(page)
     # 输入有离页重试；回复任务自己已经失败且未落盘，均须保留内存快照。

@@ -47,7 +47,7 @@ def screenshot(page,name,width,theme):
 
 def run(page,width,theme):
     seed(page,theme)
-    page.wait_for_function('document.querySelector("#page-home").scrollHeight>1000')
+    page.wait_for_function('() => (document.querySelector("#page-home").scrollHeight>1000)')
     page.locator('#page-home').evaluate('e=>e.scrollTop=100')
     mask=picker(page)
     expect(page.locator('.viewport')).to_have_attribute('inert','')

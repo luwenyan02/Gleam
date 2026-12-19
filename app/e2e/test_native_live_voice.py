@@ -42,7 +42,7 @@ MOCK = MOCK_NATIVE + r''';(() => {
 
 
 def assert_inline(page):
-    page.wait_for_function("document.querySelector('.chat-voice-overlay').getAnimations().every(a=>a.playState==='finished')")
+    page.wait_for_function("() => (document.querySelector('.chat-voice-overlay').getAnimations().every(a=>a.playState==='finished'))")
     assert page.locator('.chat-voice-overlay').evaluate(r'''el=>{
       const r=el.getBoundingClientRect(),p=el.parentElement.getBoundingClientRect();
       const messages=document.querySelector('#life-chat-messages');
@@ -80,7 +80,7 @@ def run(browser,width,height,theme,scale):
         OUT.mkdir(parents=True,exist_ok=True)
         assert_usable(page,'#sp-life-chat');page.screenshot(path=str(OUT/f'ready-{width}-{theme}-{scale}.png'),animations='disabled')
         page.locator('[data-voice-start]').click()
-        page.wait_for_function("window.__liveCalls.some(c=>c.method==='start')")
+        page.wait_for_function("() => (window.__liveCalls.some(c=>c.method==='start'))")
         expect(page.locator('[data-voice-mute]')).to_be_visible()
         expect(page.locator('[data-voice-end]')).to_be_visible()
         calls=page.evaluate('window.__liveCalls');start=next(c for c in calls if c['method']=='start')['options']
@@ -157,7 +157,7 @@ def run(browser,width,height,theme,scale):
         expect(page.locator('[data-voice-status]')).to_contain_text('麦克风')
         page.locator('[data-voice-close]').click();page.evaluate('window.__liveDeny=false;window.__livePending=true')
         page.locator('[data-chat-voice]').click();page.locator('[data-voice-start]').click()
-        page.wait_for_function('!!window.__resolveLiveStart');expect(page.locator('[data-voice-end]')).to_have_accessible_name('取消连接');page.locator('[data-voice-end]').click();page.evaluate('window.__resolveLiveStart()')
+        page.wait_for_function('() => (!!window.__resolveLiveStart)');expect(page.locator('[data-voice-end]')).to_have_accessible_name('取消连接');page.locator('[data-voice-end]').click();page.evaluate('window.__resolveLiveStart()')
         expect(page.locator('.chat-voice-overlay')).to_have_count(0)
         # 真正的页面隐藏也结束；返回前台不自动重新录音。
         page.evaluate('window.__livePending=false');page.locator('[data-chat-voice]').click();page.locator('[data-voice-start]').click()
@@ -246,7 +246,7 @@ def run_geometry(browser, width, height, theme, scale, xiaomi=False):
             if draft:page.screenshot(path=str(OUT/f'long-voice-{shot}.png'),animations='disabled')
             expect(page.locator('.voice-consent')).to_have_count(0)
             if not draft:page.screenshot(path=str(OUT/f'compact-idle-{width}-{theme}-{scale}.png'),animations='disabled')
-            page.locator('[data-voice-start]').click();page.wait_for_function('!!window.__resolveLiveStart');unchanged('connecting')
+            page.locator('[data-voice-start]').click();page.wait_for_function('() => (!!window.__resolveLiveStart)');unchanged('connecting')
             page.evaluate('window.__resolveLiveStart()');expect(page.locator('[data-voice-mute]')).to_be_visible();unchanged('listening')
             page.evaluate("window.__liveEvent({state:'speaking'})");unchanged('speaking')
             page.mouse.move(0,0);OUT.mkdir(parents=True,exist_ok=True)

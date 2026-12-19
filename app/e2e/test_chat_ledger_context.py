@@ -185,7 +185,7 @@ def run(page, width):
     hold[0] = True
     page.locator('[data-ledger-approve]').click()
     expect(page.locator('#life-chat-status')).to_contain_text('正在想')
-    page.wait_for_function('document.querySelector("[data-life-chat-stop]").hidden === false')
+    page.wait_for_function('() => (document.querySelector("[data-life-chat-stop]").hidden === false)')
     page.locator('[data-life-chat-stop]').click()
     expect(page.locator('#life-chat-status')).to_contain_text('已停止')
     for route in held:

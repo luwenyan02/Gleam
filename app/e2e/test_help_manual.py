@@ -64,7 +64,7 @@ if __name__ == '__main__':
         context=browser.new_context(viewport={'width':390,'height':844},service_workers='allow',reduced_motion='reduce')
         page=context.new_page();page.goto(URL);page.locator('#fab').wait_for()
         page.evaluate('async()=>{await navigator.serviceWorker.ready}')
-        page.wait_for_function('navigator.serviceWorker.controller !== null')
+        page.wait_for_function('() => (navigator.serviceWorker.controller !== null)')
         context.set_offline(True);page.reload();page.locator('#fab').wait_for()
         page.locator('[data-page="page-mine"]').click();page.locator('[data-help-manual]').click()
         manual=page.locator('#sheet[aria-label="拾光使用手册"]')

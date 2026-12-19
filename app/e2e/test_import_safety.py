@@ -299,7 +299,7 @@ def import_retry_is_atomic(page):
 
     page.locator('#sp-import [data-act="run"]').click()
     confirm_duplicate_gate(page)
-    page.wait_for_function('window.__importFaultFired === true')
+    page.wait_for_function('() => (window.__importFaultFired === true)')
     page.locator('#sp-import [data-act="run"]').wait_for()
     first = snapshot(page)
     first_snapshot_count = snapshot_count(page)
@@ -349,7 +349,7 @@ def ai_queue_failure_is_atomic(page):
     page.locator('#page-mine [data-sub="sp-ai-inbox"]').click()
     page.locator('#sp-ai-inbox [data-act="confirm-all"]').wait_for()
     page.locator('#sp-ai-inbox [data-act="confirm-all"]').click()
-    page.wait_for_function('window.__aiQueueFaultFired === true')
+    page.wait_for_function('() => (window.__aiQueueFaultFired === true)')
     page.wait_for_timeout(200)
     first = snapshot(page)
 

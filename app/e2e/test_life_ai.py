@@ -236,7 +236,7 @@ def run(page, width):
     page.locator('[data-life-chat-stop]').wait_for(state='visible')
     expect(page.locator('#dialog-scrim.show')).to_have_count(0)
     page.locator('[data-life-chat-stop]').click()
-    page.wait_for_function("document.querySelector('#life-chat-status').textContent.includes('已停止')")
+    page.wait_for_function("() => (document.querySelector('#life-chat-status').textContent.includes('已停止'))")
     for pending_route in held:
         try:
             pending_route.abort()

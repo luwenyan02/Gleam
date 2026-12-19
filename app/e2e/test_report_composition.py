@@ -88,7 +88,7 @@ def main():
                 seed(page, 'mixed', theme)
                 page.locator('.tab[data-page="page-report"]').click()
                 dimension(page, 'category')
-                page.wait_for_function("document.querySelector('#r-spend')?.textContent === '¥80.00'")
+                page.wait_for_function("() => (document.querySelector('#r-spend')?.textContent === '¥80.00')")
                 assert [s.inner_text() for s in page.locator('#donut-legend b').all()] == ['60.0%', '40.0%']
                 assert [s.inner_text() for s in page.locator('#rank .rank-pct').all()] == ['60.0%', '40.0%', '—']
                 assert '正净支出 ¥100.00 − 退款净额 ¥20.00 = 净支出 ¥80.00' in page.locator('#donut-note').inner_text()
@@ -110,7 +110,7 @@ def main():
                 assert page.locator('#rank .rank-section').count() == 0
                 page.locator('#r-seg [data-p="year"]').click()
                 page.locator('#report-dim [data-dimension="trend"]').click()
-                page.wait_for_function("document.querySelectorAll('#trend svg text').length === 12")
+                page.wait_for_function("() => (document.querySelectorAll('#trend svg text').length === 12)")
                 assert page.locator('#trend svg text').first.get_attribute('font-size') == '13'
                 assert page.locator('#trend').evaluate('e => e.scrollWidth <= e.clientWidth + 1')
                 assert page.locator('#trend svg text').all_text_contents() == [str(month) for month in range(1, 13)]
@@ -151,7 +151,7 @@ def main():
                     finally:
                         amount.evaluate('(e, font) => e.style.fontFamily = font', previous_font)
                 day2.click()
-                page.wait_for_function("document.querySelector('#sp-calendar .cd-sum')?.textContent.includes('123,456.78')")
+                page.wait_for_function("() => (document.querySelector('#sp-calendar .cd-sum')?.textContent.includes('123,456.78'))")
                 assert '-¥123,456.78' in page.locator('#sp-calendar .cd-sum').inner_text()
                 page.screenshot(path=str(OUT / f'calendar-{label}-{theme}.png'), animations='disabled')
                 assert page.evaluate('document.documentElement.scrollWidth <= innerWidth + 1')

@@ -101,7 +101,7 @@ def main():
             page.click('#btn-home-edit')
             page.wait_for_selector('[data-sw="today"]')
             page.click('[data-move="quick"][data-step="-1"]')
-            page.wait_for_function("document.querySelector('#homeedit-list [data-mod]')?.dataset.mod === 'quick'")
+            page.wait_for_function("() => (document.querySelector('#homeedit-list [data-mod]')?.dataset.mod === 'quick')")
             page.click('[data-quick="ai"]')
             page.wait_for_selector('[data-quick="ai"][aria-checked="false"]')
             page.click('[data-quick="budget"]')

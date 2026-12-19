@@ -206,7 +206,7 @@ def close_evidence(page, back=False):
         page.locator('[data-ledger-evidence-close]').click()
     page.locator('#sheet.open').wait_for(state='hidden')
     expect(page.locator('#sp-life-chat')).to_be_visible()
-    page.wait_for_function("document.activeElement?.matches('[data-ledger-evidence]')")
+    page.wait_for_function("() => (document.activeElement?.matches('[data-ledger-evidence]'))")
 
 
 def run(page, width):
@@ -291,7 +291,7 @@ def run(page, width):
     }''')
     page.wait_for_timeout(350)
     expect(page.locator('#sheet.open')).to_have_count(0)
-    page.wait_for_function("document.activeElement?.matches('[data-ledger-evidence]')")
+    page.wait_for_function("() => (document.activeElement?.matches('[data-ledger-evidence]'))")
     assert len(payloads) == before
     evidence(page, '2026-06')
     assert_evidence(page, JUNE_EXPENSES, '440.00')

@@ -26,7 +26,7 @@ def hold(page):
     page.mouse.move(*center(page.locator('#fab'))); page.mouse.down()
     page.wait_for_timeout(540)
     expect(page.locator('.hold-voice-mask')).to_be_visible()
-    page.wait_for_function("window.__voiceCalls.filter(c=>c.method==='start').length>0")
+    page.wait_for_function("() => (window.__voiceCalls.filter(c=>c.method==='start').length>0)")
     expect(page.locator('.hold-voice-mask')).to_have_attribute('data-state','listening')
     return page.evaluate("window.__voiceCalls.filter(c=>c.method==='start').at(-1).sessionId")
 
@@ -170,7 +170,7 @@ def run(browser,width,height,theme,scale,safe):
     if width==390:
         # Back while text AI is in flight cannot reopen a draft from its late response.
         hold_network=True;page.evaluate("window.__voiceText='虚构午餐28元'")
-        hold(page);release_at(page,'send');page.wait_for_function('document.querySelector("[data-hv-status]")?.textContent.includes("识别")')
+        hold(page);release_at(page,'send');page.wait_for_function('() => (document.querySelector("[data-hv-status]")?.textContent.includes("识别"))')
         page.wait_for_timeout(100);assert waiting
         page.evaluate('document.dispatchEvent(new CustomEvent("gleam:system-back"))');none()
         for route in waiting:
