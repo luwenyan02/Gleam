@@ -122,6 +122,9 @@ def run(browser, width):
                 route.fulfill(json={'choices': [{'message': {'content': json.dumps(reply, ensure_ascii=False)}}]})
             else:
                 answer = '**可以试试这三个小安排：**\n\n1. 换一条回家的路，走过平时没留意的小巷。\n2. 带一本薄书，在公园坐二十分钟。\n3. 买一点喜欢的食材，慢慢做顿晚饭。\n\n不必排满，挑一个当下想做的就好。'
+                if not payload.get('stream'):
+                    return route.fulfill(json={'choices': [{'finish_reason': 'stop',
+                        'message': {'role': 'assistant', 'content': answer}}]})
                 event = json.dumps({'choices': [{'delta': {'content': answer}}]}, ensure_ascii=False)
                 route.fulfill(status=200, content_type='text/event-stream', body=f'data: {event}\n\ndata: [DONE]\n\n')
         else:
