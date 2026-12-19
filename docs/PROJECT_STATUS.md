@@ -1,5 +1,15 @@
 # 拾光项目状态与交接
 
+## v2.0.1 安全、账务与交互热修预览（2026-12-19）
+
+基于 `preview/orbstack`（`62fe2cb`，与 v2.0.0 基线同源）建立热修分支 `fix/v2.0.1-hotfix` 并推送至 `preview/orbstack`，应用版本升级为 `2.0.1 / 20001`；尚未合并 `main` 或发布正式 Release。
+
+- **安全与备份加固**：修复周期账表单与 AI 收件箱存储型 XSS，并在 `.skbak` 恢复时严格校验 `ai.pendingItems`；外部恢复剥离遗留明文密钥、将云端连接配置重置为安全默认值（保持干净库 `settings` 行数一致）并保留本机应用锁；WebDAV/S3/QQ 邮箱凭据绑定目标地址/账号，表单不再将明文密钥写入 DOM `value`；本机与云盘加密备份口令统一下限至 ≥8 位（兼容旧短口令解密）；应用锁 PIN 升级至 PBKDF2-SHA256（20 万次迭代 + 失败退避，兼容旧哈希平滑升级）并从 `.skbak` 排除；Android `data_extraction_rules.xml` 全面排除系统云备份与设备到设备直传，换机统一通过加密 `.skbak` 进行。
+- **AI 与精简智能体**：强制 AI 接口仅允许 HTTPS（禁止 userinfo/查询串/片段与 HTTP 重定向），修复 Android 清除 AI Key 后切平台复活；`agent-lite` 关闭聊天或切会话时重置授权状态，`tool_call.id` 跨步全局去重，补齐取消路径 `unhandledRejection` 处理；Android 原生流式通道在非 MCP 400/422/501 时受限识别工具不支持信号并自动降级兼容路径（不回传原文）。
+- **账务与交互防重**：`deleteAccount` 拦截周期转账目标与待确认周期账引用；`reconcileAccount` 事务化串行；`batchEntryRepo` 保护挖财 `sourceAdjustment` 只读记录；统一同一支出「已退款 + 已报销 ≤ 原支出」互斥上限；`deleteCategory` 事务内校验并迁移账单、周期账、模板、子预算与设置引用；回收站允许单独恢复原消费仍在的退款并修复挖财负冲回双重负号；修复信用卡账单「到期提醒」开关失效；记一笔「新建标签/商家」浮层接入 `manageOverlay` 支持返回键独立关闭；为账户、对账、信用卡还款/关联、分类、模板、标签商家与 PIN 表单补齐防重复提交锁。
+- **CI 门禁补齐**：新增 `npm run test:agent-lite` 并接入 `.github/workflows/ci.yml`、`.github/workflows/preview.yml` 与 `scripts/cloud-env.py`。
+- **验证与未验边界**：本地通过敏感文件检查、全量单元测试（223 个文件 / 3,179 项）、3 时区离线 AI 评测（各 244 项）、`agent-lite` 离线评测（40/40）、仓库脚本测试（`test-preview-sync.py` 26 项、`test-cloud-env.py` 7 项、`test-history-secrets.py` 18 项）、生产构建、Android `cap sync` + `:app:testDebugUnitTest` 及 18 组重点 Playwright 浏览器回归（覆盖 360/390 浅深色/400/430/1024/1280px）；Mac OrbStack 本机页面验收、真实百炼账号调用及 Android 真机安装/升级与换机未在本机执行，远端 CI 以对应 `Preview checks` 实际结果为准。
+
 ## v2.0.0 发布基线（2026-12-19）
 
 从 v1.17.1（`db63523`）快进到预览提交 `d0afb0f`，版本为 `2.0.0 / 20000`。普通聊天默认使用精简智能体，个人技能和 MCP 仍属实验功能。心愿与待办共用入口，设置和账单导入说明已精简。备份默认加密，v1 至 v5 单向恢复到 v6。签名、升级限制和验收范围见[发布指南](release.md)，实际发布状态以 [GitHub Releases](https://github.com/luwenyan02/Gleam/releases) 为准。

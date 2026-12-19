@@ -50,6 +50,8 @@ jobs:
         working-directory: app
       - run: npm run test:unit
         working-directory: app
+      - run: npm run test:agent-lite
+        working-directory: app
       - run: npm run build
         working-directory: app
 
