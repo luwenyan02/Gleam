@@ -17,6 +17,15 @@ function dateText(ms: number): string {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')} ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}:${String(d.getSeconds()).padStart(2, '0')}`;
 }
 
+/** 表格公式字符纵深转义，避免导出后在 Excel / WPS 中误执行公式。 */
+export function safeSpreadsheetText(value: string): string {
+  if (!value) return value;
+  const first = value[0];
+  return first === '=' || first === '+' || first === '-' || first === '@' || first === '\t' || first === '\r'
+    ? `'${value}`
+    : value;
+}
+
 /** 核对文件只在设备本地生成；金额字符串避免 Excel 浮点显示误差。 */
 export async function exportImportReconciliation(result: WacaiParseResult, imported: readonly WacaiRow[], saved: readonly Entry[], balances: readonly ImportBalanceCheck[]): Promise<void> {
   const XLSX = await import('xlsx');
@@ -31,8 +40,19 @@ export async function exportImportReconciliation(result: WacaiParseResult, impor
   const detail: unknown[][] = [['原表行号', '导入状态', '拾光账单ID', '原日期时间', '类型', '原分类', '账户', '对方账户', '原有效金额(元)', '入库金额(元)'],
     ...result.rows.map(row => {
       const entry = byRow.get(row.rowNo);
-      return [row.rowNo, entry ? '已导入' : '疑似重复跳过', entry?.id ?? '', dateText(row.occurredAt), IMPORT_TYPE_NAMES[row.type], row.categoryKey ?? row.loanKind ?? '', row.accountName ?? row.fromAccountName ?? '', row.loanAccountName ?? row.toAccountName ?? '', formatFen(row.amountFen), entry ? formatFen(entry.amount) : ''];
-    }), ...result.issues.map(issue => [issue.rowNo, `格式异常：${issue.message}`])];
+      return [
+        row.rowNo,
+        entry ? '已导入' : '疑似重复跳过',
+        entry?.id ?? '',
+        dateText(row.occurredAt),
+        IMPORT_TYPE_NAMES[row.type],
+        safeSpreadsheetText(row.categoryKey ?? row.loanKind ?? ''),
+        safeSpreadsheetText(row.accountName ?? row.fromAccountName ?? ''),
+        safeSpreadsheetText(row.loanAccountName ?? row.toAccountName ?? ''),
+        formatFen(row.amountFen),
+        entry ? formatFen(entry.amount) : '',
+      ];
+    }), ...result.issues.map(issue => [issue.rowNo, safeSpreadsheetText(`格式异常：${issue.message}`)])];
   XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(detail), '逐笔核对');
   const monthly = new Map<string, { type: Entry['type']; amountFen: number }[]>();
   for (const entry of saved) {
@@ -49,7 +69,7 @@ export async function exportImportReconciliation(result: WacaiParseResult, impor
   ]), '按月核对');
   XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet([
     ['账户', '导入前拾光余额(元)', '本次流水净变动(元)', '导入后拾光余额(元)', '说明'],
-    ...balances.map(account => [account.name, formatFen(account.before), formatFen(account.change), formatFen(account.after), '挖财期初余额未提供，请与挖财账户余额另行核对']),
+    ...balances.map(account => [safeSpreadsheetText(account.name), formatFen(account.before), formatFen(account.change), formatFen(account.after), '挖财期初余额未提供，请与挖财账户余额另行核对']),
   ]), '账户核对');
   for (const name of wb.SheetNames) {
     const sheet = wb.Sheets[name];

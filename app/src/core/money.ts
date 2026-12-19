@@ -25,6 +25,37 @@ export function parseYuanToFen(input: string): number {
 }
 
 /**
+ * 导入专用金额解析（支持正负、货币符号、千分位与 ≥100 万元大额，按十进制字符串精准四舍五入至分，避免 IEEE-754 toFixed 误差）。
+ */
+export function parseImportYuanToFen(raw: unknown): number {
+  if (raw == null) throw new Error('金额不能为空');
+  let text: string;
+  if (typeof raw === 'number') {
+    if (!Number.isFinite(raw)) throw new Error(`金额非法：${String(raw)}`);
+    text = String(raw);
+    if (/[eE]/.test(text)) {
+      if (Math.abs(raw) >= 1e12) throw new Error(`金额超出范围：${String(raw)}`);
+      text = raw.toFixed(6).replace(/\.?0+$/, '');
+    }
+  } else {
+    text = String(raw);
+  }
+  const cleaned = text.replace(/[¥￥,，\s]/g, '');
+  if (!cleaned) throw new Error('金额不能为空');
+  const match = /^([+-])?(\d+)(?:\.(\d*))?$/.exec(cleaned);
+  if (!match) throw new Error(`金额非法：${String(raw)}`);
+  const sign = match[1] === '-' ? -1 : 1;
+  const intDigits = match[2]!.replace(/^0+(?=\d)/, '');
+  if (intDigits.length > 12) throw new Error(`金额超出范围：${String(raw)}`);
+  const decDigits = match[3] ?? '';
+  const dec2 = decDigits.slice(0, 2).padEnd(2, '0');
+  const roundUp = decDigits.length > 2 && decDigits[2]! >= '5' ? 1 : 0;
+  const absFen = Number(intDigits) * 100 + Number(dec2) + roundUp;
+  if (!Number.isSafeInteger(absFen)) throw new Error(`金额超出范围：${String(raw)}`);
+  return absFen === 0 ? 0 : sign * absFen;
+}
+
+/**
  * 把分格式化为千分位、两位小数的元字符串。
  * @param fen 分（整数，可为负）
  * @param opts.sign true 时正数前加 '+'，负数天然带 '-'

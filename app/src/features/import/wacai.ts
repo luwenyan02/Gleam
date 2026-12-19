@@ -13,7 +13,7 @@
  *   其余无对应字段并入备注不丢信息；
  * - 支出「利息支出」归「其他/利息」（PRD 附录 A 约定）。
  */
-import { parseYuanToFen } from '../../core/money';
+import { parseImportYuanToFen } from '../../core/money';
 import type { EntryType, LoanKind } from '../../core/types';
 
 export type ImportSource = 'wacai' | 'wechat' | 'alipay';
@@ -83,14 +83,18 @@ export interface WacaiParseResult {
 
 /* ── 单列解析工具 ── */
 
-/** Excel 序列值 → 本地时间毫秒（按 UTC 分量重建，保留秒） */
-function serialToMs(serial: number): number {
+/** Excel 序列值 → 本地时间毫秒（按 UTC 分量重建，保留秒）；越界返回 undefined */
+function serialToMs(serial: number): number | undefined {
+  if (!Number.isFinite(serial) || serial < 1 || serial > 2958465) return undefined;
   const utc = new Date(Math.round((serial - 25569) * 86400000));
+  if (!Number.isFinite(utc.getTime())) return undefined;
+  const year = utc.getUTCFullYear();
+  if (year < 1970 || year > 2100) return undefined;
   const d = new Date(
-    utc.getUTCFullYear(), utc.getUTCMonth(), utc.getUTCDate(),
+    year, utc.getUTCMonth(), utc.getUTCDate(),
     utc.getUTCHours(), utc.getUTCMinutes(), utc.getUTCSeconds(), 0,
   );
-  return d.getTime();
+  return Number.isFinite(d.getTime()) ? d.getTime() : undefined;
 }
 
 /** 日期时间列：序列值或文本（YYYY-MM-DD HH:mm / YYYY/M/D H:mm），失败返回 undefined */
@@ -114,9 +118,7 @@ function parseDateTime(v: unknown): number | undefined {
 
 /** 金额单元格（数字或数字文本，保留两位）→ 分；非法抛错 */
 function cellToFen(v: unknown): number {
-  const n = typeof v === 'number' ? v : Number(String(v).replace(/[,，\s]/g, ''));
-  if (!Number.isFinite(n) || v == null || String(v).trim() === '') throw new Error(`金额非法：${String(v)}`);
-  return (n < 0 ? -1 : 1) * parseYuanToFen(Math.abs(n).toFixed(2));
+  return parseImportYuanToFen(v);
 }
 
 /** 含分隔符或引号的名称按 JSON 字符串编码；普通名称保留旧格式的可读性。 */
@@ -189,7 +191,7 @@ function parsePairs(text: string): { name: string; signedFen: number }[] {
     const sign = amtText.startsWith('-') ? -1 : 1;
     const numText = amtText.replace(/^[+-]/, '');
     let fen = NaN;
-    try { fen = parseYuanToFen(numText); } catch { /* 保留 NaN，由调用方判断 */ }
+    try { fen = parseImportYuanToFen(numText); } catch { /* 保留 NaN，由调用方判断 */ }
     return { name, signedFen: sign * fen };
   });
 }
@@ -224,6 +226,8 @@ function parseBalancedSides(text: string, amountFen: number, fieldName: string):
   return { negative: negative[0].name, positive: positive[0].name };
 }
 
+const MAX_WACAI_IMPORT_BYTES = 50 * 1024 * 1024;
+
 /* ── 主解析 ── */
 
 /**
@@ -231,6 +235,7 @@ function parseBalancedSides(text: string, amountFen: number, fieldName: string):
  * @throws Error 找不到挖财 12 列表头或总笔数与实际行数不符时拒绝整个文件
  */
 export async function parseWacaiFile(file: File): Promise<WacaiParseResult> {
+  if (file.size > MAX_WACAI_IMPORT_BYTES) throw new Error('导入文件超过 50 MB 上限，请拆分后导入');
   const XLSX = await import('xlsx'); // 按需加载（约 800KB），Vite 自动拆包
   const wb = XLSX.read(await file.arrayBuffer(), { type: 'array' });
   const sheet = wb.Sheets[wb.SheetNames[0]];
@@ -322,11 +327,11 @@ export async function parseWacaiFile(file: File): Promise<WacaiParseResult> {
         row.toAccountName = toP.name;
         accountNames.add(fromP.name);
         accountNames.add(toP.name);
-        // 与金额列互校：转出腿须等于金额；转入腿不等（换汇）时记备注
-        if (Math.abs(fromP.signedFen) !== amountFen) {
+        // 与金额列互校：转出腿须等于原币种金额；转入腿不等（换汇）时记备注
+        if (Math.abs(fromP.signedFen) !== originalAmountFen) {
           throw new Error(`转账转出金额 ${Math.abs(fromP.signedFen) / 100} 与金额列不符`);
         }
-        if (toP.signedFen !== amountFen) {
+        if (toP.signedFen !== originalAmountFen) {
           noteParts.push(`转入账户到账 ${(toP.signedFen / 100).toFixed(2)}（原表转入腿与转出金额不同）`);
         }
         // 转账行无类别能力字段：非「转账」的类别并入备注

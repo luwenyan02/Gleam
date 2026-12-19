@@ -481,8 +481,12 @@ export function initBackup(): void {
           void (async () => {
             const month = `${exMonth.year}-${String(exMonth.month).padStart(2, '0')}`;
             if (!month) { showToast('请选择导出月份'); return; }
-            const n = await exportMonthExcel(month);
-            showToast(n ? `已导出 ${n} 条账单` : '该月没有账单，已导出空表');
+            try {
+              const n = await exportMonthExcel(month);
+              showToast(n ? `已导出 ${n} 条账单` : '该月没有账单，已导出空表');
+            } catch (err) {
+              showToast(err instanceof Error ? err.message : '导出失败，请重试');
+            }
           })();
         } else if (act === 'month-pick') {
           const today = new Date();

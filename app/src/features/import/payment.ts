@@ -1,5 +1,5 @@
 /** 微信支付 / 支付宝本地导出文件适配器。只接纳方向明确且已完成的普通收支。 */
-import { parseYuanToFen } from '../../core/money';
+import { parseImportYuanToFen } from '../../core/money';
 import type { ImportSource, ParseIssue, WacaiParseResult, WacaiRow } from './wacai';
 
 type PaymentSource = Exclude<ImportSource, 'wacai'>;
@@ -72,7 +72,7 @@ function parseCsv(content: string): string[][] {
       }
       continue;
     }
-    if (char === '"') quoted = true;
+    if (char === '"' && cell === '') quoted = true;
     else if (char === delimiter) {
       row.push(cell);
       cell = '';
@@ -104,7 +104,10 @@ function decodeText(buffer: ArrayBuffer): string {
   }
 }
 
+const MAX_PAYMENT_IMPORT_BYTES = 50 * 1024 * 1024;
+
 async function readGrid(file: File): Promise<unknown[][]> {
+  if (file.size > MAX_PAYMENT_IMPORT_BYTES) throw new Error('导入文件超过 50 MB 上限，请拆分后导入');
   const buffer = await file.arrayBuffer();
   if (/\.xlsx?$/i.test(file.name)) {
     const XLSX = await import('xlsx');
@@ -118,9 +121,14 @@ async function readGrid(file: File): Promise<unknown[][]> {
 
 function parseDateTime(value: unknown): number {
   if (typeof value === 'number' && Number.isFinite(value)) {
+    if (value < 1 || value > 2958465) throw new Error(`交易时间不是有效日期：${String(value)}`);
     const utc = new Date(Math.round((value - 25569) * 86400000));
+    const year = utc.getUTCFullYear();
+    if (!Number.isFinite(utc.getTime()) || year < 1970 || year > 2100) {
+      throw new Error(`交易时间不是有效日期：${String(value)}`);
+    }
     return new Date(
-      utc.getUTCFullYear(), utc.getUTCMonth(), utc.getUTCDate(),
+      year, utc.getUTCMonth(), utc.getUTCDate(),
       utc.getUTCHours(), utc.getUTCMinutes(), utc.getUTCSeconds(), 0,
     ).getTime();
   }
@@ -141,7 +149,7 @@ function parseDateTime(value: unknown): number {
 function amountFen(value: unknown, allowZero = false): number {
   const raw = text(value).replace(/[¥￥,，\s]/g, '').replace(/^\+/, '');
   if (!raw && allowZero) return 0;
-  const amount = parseYuanToFen(raw || '0');
+  const amount = parseImportYuanToFen(raw || '0');
   if (amount < 0 || (!allowZero && amount === 0)) throw new Error('金额须大于 0');
   return amount;
 }
@@ -209,7 +217,8 @@ export async function parsePaymentFile(file: File, source: PaymentSource): Promi
       const statusError = invalidStatus(status);
       if (statusError) throw new Error(statusError);
       const refund = cell(raw, index, 'refund');
-      if (refund && amountFen(refund, true) > 0) {
+      const refundCleaned = refund.replace(/\s/g, '');
+      if (refundCleaned && !/^[/\-—]+$/.test(refundCleaned) && amountFen(refundCleaned, true) > 0) {
         throw new Error(`退款 ${refund} 元，无法关联原账单。`);
       }
       const direction = cell(raw, index, 'direction').replace(/\s/g, '');

@@ -427,7 +427,17 @@ export async function findDuplicates(
     .where('[occurredAt+type+amount+accountId]')
     .equals([occurredAt, type, amount, accountId ?? 0])
     .toArray();
-  return rows.filter((e) => e.deletedAt === 0);
+  const matched = rows.filter((e) => e.deletedAt === 0);
+  if (type === 'expense' && amount < 0) {
+    const refundRows = await db.entries
+      .where('[occurredAt+type+amount+accountId]')
+      .equals([occurredAt, 'expense', -amount, accountId ?? 0])
+      .toArray();
+    for (const r of refundRows) {
+      if (r.deletedAt === 0 && r.refundFlag === true) matched.push(r);
+    }
+  }
+  return matched;
 }
 
 /**
