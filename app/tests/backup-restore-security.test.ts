@@ -92,10 +92,13 @@ describe('备份恢复安全隔离与云凭据绑定', () => {
     expect(mailHtml).toContain('已保存');
   });
 
-  it('restoreAll 不改变普通干净账本的 settings 行数（与 backup_integrity 兼容）', async () => {
+  it('restoreAll 不改变完整初始化账本的 settings 行数（与 backup_integrity 兼容）', async () => {
+    const { seedIfNeeded } = await import('../src/core/seed');
+    const { sanitizeDumpForBackup } = await import('../src/core/repo/backupRepo');
+    await seedIfNeeded();
     await setSetting('security.secretsMigrated', true);
     await setSetting('life.aiEnabled', false);
-    const dump = await exportAll();
+    const dump = sanitizeDumpForBackup(await exportAll());
     const beforeCount = (await db.settings.toArray()).length;
     await restoreAll(dump);
     expect((await db.settings.toArray()).length).toBe(beforeCount);

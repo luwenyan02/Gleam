@@ -424,10 +424,10 @@ def test_e_delete_refund(page, entry_id):
 
 
 # ─────────────────────────────────────────────────────────────
-# TEST f: 报销+退款叠加冒烟
+# TEST f: 报销+退款叠加与上限互斥冒烟
 # ─────────────────────────────────────────────────────────────
 def test_f_reimburse_then_refund(page):
-    """f. 记支出¥100标记报销→报销到账→退款¥50→断言余额正确。"""
+    """f. 记支出¥100标记报销→部分报销到账¥50→退款¥50→余额归零且不可继续超额退款。"""
     goto_app(page)
     balance_before = get_account_balance(page)
 
@@ -445,7 +445,7 @@ def test_f_reimburse_then_refund(page):
     assert balance_after_expense == balance_before - 10000, \
         f'Expense failed: {balance_before}→{balance_after_expense}'
 
-    # Settle reimbursement directly via DB (simulate the UI flow)
+    # Settle partial reimbursement ¥50 directly via DB (simulate the UI flow)
     page.evaluate(f'''async () => {{
       const db = await new Promise((res, rej) => {{
         const r = indexedDB.open('GleamDB');
@@ -459,21 +459,22 @@ def test_f_reimburse_then_refund(page):
       }});
       if (entry) {{
         entry.reimburseStatus = 'done';
-        entry.reimbursedAmount = entry.amount;
+        entry.reimbursedAmount = 5000;
         entry.reimburseAccountId = entry.accountId;
+        entry.reimbursedAt = Date.now();
         entry.updatedAt = Date.now();
         await new Promise((res, rej) => {{
           const req = store.put(entry);
           req.onsuccess = () => res(undefined); req.onerror = () => rej(req.error);
         }});
-        // Credit account with reimbursement
+        // Credit account with partial reimbursement ¥50
         const aStore = tx.objectStore('accounts');
         const acct = await new Promise((res, rej) => {{
           const req = aStore.get(entry.accountId);
           req.onsuccess = () => res(req.result); req.onerror = () => rej(req.error);
         }});
         if (acct) {{
-          acct.balance += entry.amount;
+          acct.balance += 5000;
           acct.updatedAt = Date.now();
           await new Promise((res, rej) => {{
             const req = aStore.put(acct);
@@ -487,12 +488,11 @@ def test_f_reimburse_then_refund(page):
     page.wait_for_timeout(400)
 
     balance_after_reimburse = get_account_balance(page)
-    # Reimbursement should restore the ¥100 → balance back to before
-    reimburse_ok = balance_after_reimburse == balance_before
+    # Partial reimbursement ¥50 → balance -50 from initial
+    reimburse_ok = balance_after_reimburse == balance_before - 5000
 
-    # Now do refund ¥50 on the same expense
+    # Now refund remaining ¥50 on the same expense
     ensure_home(page)
-    # Reload to pick up new data
     page.reload()
     page.wait_for_selector('.tabbar', timeout=15000)
     page.wait_for_timeout(500)
@@ -509,14 +509,21 @@ def test_f_reimburse_then_refund(page):
     page.wait_for_timeout(500)
 
     balance_after_refund = get_account_balance(page)
-    # Refund ¥50 → account gets +50 (on top of reimbursed state)
+    # Refund ¥50 → account gets +50 and returns to balance_before
     refund_credit = balance_after_refund - balance_after_reimburse
+
+    # Reimbursed ¥50 + Refunded ¥50 == Original ¥100 → further refund must be blocked
+    swipe_left(page, selector)
+    page.click(f'{selector} [data-entry-action="refund"]')
+    page.wait_for_timeout(400)
+    blocked_excess = page.locator('#sp-entry-refund.open').count() == 0
     net_expense = get_month_expense(page)
 
-    ok = reimburse_ok and refund_credit == 5000
-    report('f 报销+退款叠加', ok,
-           f'报销到账后余额恢复={reimburse_ok}; '
-           f'退款¥50后账户增={refund_credit/100:+.0f}(期望+50); '
+    ok = reimburse_ok and refund_credit == 5000 and balance_after_refund == balance_before and blocked_excess
+    report('f 报销+退款叠加与上限互斥', ok,
+           f'部分报销¥50后余额正确={reimburse_ok}; '
+           f'再退款¥50后账户增={refund_credit/100:+.0f}(期望+50); '
+           f'满额后拦截继续退款={blocked_excess}; '
            f'当月净支出={net_expense/100:.0f}')
 
 

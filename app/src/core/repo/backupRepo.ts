@@ -12,7 +12,7 @@
 import Dexie, { type EntityTable } from 'dexie';
 import { db, now } from '../db';
 import { emit, type AppEvent } from '../store';
-import type { BackupRecord, Setting } from '../types';
+import { SETTING_DEFAULTS, type BackupRecord, type Setting } from '../types';
 import { WISH_KEY } from './wishRepo';
 import { PLAN_KEY } from './assistantActionRepo';
 import { PERSONAL_MEMORY_KEY } from './personalMemoryRepo';
@@ -110,18 +110,27 @@ export async function restoreAll(dump: Partial<TableDump>, onProgress?: (progres
 }
 
 const EXTERNAL_RESTORE_STRIP_KEYS = new Set([
-  'ai.apiKey',
   'voice.bailian.apiKey',
   'cloud.email.token',
   'cloud.email.authCode',
-  'cloud.provider',
-  'cloud.webdav',
-  'cloud.s3',
-  'cloud.email',
   'life.agentLite',
   'security.pin',
   'security.webauthn',
 ]);
+
+type ExternalRestoreResetKey = 'ai.apiKey' | 'cloud.provider' | 'cloud.webdav' | 'cloud.s3' | 'cloud.email';
+const EXTERNAL_RESTORE_RESET_KEYS = new Set<string>([
+  'ai.apiKey',
+  'cloud.provider',
+  'cloud.webdav',
+  'cloud.s3',
+  'cloud.email',
+]);
+
+function safeDefaultValue(key: ExternalRestoreResetKey): unknown {
+  const val = SETTING_DEFAULTS[key];
+  return val && typeof val === 'object' ? { ...val } : val;
+}
 
 async function applyRestore(dump: Partial<TableDump>, onProgress?: (progress: RestoreProgress) => void,
   snapshotIncludesExtensions = false, expectedExtensions?: ExtensionAssets): Promise<void> {
@@ -135,9 +144,14 @@ async function applyRestore(dump: Partial<TableDump>, onProgress?: (progress: Re
   ) : dump.settings;
   const settings = snapshotIncludesExtensions || !rawSettings
     ? rawSettings
-    : rawSettings.filter(row => {
-      const key = (row as { key?: string })?.key;
-      return typeof key === 'string' && !EXTERNAL_RESTORE_STRIP_KEYS.has(key);
+    : rawSettings.flatMap(row => {
+      const rec = row as { key?: string; value?: unknown; updatedAt?: number };
+      const key = rec?.key;
+      if (typeof key !== 'string' || EXTERNAL_RESTORE_STRIP_KEYS.has(key)) return [];
+      if (EXTERNAL_RESTORE_RESET_KEYS.has(key)) {
+        return [{ ...rec, value: safeDefaultValue(key as ExternalRestoreResetKey) }];
+      }
+      return [row];
     });
   const tables = TABLE_NAMES.map((n) => db.table(n));
   const total = TABLE_NAMES.reduce((sum, name) => sum + (dump[name]?.length ?? 0), 0);
