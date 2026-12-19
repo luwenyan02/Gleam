@@ -10,9 +10,10 @@
 /* [R09] 状态卡计数行 */
 .bs-stats{display:flex;flex-wrap:wrap;gap:6px 16px;margin:12px 0;font-size:14px;color:var(--muted)}
 .bs-stats b{font-weight:700;color:var(--fg)}
-.bs-life{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));padding:10px 0;margin-bottom:14px;background:var(--bg);border-radius:var(--r-s);color:var(--muted);text-align:center;font-size:13px}
+.bs-life{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));padding:6px 0;margin-bottom:10px;background:var(--bg);border-radius:var(--r-s);color:var(--muted);text-align:center;font-size:13px}
+.bs-life span{display:flex;flex-wrap:wrap;align-items:center;justify-content:center;column-gap:5px}
 .bs-life span+span{border-left:1px solid var(--border)}
-.bs-life b{display:block;color:var(--fg);font-size:16px;overflow-wrap:anywhere;margin-top:2px}
+.bs-life b{color:var(--fg);font-size:15px;overflow-wrap:anywhere}
 
 /* 确认和取消保留在可视区域，长清单单独滚动。 */
 .dialog:has(.bk-preview){display:flex;flex-direction:column;max-height:100%;max-width:360px}
