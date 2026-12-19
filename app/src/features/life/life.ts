@@ -26,7 +26,8 @@ import { showToast } from '../shell/toast';
 import { confirmDialog } from '../shell/dialog';
 import type { Habit, LifeNote } from '../../core/types';
 import { openLifeComposer } from './lifeComposer';
-import { openLifeChat } from './lifeChatLazy';
+import { openLifeChat, preloadLifeChat } from './lifeChatLazy';
+import { openLifeLists } from './lifeLists';
 import { groupAssistantPlans } from '../../core/assistantPlanGroups';
 import { listAssistantPlans, observeAssistantPlans, type AssistantPlan } from '../../core/repo/assistantActionRepo';
 import { renderLifeRevisits } from './lifeExtras';
@@ -151,7 +152,7 @@ export function initLife(): void {
         if (target.closest('[data-life-review]')) { void import('./lifeReview').then((m) => m.openLifeReview(viewMonth)); return; }
         if (target.closest('[data-life-edition]')) { openLazyLifeEdition(); return; }
         const lists = target.closest('[data-life-lists]');
-        if (lists) { const hasPlans = lists.hasAttribute('data-has-plans'); void import('./lifeLists').then((m) => m.openLifeLists(hasPlans)); return; }
+        if (lists) { openLifeLists(lists.hasAttribute('data-has-plans')); return; }
         if (target.closest('#lf-prev')) { shiftMonth(-1); return; }
         if (target.closest('#lf-next')) { shiftMonth(1); return; }
         if (target.closest('#lf-month')) {
@@ -203,7 +204,7 @@ export function initLife(): void {
         error: () => { if (el.isConnected) paintListBadge(el, []); },
       });
     },
-    onShow() { needsRefresh = false; void refresh(); },
+    onShow() { needsRefresh = false; void preloadLifeChat().catch(() => {}); void refresh(); },
     onReveal() { if (needsRefresh) { needsRefresh = false; void refresh(); } },
   });
 

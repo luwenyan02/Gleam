@@ -1,11 +1,15 @@
 import type { Keepsake } from '../../core/keepsake';
 
-let ready: Promise<typeof import('./lifeChat')> | undefined;
+type LifeChatModule = typeof import('./lifeChat');
 
-function loadLifeChat(): Promise<typeof import('./lifeChat')> {
+let ready: Promise<LifeChatModule> | undefined;
+let loaded: LifeChatModule | undefined;
+
+function loadLifeChat(): Promise<LifeChatModule> {
   return (ready ??= import('./lifeChat')
     .then((mod) => {
       mod.initLifeChat();
+      loaded = mod;
       return mod;
     })
     .catch((err) => {
@@ -14,17 +18,38 @@ function loadLifeChat(): Promise<typeof import('./lifeChat')> {
     }));
 }
 
-export async function openLifeChat(options: { noteId?: number } = {}): Promise<void> {
-  const mod = await loadLifeChat();
-  return mod.openLifeChat(options);
+/** 进入「拾光」页时后台预热聊天模块，保证离线切换或即点即开不阻塞。 */
+export function preloadLifeChat(): Promise<void> {
+  if (loaded) return Promise.resolve();
+  return loadLifeChat().then(() => undefined);
 }
 
-export async function openKeepsakeChat(item: Keepsake): Promise<void> {
-  const mod = await loadLifeChat();
-  return mod.openKeepsakeChat(item);
+export function openLifeChat(options: { noteId?: number } = {}): Promise<void> {
+  if (loaded) {
+    loaded.openLifeChat(options);
+    return Promise.resolve();
+  }
+  return loadLifeChat().then((mod) => {
+    mod.openLifeChat(options);
+  });
 }
 
-export async function openQuestionDraft(text: string): Promise<void> {
-  const mod = await loadLifeChat();
-  return mod.openQuestionDraft(text);
+export function openKeepsakeChat(item: Keepsake): Promise<void> {
+  if (loaded) {
+    loaded.openKeepsakeChat(item);
+    return Promise.resolve();
+  }
+  return loadLifeChat().then((mod) => {
+    mod.openKeepsakeChat(item);
+  });
+}
+
+export function openQuestionDraft(text: string): Promise<void> {
+  if (loaded) {
+    loaded.openQuestionDraft(text);
+    return Promise.resolve();
+  }
+  return loadLifeChat().then((mod) => {
+    mod.openQuestionDraft(text);
+  });
 }
