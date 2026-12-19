@@ -275,15 +275,23 @@ function openNameSheet(kind: 'tag' | 'shop'): void {
           <div class="field"><span>名称</span><input class="note" id="tm-name" maxlength="12" placeholder="${isTag ? '如 出差' : '如 瑞幸咖啡'}" style="margin-bottom:0;flex:1"></div>
           <button class="btn primary" data-act="save" style="margin-top:14px">创建</button>
         </div>`;
+      let saving = false;
       el.addEventListener('click', (e) => {
         const act = (e.target as HTMLElement).closest<HTMLElement>('[data-act]')?.dataset.act;
         if (act === 'close') closeSheet();
-        else if (act === 'save') {
+        else if (act === 'save' && !saving) {
           const name = el.querySelector<HTMLInputElement>('#tm-name')!.value.trim();
           if (!name) { showToast('请填写名称'); return; }
+          saving = true;
+          const saveBtn = el.querySelector<HTMLButtonElement>('[data-act="save"]');
+          if (saveBtn) saveBtn.disabled = true;
           void (isTag ? ensureTag(name) : ensureMerchant(name))
             .then(() => { closeSheet(); showToast(`已新建「${name}」`); })
-            .catch((err: unknown) => showToast(err instanceof Error ? err.message : String(err)));
+            .catch((err: unknown) => showToast(err instanceof Error ? err.message : String(err)))
+            .finally(() => {
+              saving = false;
+              if (saveBtn) saveBtn.disabled = false;
+            });
         }
       }, { signal: sheetSignal() });
     },
@@ -297,6 +305,7 @@ function openTagEdit(tag: Tag): void {
     ariaLabel: `编辑标签：${tag.name}`,
     onClose: () => sheetAbort?.abort(),
     render(el) {
+      let saving = false;
       el.innerHTML = `
         <div class="tm-sheet-head">
           <p class="sheet-title">编辑标签「#${esc(tag.name)}」</p>
@@ -328,23 +337,35 @@ function openTagEdit(tag: Tag): void {
         }
         const act = (e.target as HTMLElement).closest<HTMLElement>('[data-act]')?.dataset.act;
         if (act === 'close') closeSheet();
-        else if (act === 'save') {
+        else if (act === 'save' && !saving) {
           const name = el.querySelector<HTMLInputElement>('#tm-name')!.value.trim();
           if (!name) { showToast('请填写标签名'); return; }
+          saving = true;
+          const saveBtn = el.querySelector<HTMLButtonElement>('[data-act="save"]');
+          if (saveBtn) saveBtn.disabled = true;
           void renameTag(tag.id!, name, color)
             .then(() => { closeSheet(); showToast(`已改名为「#${name}」`); })
-            .catch((err: unknown) => showToast(err instanceof Error ? err.message : String(err)));
-        } else if (act === 'del') {
+            .catch((err: unknown) => showToast(err instanceof Error ? err.message : String(err)))
+            .finally(() => {
+              saving = false;
+              if (saveBtn) saveBtn.disabled = false;
+            });
+        } else if (act === 'del' && !saving) {
           void confirmDialog({
             title: `删除标签「#${tag.name}」？`,
             message: '删除后将从所有关联账单移除该标签，账单本身不受影响。',
             okText: '删除',
             danger: true,
           }).then(async (ok) => {
-            if (!ok) return;
-            await deleteTag(tag.id!);
-            closeSheet();
-            showToast(`已删除标签「#${tag.name}」`);
+            if (!ok || saving) return;
+            saving = true;
+            try {
+              await deleteTag(tag.id!);
+              closeSheet();
+              showToast(`已删除标签「#${tag.name}」`);
+            } finally {
+              saving = false;
+            }
           });
         }
       }, { signal: sheetSignal() });
@@ -358,6 +379,7 @@ function openShopEdit(m: Merchant): void {
     ariaLabel: `编辑商家：${m.name}`,
     onClose: () => sheetAbort?.abort(),
     render(el) {
+      let saving = false;
       el.innerHTML = `
         <div class="tm-sheet-head">
           <p class="sheet-title">编辑商家「${esc(m.name)}」</p>
@@ -373,23 +395,35 @@ function openShopEdit(m: Merchant): void {
       el.addEventListener('click', (e) => {
         const act = (e.target as HTMLElement).closest<HTMLElement>('[data-act]')?.dataset.act;
         if (act === 'close') closeSheet();
-        else if (act === 'save') {
+        else if (act === 'save' && !saving) {
           const name = el.querySelector<HTMLInputElement>('#tm-name')!.value.trim();
           if (!name) { showToast('请填写商家名'); return; }
+          saving = true;
+          const saveBtn = el.querySelector<HTMLButtonElement>('[data-act="save"]');
+          if (saveBtn) saveBtn.disabled = true;
           void renameMerchant(m.id!, name)
             .then(() => { closeSheet(); showToast(`已改名为「${name}」`); })
-            .catch((err: unknown) => showToast(err instanceof Error ? err.message : String(err)));
-        } else if (act === 'del') {
+            .catch((err: unknown) => showToast(err instanceof Error ? err.message : String(err)))
+            .finally(() => {
+              saving = false;
+              if (saveBtn) saveBtn.disabled = false;
+            });
+        } else if (act === 'del' && !saving) {
           void confirmDialog({
             title: `删除商家「${m.name}」？`,
             message: '删除后引用它的账单会清除商家信息，账单本身不受影响。',
             okText: '删除',
             danger: true,
           }).then(async (ok) => {
-            if (!ok) return;
-            await deleteMerchant(m.id!);
-            closeSheet();
-            showToast(`已删除商家「${m.name}」`);
+            if (!ok || saving) return;
+            saving = true;
+            try {
+              await deleteMerchant(m.id!);
+              closeSheet();
+              showToast(`已删除商家「${m.name}」`);
+            } finally {
+              saving = false;
+            }
           });
         }
       }, { signal: sheetSignal() });

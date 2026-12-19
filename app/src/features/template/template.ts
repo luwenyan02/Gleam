@@ -172,7 +172,9 @@ function openTplForm(tpl: QuickTemplate | undefined, onSaved: () => void): void 
         else if (act === 'del' && tpl) void remove(tpl);
       }, { signal: sheetSignal() });
 
+      let saving = false;
       async function save(): Promise<void> {
+        if (saving) return;
         const name = el.querySelector<HTMLInputElement>('#tf-name')!.value.trim();
         if (!name) { showToast('请填写模板名称'); return; }
         if (categoryId == null) { showToast('请选择支出分类'); return; }
@@ -184,12 +186,18 @@ function openTplForm(tpl: QuickTemplate | undefined, onSaved: () => void): void 
           return;
         }
         if (amount <= 0) { showToast('金额需大于 0'); return; }
+        saving = true;
+        const saveBtn = el.querySelector<HTMLButtonElement>('[data-act="save"]');
+        if (saveBtn) saveBtn.disabled = true;
         try {
           if (tpl) await updateTemplate(tpl.id, { name, amount, categoryId, accountId });
           else await addTemplate({ name, amount, categoryId, accountId });
         } catch (error) {
           showToast(error instanceof Error ? error.message : '模板未保存，请重试');
           return;
+        } finally {
+          saving = false;
+          if (saveBtn) saveBtn.disabled = false;
         }
         closeSheet();
         showToast(tpl ? '模板已更新' : `已新建模板「${name}」`);
@@ -197,6 +205,7 @@ function openTplForm(tpl: QuickTemplate | undefined, onSaved: () => void): void 
       }
 
       async function remove(target: QuickTemplate): Promise<void> {
+        if (saving) return;
         const ok = await confirmDialog({
           title: `删除模板「${target.name}」？`,
           message: '模板本身不入账，删除不影响已记的账单',
@@ -204,10 +213,15 @@ function openTplForm(tpl: QuickTemplate | undefined, onSaved: () => void): void 
           danger: true,
         });
         if (!ok) return;
-        await deleteTemplate(target.id);
-        closeSheet();
-        showToast('模板已删除');
-        onSaved();
+        saving = true;
+        try {
+          await deleteTemplate(target.id);
+          closeSheet();
+          showToast('模板已删除');
+          onSaved();
+        } finally {
+          saving = false;
+        }
       }
     },
   });

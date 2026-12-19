@@ -115,6 +115,7 @@ function openPaySheet(summary: CreditStatementSummary, cards: Map<number, Accoun
   let fromId: number | undefined;
   let paymentAccounts: Account[] = [];
   let amount = summary.remaining;
+  let saving = false;
   openSheet({
     ariaLabel: '记还款',
     onClose: () => sheetAbort?.abort(),
@@ -151,7 +152,10 @@ function openPaySheet(summary: CreditStatementSummary, cards: Map<number, Accoun
           });
           return;
         }
-        if (act !== 'save') return;
+        if (act !== 'save' || saving) return;
+        saving = true;
+        const saveBtn = el.querySelector<HTMLButtonElement>('[data-act="save"]');
+        if (saveBtn) saveBtn.disabled = true;
         void (async () => {
           try {
             const fen = parseYuanToFen(el.querySelector<HTMLInputElement>('#cr-amount')!.value);
@@ -163,6 +167,10 @@ function openPaySheet(summary: CreditStatementSummary, cards: Map<number, Accoun
               : '还款已关联本期账单');
             void refresh();
           } catch (err) { showToast(err instanceof Error ? err.message : String(err)); }
+          finally {
+            saving = false;
+            if (saveBtn) saveBtn.disabled = false;
+          }
         })();
       }, { signal: sheetSignal() });
     },
@@ -172,6 +180,7 @@ function openPaySheet(summary: CreditStatementSummary, cards: Map<number, Accoun
 /** 关联已有转账：列出转入该卡且未关联的转账，逐笔选择分配金额 */
 function openLinkSheet(summary: CreditStatementSummary, cards: Map<number, Account>): void {
   const card = cards.get(summary.statement.accountId);
+  let saving = false;
   openSheet({
     ariaLabel: '关联转账',
     onClose: () => sheetAbort?.abort(),
@@ -190,17 +199,32 @@ function openLinkSheet(summary: CreditStatementSummary, cards: Map<number, Accou
         el.addEventListener('click', (e) => {
           const act = (e.target as HTMLElement).closest<HTMLElement>('[data-act]')?.dataset.act;
           if (act === 'close') closeSheet();
-          if (act !== 'pick') return;
-          const button = (e.target as HTMLElement).closest<HTMLElement>('[data-entry]')!;
+          if (act !== 'pick' || saving) return;
+          if (summary.remaining <= 0) {
+            showToast('本期账单已还清，无需继续关联');
+            return;
+          }
+          const button = (e.target as HTMLElement).closest<HTMLButtonElement>('[data-entry]')!;
           const entryId = Number(button.dataset.entry);
           const entryAmount = Number(button.dataset.amt);
+          const allocatedAmount = Math.min(entryAmount, summary.remaining);
+          if (allocatedAmount <= 0) {
+            showToast('可分配金额不足，无法关联');
+            return;
+          }
+          saving = true;
+          button.disabled = true;
           void (async () => {
             try {
-              await linkExistingCreditPayment({ statementId: summary.statement.id!, entryId, allocatedAmount: Math.min(entryAmount, summary.remaining) });
+              await linkExistingCreditPayment({ statementId: summary.statement.id!, entryId, allocatedAmount });
               closeSheet();
               showToast('已关联为本期还款');
               void refresh();
             } catch (err) { showToast(err instanceof Error ? err.message : String(err)); }
+            finally {
+              saving = false;
+              button.disabled = false;
+            }
           })();
         }, { signal: sheetSignal() });
       })();
@@ -234,7 +258,7 @@ function openStatementSheet(card: Account, existing?: CreditStatementSummary): v
           <div class="field"><span>到期日</span><button class="note" data-act="due">${day(dueAt)}</button></div>
           <div class="field"><span>本期应还</span><input class="note num" id="cr-due-amt" inputmode="decimal" placeholder="按银行账单填写" value="${existing ? formatFen(existing.amountDue).replace(/,/g, '') : ''}"></div>
           <div class="field"><span>备注</span><input class="note" id="cr-note" value="${esc(existing?.statement.note ?? '')}"></div>
-          <div class="field"><span>到期提醒</span><button class="switch${reminder ? ' on' : ''}" id="cr-rem" role="switch" aria-checked="${reminder}" aria-label="到期提醒"></button></div>
+          <div class="field"><span>到期提醒</span><button class="switch${reminder ? ' on' : ''}" id="cr-rem" data-act="rem" role="switch" aria-checked="${reminder}" aria-label="到期提醒"></button></div>
           <button class="btn primary" data-act="save">保存</button>
         </div>`;
       const paint = (): void => {
@@ -263,12 +287,14 @@ function openStatementSheet(card: Account, existing?: CreditStatementSummary): v
         else if (act === 'start') pick('start', periodStart);
         else if (act === 'end') pick('end', periodEnd);
         else if (act === 'due') pick('due', dueAt);
-        else if (target?.id === 'cr-rem') {
+        else if (act === 'rem' && target) {
           reminder = !reminder;
           target.classList.toggle('on', reminder);
           target.setAttribute('aria-checked', String(reminder));
         } else if (act === 'save' && !saving) {
           saving = true;
+          const saveBtn = el.querySelector<HTMLButtonElement>('[data-act="save"]');
+          if (saveBtn) saveBtn.disabled = true;
           void (async () => {
             try {
               const amountDue = parseYuanToFen(el.querySelector<HTMLInputElement>('#cr-due-amt')!.value);
@@ -282,13 +308,22 @@ function openStatementSheet(card: Account, existing?: CreditStatementSummary): v
               showToast('账单已保存');
               void refresh();
             } catch (err) { showToast(err instanceof Error ? err.message : String(err)); }
-            finally { saving = false; }
+            finally {
+              saving = false;
+              if (saveBtn) saveBtn.disabled = false;
+            }
           })();
         }
       }, { signal: sheetSignal() });
     },
   });
 }
+
+export {
+  openPaySheet as openCreditPaySheet,
+  openLinkSheet as openCreditLinkSheet,
+  openStatementSheet as openCreditStatementSheet,
+};
 
 export function initCredit(): void {
   registerSubpage('sp-credit', {

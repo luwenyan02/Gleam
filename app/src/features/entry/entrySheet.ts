@@ -1042,12 +1042,13 @@ function pickList(
 }
 
 /** 新建输入对话框：从共享 pickList 拆出的创建功能（entrySheet 独享） */
-function showCreateInput(
+export function showCreateInput(
   placeholder: string,
   onCreate: (name: string) => Promise<number>,
+  container: HTMLElement | null | undefined = sheetEl,
 ): Promise<number | undefined> {
   return new Promise((resolve) => {
-    if (!sheetEl) { resolve(undefined); return; }
+    if (!container) { resolve(undefined); return; }
     const mask = document.createElement('div');
     mask.className = 'picker-mask';
     const panel = document.createElement('div');
@@ -1056,28 +1057,46 @@ function showCreateInput(
     panel.innerHTML = `
       <div class="picker-new">
         <input type="text" placeholder="${esc(placeholder)}" aria-label="${esc(placeholder)}">
-        <button class="chip">新建</button>
+        <button class="chip" type="button">新建</button>
       </div>`;
     mask.appendChild(panel);
-    sheetEl.appendChild(mask);
+    container.appendChild(mask);
     requestAnimationFrame(() => panel.classList.add('open'));
     const input = panel.querySelector<HTMLInputElement>('input')!;
+    const createBtn = panel.querySelector<HTMLButtonElement>('button')!;
     setTimeout(() => input.focus(), 220);
-    const close = () => {
+
+    let settled = false;
+    let creating = false;
+    let releaseOverlay: () => void = () => undefined;
+    const finish = (value: number | undefined) => {
+      if (settled) return;
+      settled = true;
+      releaseOverlay();
       panel.classList.remove('open');
       setTimeout(() => mask.remove(), 200);
+      resolve(value);
     };
+    releaseOverlay = manageOverlay(mask, () => finish(undefined));
+
     mask.addEventListener('click', (e) => {
-      if (e.target === mask) { close(); resolve(undefined); }
+      if (e.target === mask) finish(undefined);
     });
     const doCreate = () => {
+      if (settled || creating) return;
       const name = input.value.trim();
       if (!name) { showToast('请输入名称'); return; }
+      creating = true;
+      createBtn.disabled = true;
       void onCreate(name)
-        .then((id) => { close(); resolve(id); })
-        .catch((err) => showToast(String(err instanceof Error ? err.message : err)));
+        .then((id) => finish(id))
+        .catch((err) => showToast(String(err instanceof Error ? err.message : err)))
+        .finally(() => {
+          creating = false;
+          createBtn.disabled = false;
+        });
     };
-    panel.querySelector('button')!.addEventListener('click', doCreate);
+    createBtn.addEventListener('click', doCreate);
     input.addEventListener('keydown', (e) => {
       if (e.key === 'Enter') { e.preventDefault(); doCreate(); }
     });
