@@ -27,6 +27,7 @@
 .cm-merge-choice .chev{flex:none;margin-left:auto}.cm-merge-path{padding:12px 14px;background:var(--bg);border-radius:12px;display:grid;gap:4px;margin-bottom:14px}
 .cm-merge-path span{font-size:13px;color:var(--muted)}.cm-merge-path strong{font-size:16px;overflow-wrap:anywhere}
 .cm-merge-path strong+span{margin-top:10px}.cm-merge-actions{display:grid;grid-template-columns:1fr 2fr;gap:10px;margin-top:16px}
+.cm-merge-content .settings-status{font-size:13px;line-height:1.5;margin:4px 0;overflow-wrap:anywhere;color:var(--muted)}
 
 /* 分类名称、账单笔数与小类数量同行，长名称按可用空间省略。 */
 .cm-category-label{display:flex;align-items:baseline;gap:8px;flex:1;min-width:0}

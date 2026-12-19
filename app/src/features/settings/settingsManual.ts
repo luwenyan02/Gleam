@@ -1,3 +1,4 @@
+import './settingsManual.css';
 import { iconHtml } from '../../assets/icons';
 import { MODEL_CATALOG_CHECKED_ON } from './providers';
 import { openSheet, closeSheet } from '../shell/sheet';

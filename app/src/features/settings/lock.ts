@@ -6,6 +6,7 @@
  * enforceAppLock() 在 main.ts 挂载外壳前调用：未开启锁直接放行，
  * 开启则显示全屏遮罩，PIN 或生物识别通过后 resolve。
  */
+import './lock.css';
 import { iconHtml } from '../../assets/icons';
 import { getSetting, setSetting } from '../../core/repo/settingsRepo';
 

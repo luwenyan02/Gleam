@@ -1,0 +1,9 @@
+/* 拾光 · 应用锁全屏遮罩（冷启动挂载，独立于懒加载设置页样式） */
+.lock-overlay{position:fixed;inset:0;z-index:999;background:var(--bg,#faf7f2);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;padding:24px}
+.lock-overlay .lk-ic{width:56px;height:56px;border-radius:50%;background:var(--accent-soft);color:var(--primary);display:flex;align-items:center;justify-content:center}
+.lock-overlay h1{font-size:20px;font-weight:700}
+.lock-overlay .lk-sub{font-size:13px;color:var(--muted)}
+.lock-overlay input{width:min(260px,80vw);text-align:center;letter-spacing:6px;font-size:18px;border:1px solid var(--border);border-radius:12px;background:var(--surface);padding:12px}
+.lock-overlay .btn{width:min(260px,80vw)}
+.lock-overlay .lk-bio{font-size:13px;color:var(--primary);font-weight:600;padding:8px 16px;min-height:44px;border:1px solid var(--border);border-radius:var(--r-s);background:var(--bg)}
+.lock-overlay .lk-err{font-size:12.5px;color:var(--danger,#d0552e);min-height:18px}

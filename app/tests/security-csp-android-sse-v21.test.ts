@@ -16,6 +16,9 @@ describe('v2.1 CSP、Android 清单/FileProvider 加固与共享 SSE 解析', ()
     expect(csp).not.toMatch(/script-src[^;]*'unsafe-eval'/);
     expect(csp).toContain("object-src 'none'");
     expect(csp).toContain("base-uri 'self'");
+    expect(csp).toMatch(/connect-src[^;]*\bdata:/);
+    expect(csp).toMatch(/connect-src[^;]*\bblob:/);
+    expect(csp).not.toMatch(/connect-src[^;]*\bhttp:(?!\/\/(?:127\.0\.0\.1|localhost):\*)/);
     // 所有 <script> 标签必须带 src，不得包含内联脚本正文
     const scripts = [...html.matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script>/gi)];
     expect(scripts.length).toBeGreaterThanOrEqual(2);
@@ -29,6 +32,26 @@ describe('v2.1 CSP、Android 清单/FileProvider 加固与共享 SSE 解析', ()
     const themeScript = readFileSync(themeScriptPath, 'utf8');
     expect(themeScript).toContain("localStorage.getItem('gleam-theme')");
     expect(themeScript).toContain("setAttribute('data-theme', 'dark')");
+  });
+
+  it('按需拆包后各入口样式归属自身模块，避免跨 chunk 样式丢失', () => {
+    const settingsCss = readFileSync(resolve(APP_ROOT, 'src/features/settings/settings.css'), 'utf8');
+    const extCss = readFileSync(resolve(APP_ROOT, 'src/features/life/extensionSettings.css'), 'utf8');
+    expect(settingsCss).toContain('#sp-ai-settings [data-extensions]');
+    expect(extCss).not.toContain('#sp-ai-settings [data-extensions]');
+
+    const lockTs = readFileSync(resolve(APP_ROOT, 'src/features/settings/lock.ts'), 'utf8');
+    const lockCss = readFileSync(resolve(APP_ROOT, 'src/features/settings/lock.css'), 'utf8');
+    expect(lockTs).toContain("import './lock.css'");
+    expect(lockCss).toContain('.lock-overlay');
+
+    const manualTs = readFileSync(resolve(APP_ROOT, 'src/features/settings/settingsManual.ts'), 'utf8');
+    const manualCss = readFileSync(resolve(APP_ROOT, 'src/features/settings/settingsManual.css'), 'utf8');
+    expect(manualTs).toContain("import './settingsManual.css'");
+    expect(manualCss).toContain('.settings-manual');
+
+    expect(readFileSync(resolve(APP_ROOT, 'src/features/category/category.css'), 'utf8')).toContain('.settings-status');
+    expect(readFileSync(resolve(APP_ROOT, 'src/features/template/template.css'), 'utf8')).toContain('.cm-sheet-head');
   });
 
   it('Android file_paths.xml 收紧至实际共享子目录，禁止 path="." 暴露整个存储或缓存根', () => {
