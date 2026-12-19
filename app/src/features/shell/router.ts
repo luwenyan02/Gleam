@@ -139,6 +139,48 @@ export function registerSubpage(id: string, def: SubpageDef): void {
   subpages.set(id, def);
 }
 
+/** 按需懒加载一级页：首次切换到该页时再加载模块并触发真实 registerPage。 */
+export function registerLazyPage(id: PageId, load: () => Promise<void>): void {
+  let loading: Promise<void> | undefined;
+  registerPage(id, {
+    async render() {
+      try {
+        loading ??= load();
+        await loading;
+      } catch (err) {
+        loading = undefined;
+        throw err;
+      }
+    },
+  });
+}
+
+/** 按需懒加载子页：首次打开时加载模块并无缝渲染真实定义，关闭提前取消时不写入。 */
+export function registerLazySubpage(id: string, title: string, load: () => Promise<void>): void {
+  let loading: Promise<void> | undefined;
+  const stub: SubpageDef = {
+    title,
+    async render(el) {
+      try {
+        loading ??= load();
+        await loading;
+      } catch (err) {
+        loading = undefined;
+        throw err;
+      }
+      const sp = el.closest<HTMLElement>('.subpage');
+      if (!el.isConnected || sp?.inert) return;
+      const real = subpages.get(id);
+      if (!real || real === stub) return;
+      const heading = sp?.querySelector<HTMLElement>('.sub-head h2');
+      if (heading) heading.textContent = real.title;
+      await real.render(el);
+      real.onShow?.();
+    },
+  };
+  registerSubpage(id, stub);
+}
+
 /** 当前激活的一级页 id */
 export function currentPage(): PageId {
   return activePage;

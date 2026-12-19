@@ -11,7 +11,7 @@ import { wishTotals } from '../../core/repo/wishRepo';
 import { openEntryDetail } from '../detail/entrySwipe';
 import { closeSubpage, openSubpage, registerSubpage, SUBPAGE_CLOSE_EVENT } from '../shell/router';
 import { showToast } from '../shell/toast';
-import { openKeepsakeChat } from './lifeChat';
+import { openKeepsakeChat } from './lifeChatLazy';
 import { confirmHideKeepsake, openLifeNotePreview } from './lifeNotePreview';
 import { openWish } from './wishes';
 import './keepsakeDetail.css';

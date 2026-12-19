@@ -7,7 +7,6 @@
  * 视觉结构与原型 index.html #page-life（L611-677）一致；数据一律经 lifeRepo。
  */
 import './life.css';
-import { openLifeReview } from './lifeReview';
 import { iconHtml } from '../../assets/icons';
 import { esc } from '../../core/esc';
 import { on } from '../../core/store';
@@ -27,9 +26,7 @@ import { showToast } from '../shell/toast';
 import { confirmDialog } from '../shell/dialog';
 import type { Habit, LifeNote } from '../../core/types';
 import { openLifeComposer } from './lifeComposer';
-import { initLifeChat, openLifeChat } from './lifeChat';
-import { initLifeEdition, openLifeEdition } from './lifeEdition';
-import { openLifeLists } from './lifeLists';
+import { openLifeChat } from './lifeChatLazy';
 import { groupAssistantPlans } from '../../core/assistantPlanGroups';
 import { listAssistantPlans, observeAssistantPlans, type AssistantPlan } from '../../core/repo/assistantActionRepo';
 import { renderLifeRevisits } from './lifeExtras';
@@ -103,10 +100,20 @@ function endOfMonth(monthStart: number): number {
   return new Date(d.getFullYear(), d.getMonth() + 1, 1).getTime() - 1;
 }
 
+let editionReady: Promise<typeof import('./lifeEdition')> | undefined;
+function openLazyLifeEdition(): void {
+  editionReady ??= import('./lifeEdition').then((mod) => {
+    mod.initLifeEdition();
+    return mod;
+  }).catch((err) => {
+    editionReady = undefined;
+    throw err;
+  });
+  void editionReady.then((mod) => mod.openLifeEdition());
+}
+
 /** 注册生活一级页（覆盖 page-life 占位），main.ts 调用一次 */
 export function initLife(): void {
-  initLifeEdition();
-  initLifeChat();
   // 底部对话入口（shell 挂载，mountShell 先于本函数）：直接绑定，
   // shell 不感知 life 模块；节点常驻，一次绑定永久有效
   document.getElementById('fab-life')?.addEventListener('click', () => { void openLifeChat(); });
@@ -141,10 +148,10 @@ export function initLife(): void {
         const target = e.target as HTMLElement;
         if (target.closest('[data-life-capture]')) { void openLifeComposer(); return; }
         if (target.closest('[data-life-chat]')) { void openLifeChat(); return; }
-        if (target.closest('[data-life-review]')) { openLifeReview(viewMonth); return; }
-        if (target.closest('[data-life-edition]')) { openLifeEdition(); return; }
+        if (target.closest('[data-life-review]')) { void import('./lifeReview').then((m) => m.openLifeReview(viewMonth)); return; }
+        if (target.closest('[data-life-edition]')) { openLazyLifeEdition(); return; }
         const lists = target.closest('[data-life-lists]');
-        if (lists) { openLifeLists(lists.hasAttribute('data-has-plans')); return; }
+        if (lists) { const hasPlans = lists.hasAttribute('data-has-plans'); void import('./lifeLists').then((m) => m.openLifeLists(hasPlans)); return; }
         if (target.closest('#lf-prev')) { shiftMonth(-1); return; }
         if (target.closest('#lf-next')) { shiftMonth(1); return; }
         if (target.closest('#lf-month')) {

@@ -7,7 +7,7 @@ import { openSheet, closeSheet } from '../shell/sheet';
 import { getKeepsake, keepsakeKey, setKeepsakeFlag } from '../../core/repo/keepsakeRepo';
 import { confirmDialog } from '../shell/dialog';
 import { showToast } from '../shell/toast';
-import { openLifeChat, openKeepsakeChat } from './lifeChat';
+import { openLifeChat, openKeepsakeChat } from './lifeChatLazy';
 import './lifeNotePreview.css';
 
 export const confirmHideKeepsake = () => confirmDialog({

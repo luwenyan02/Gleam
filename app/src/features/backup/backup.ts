@@ -23,7 +23,6 @@ import { saveBlobFile } from './download';
 import { exportMonthExcel } from './excel';
 import { mountCloudBackup } from './cloudBackup';
 import { getLastLocalBackupAt, listBackupHistory, readBackupFile, recordBackupFile } from './backupHistory';
-import { openImportWizardFor } from '../import/import';
 import type { ImportSource } from '../import/wacai';
 import { openMonthWheel } from '../../shared/dateTimeWheel';
 import type { Entry } from '../../core/types';
@@ -447,7 +446,12 @@ function pickImportFile(source: ImportSource): void {
   input.accept = IMPORT_COPY[source].accept;
   input.onchange = () => {
     const file = input.files?.[0];
-    if (file) void openImportWizardFor(file, source);
+    if (file) {
+      void import('../import/import').then((m) => {
+        m.initImport();
+        return m.openImportWizardFor(file, source);
+      });
+    }
   };
   input.click();
 }

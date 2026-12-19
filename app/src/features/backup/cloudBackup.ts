@@ -21,7 +21,6 @@ import { readS3Secrets, readWebdavPassword, saveS3Secrets, saveWebdavPassword } 
 import { MIN_BACKUP_PASSWORD_LENGTH, showBackupScope, validateBackupPassword } from './backupScope';
 import { mountEmailBackup } from './emailBackup';
 import { recordBackupFile } from './backupHistory';
-import { createWebdavProvider } from './providers/webdav';
 
 /** 上传前警告阈值：50MB（原生桥 base64 转发的内存风险） */
 const UPLOAD_WARN_BYTES = 50 * 1048576;
@@ -180,6 +179,7 @@ async function saveFormAndBuild(host: HTMLElement): Promise<BackupProvider | und
       setSetting('cloud.webdav', { ...cfg, password: '' }),
       saveWebdavPassword(cfg, cfg.password),
     ]);
+    const { createWebdavProvider } = await import('./providers/webdav');
     return createWebdavProvider(cfg);
   }
   if (kind === 's3') {

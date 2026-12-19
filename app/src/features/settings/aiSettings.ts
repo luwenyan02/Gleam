@@ -6,7 +6,6 @@ import { testAiConnection, listAiModels, detectModelTools } from '../../core/rep
 import { AI_PROVIDERS, buildModelChoices, matchProviderId, modelPreset } from './providers';
 import { registerSubpage, openSubpage, SUBPAGE_CLOSE_EVENT } from '../shell/router';
 import { showToast } from '../shell/toast';
-import { openExtensions } from '../life/extensionSettings';
 import { iconHtml } from '../../assets/icons';
 import { openPickList } from '../../shared/pickList';
 import { canRememberAi, isAiRemembered } from '../../core/repo/browserAiVault';
@@ -163,7 +162,9 @@ export function initAiSettings(): void {
     render(el) {
       const head = el.closest('.subpage')!.querySelector<HTMLElement>('.sub-head')!;
       head.insertAdjacentHTML('beforeend', `<button data-extensions>${iconHtml('ic-bolt', 18)}能力扩展</button>`);
-      head.querySelector<HTMLButtonElement>('[data-extensions]')!.onclick = openExtensions;
+      head.querySelector<HTMLButtonElement>('[data-extensions]')!.onclick = () => {
+        void import('../life/extensionSettings').then((m) => m.openExtensions());
+      };
       body = el;
       customModel = false;
       mountVoiceConnectionTest(el);
