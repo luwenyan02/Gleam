@@ -52,7 +52,7 @@ def run(browser, width, legacy):
                               reduced_motion='reduce', service_workers='block')
     page = ctx.new_page()
     page.set_default_timeout(8000)
-    errors, outgoing, model = [], [], []
+    errors, outgoing, model, native = [], [], [], []
     page.on('pageerror', lambda error: errors.append(str(error)))
 
     def intercept(route):
@@ -63,7 +63,14 @@ def run(browser, width, legacy):
             headers={'Access-Control-Allow-Origin':'*','Access-Control-Allow-Headers':'*'}
             if req.method=='OPTIONS':return route.fulfill(status=204,headers=headers)
             assert req.method=='POST' and 'tide.invalid' not in req.post_data
-            assert 'discover' in req.post_data and 'PRIVATE_' not in req.post_data
+            assert 'PRIVATE_' not in req.post_data
+            # 模拟只接受文本的接口。首次原生请求明确拒绝 tools，后续必须复用检测结果。
+            if 'tools' in req.post_data_json:
+                assert not native and not model and '潮汐站' not in req.post_data
+                native.append([tool['function']['name'] for tool in req.post_data_json['tools']])
+                assert 'query_ledger' in native[0] and 'discover' not in native[0]
+                return route.fulfill(status=400,headers=headers,json={'error':{'code':'unsupported_parameter','param':'tools'}})
+            assert 'discover' in req.post_data
             model.append(req.post_data_json)
             if len(model)<=2: assert '潮汐站' not in req.post_data
             call={'name':'discover','args':{'mode':'show','kind':'service'}}
@@ -125,7 +132,7 @@ def run(browser, width, legacy):
             send()
             sheet.locator('[data-task-yes]').click()
             check('manual', 2)
-        assert len(model)==(1 if legacy else 3)
+        assert len(native)==1 and len(model)==(1 if legacy else 3)
         ctx.set_offline(True)
         chat.locator('[data-chat-task]').click()
         sheet.locator('[data-task-more] > summary').click()
