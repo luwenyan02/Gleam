@@ -106,16 +106,34 @@ export async function restoreAll(dump: Partial<TableDump>, onProgress?: (progres
   await withRestoreOperation(() => applyRestore(dump, onProgress, false, expectedExtensions));
 }
 
+const EXTERNAL_RESTORE_STRIP_KEYS = new Set([
+  'ai.apiKey',
+  'voice.bailian.apiKey',
+  'cloud.email.token',
+  'cloud.email.authCode',
+  'cloud.provider',
+  'cloud.webdav',
+  'cloud.s3',
+  'cloud.email',
+  'life.agentLite',
+]);
+
 async function applyRestore(dump: Partial<TableDump>, onProgress?: (progress: RestoreProgress) => void,
   snapshotIncludesExtensions = false, expectedExtensions?: ExtensionAssets): Promise<void> {
   const incoming = extensionRow(dump.settings ?? []);
   const replaceExtensions = !!incoming || snapshotIncludesExtensions;
   const retired: McpService[] = [];
-  const settings = incoming ? dump.settings!.map(row =>
+  const rawSettings = incoming ? dump.settings!.map(row =>
     (row as {key:string}).key === EXTENSION_KEY
       ? { ...incoming, value: portableExtensions(incoming.value) }
       : row,
   ) : dump.settings;
+  const settings = snapshotIncludesExtensions || !rawSettings
+    ? rawSettings
+    : rawSettings.filter(row => {
+      const key = (row as { key?: string })?.key;
+      return typeof key === 'string' && !EXTERNAL_RESTORE_STRIP_KEYS.has(key);
+    });
   const tables = TABLE_NAMES.map((n) => db.table(n));
   const total = TABLE_NAMES.reduce((sum, name) => sum + (dump[name]?.length ?? 0), 0);
   let completed = 0;
@@ -149,10 +167,10 @@ async function applyRestore(dump: Partial<TableDump>, onProgress?: (progress: Re
     // 空清单是包内的覆盖语义，不在未使用扩展的本机额外创建设置行。
     if (incoming && !incoming.value.skills.length && !incoming.value.services.length) await db.settings.delete(EXTENSION_KEY);
     await db.settings.put({ key: 'life.aiEnabled', value: false, updatedAt: now() });
-    // 语音凭据只属于原生安全存储；不采用任何备份中夹带的明文 Key。
-    await db.settings.delete('voice.bailian.apiKey');
-    // 实验智能体开关仅本机有效，不从外部备份包恢复。
-    if (!snapshotIncludesExtensions) await db.settings.delete('life.agentLite');
+    // 外部恢复绝不从备份迁移明文密钥，也不沿用未信任的云端连接配置。
+    if (!snapshotIncludesExtensions) {
+      await db.settings.put({ key: 'security.secretsMigrated', value: true, updatedAt: now() });
+    }
   });
   // 调用身份已在主库中解除。仅于事务提交后回收旧密钥，失败不冒充整库恢复失败。
   await Promise.allSettled(retired.map(service => forgetMcpKey(service)));

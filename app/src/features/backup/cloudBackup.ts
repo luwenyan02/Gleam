@@ -17,6 +17,7 @@ import { confirmDialog } from '../shell/dialog';
 import { showToast } from '../shell/toast';
 import { backupFileName, buildSkbak } from './skbak';
 import { buildCurrentProvider, CloudError, type BackupProvider, type CloudFile } from './provider';
+import { readS3Secrets, readWebdavPassword, saveS3Secrets, saveWebdavPassword } from './cloudSecrets';
 import { showBackupScope } from './backupScope';
 import { mountEmailBackup } from './emailBackup';
 import { recordBackupFile } from './backupHistory';
@@ -73,32 +74,38 @@ function isJianguoyunWebdav(server: string): boolean {
 
 /** 表单字段描述：label + 设置对象内的字段名 */
 const WEBDAV_FIELDS = [
-  { key: 'server', label: '服务器地址', type: 'url', ph: '如 https://dav.jianguoyun.com/dav' },
-  { key: 'username', label: '用户名', type: 'text', ph: '账号 / 邮箱' },
-  { key: 'password', label: '密码', type: 'password', ph: '应用密码（坚果云需生成）' },
-  { key: 'path', label: '备份目录', type: 'text', ph: '如 拾光备份' },
+  { key: 'server', label: '服务器地址', type: 'url', ph: '如 https://dav.jianguoyun.com/dav', secret: false },
+  { key: 'username', label: '用户名', type: 'text', ph: '账号 / 邮箱', secret: false },
+  { key: 'password', label: '密码', type: 'password', ph: '应用密码（坚果云需生成）', secret: true },
+  { key: 'path', label: '备份目录', type: 'text', ph: '如 拾光备份', secret: false },
 ] as const;
 
 const S3_FIELDS = [
-  { key: 'endpoint', label: '服务地址', type: 'url', ph: '留空为 AWS；R2/MinIO/OSS 填自定义地址' },
-  { key: 'region', label: 'Region', type: 'text', ph: '如 us-east-1 / auto' },
-  { key: 'bucket', label: 'Bucket', type: 'text', ph: '存储桶名' },
-  { key: 'accessKey', label: 'Access Key', type: 'text', ph: 'Access Key ID' },
-  { key: 'secretKey', label: 'Secret Key', type: 'password', ph: 'Secret Access Key' },
-  { key: 'prefix', label: '目录前缀', type: 'text', ph: '如 gleam-backup/' },
+  { key: 'endpoint', label: '服务地址', type: 'url', ph: '留空为 AWS；R2/MinIO/OSS 填自定义地址', secret: false },
+  { key: 'region', label: 'Region', type: 'text', ph: '如 us-east-1 / auto', secret: false },
+  { key: 'bucket', label: 'Bucket', type: 'text', ph: '存储桶名', secret: false },
+  { key: 'accessKey', label: 'Access Key', type: 'password', ph: 'Access Key ID', secret: true },
+  { key: 'secretKey', label: 'Secret Key', type: 'password', ph: 'Secret Access Key', secret: true },
+  { key: 'prefix', label: '目录前缀', type: 'text', ph: '如 gleam-backup/', secret: false },
 ] as const;
 
-function fieldRows(
-  fields: readonly { key: string; label: string; type: string; ph: string }[],
+export function cloudFieldRowsHtml(
+  kind: 'webdav' | 's3',
   values: Record<string, string>,
+  savedSecrets: Record<string, boolean> = {},
 ): string {
-  return fields.map((f) => `
+  const fields = kind === 'webdav' ? WEBDAV_FIELDS : S3_FIELDS;
+  return fields.map((f) => {
+    const val = f.secret ? '' : (values[f.key] ?? '');
+    const ph = f.secret && savedSecrets[f.key] ? '已保存（留空沿用或重新输入）' : f.ph;
+    return `
     <label class="cb-field">
       <span>${f.label}</span>
-      <input class="note" type="${f.type}" data-cb-field="${f.key}" value="${esc(values[f.key] ?? '')}"
-        placeholder="${esc(f.ph)}" autocomplete="${f.type === 'password' ? 'new-password' : 'off'}"
+      <input class="note" type="${f.type}" data-cb-field="${f.key}" value="${esc(val)}"
+        placeholder="${esc(ph)}" autocomplete="${f.secret ? 'new-password' : 'off'}"
         autocapitalize="off" spellcheck="false">
-    </label>`).join('');
+    </label>`;
+  }).join('');
 }
 
 /**
@@ -107,11 +114,12 @@ function fieldRows(
 export function mountCloudBackup(host: HTMLElement, hooks: CloudBackupHooks): void {
   const token = ++mountToken;
   void (async () => {
-    const [provKind, webdavCfg, s3Cfg, webdavPassword, s3AccessKey, s3SecretKey] = await Promise.all([
+    const [provKind, webdavCfg, s3Cfg] = await Promise.all([
       getSetting('cloud.provider'), getSetting('cloud.webdav'), getSetting('cloud.s3'),
-      secretStore.get('cloud.webdav.password'),
-      secretStore.get('cloud.s3.accessKey'),
-      secretStore.get('cloud.s3.secretKey'),
+    ]);
+    const [webdavPassword, s3Secrets] = await Promise.all([
+      readWebdavPassword(webdavCfg),
+      readS3Secrets(s3Cfg),
     ]);
     if (token !== mountToken || !host.isConnected) return;
 
@@ -125,9 +133,9 @@ export function mountCloudBackup(host: HTMLElement, hooks: CloudBackupHooks): vo
         : '需允许跨域访问（CORS）。'}</p>`
       : '';
     const form = provKind === 'webdav'
-      ? fieldRows(WEBDAV_FIELDS, { ...webdavCfg, password: webdavPassword ?? '' } as unknown as Record<string, string>)
+      ? cloudFieldRowsHtml('webdav', webdavCfg as unknown as Record<string, string>, { password: !!webdavPassword })
       : provKind === 's3'
-        ? fieldRows(S3_FIELDS, { ...s3Cfg, accessKey: s3AccessKey ?? '', secretKey: s3SecretKey ?? '' } as unknown as Record<string, string>)
+        ? cloudFieldRowsHtml('s3', s3Cfg as unknown as Record<string, string>, { accessKey: !!s3Secrets.accessKey, secretKey: !!s3Secrets.secretKey })
         : '';
 
     host.innerHTML = `
@@ -162,25 +170,32 @@ async function saveFormAndBuild(host: HTMLElement): Promise<BackupProvider | und
   const read = (key: string) =>
     host.querySelector<HTMLInputElement>(`[data-cb-field="${key}"]`)?.value.trim() ?? '';
   if (kind === 'webdav') {
-    const cfg = { server: read('server'), username: read('username'), password: read('password'), path: read('path') };
+    const server = read('server');
+    const username = read('username');
+    const path = read('path');
+    const password = read('password') || (await readWebdavPassword({ server, username })) || '';
+    const cfg = { server, username, password, path };
     if (!cfg.server || !cfg.username || !cfg.password) { showToast('请先填写服务器地址、用户名与应用密码'); return undefined; }
     await Promise.all([
       setSetting('cloud.webdav', { ...cfg, password: '' }),
-      cfg.password ? secretStore.set('cloud.webdav.password', cfg.password) : secretStore.remove('cloud.webdav.password'),
+      saveWebdavPassword(cfg, cfg.password),
     ]);
     return createWebdavProvider(cfg);
   }
   if (kind === 's3') {
-    const cfg = {
-      endpoint: read('endpoint'), region: read('region'), bucket: read('bucket'),
-      accessKey: read('accessKey'), secretKey: read('secretKey'), prefix: read('prefix'),
-    };
+    const endpoint = read('endpoint');
+    const region = read('region');
+    const bucket = read('bucket');
+    const prefix = read('prefix');
+    const saved = await readS3Secrets({ endpoint, region, bucket });
+    const accessKey = read('accessKey') || saved.accessKey || '';
+    const secretKey = read('secretKey') || saved.secretKey || '';
+    const cfg = { endpoint, region, bucket, accessKey, secretKey, prefix };
+    if (!cfg.bucket || !cfg.accessKey || !cfg.secretKey) { showToast('请先填写 Bucket 与密钥'); return undefined; }
     await Promise.all([
       setSetting('cloud.s3', { ...cfg, accessKey: '', secretKey: '' }),
-      cfg.accessKey ? secretStore.set('cloud.s3.accessKey', cfg.accessKey) : secretStore.remove('cloud.s3.accessKey'),
-      cfg.secretKey ? secretStore.set('cloud.s3.secretKey', cfg.secretKey) : secretStore.remove('cloud.s3.secretKey'),
+      saveS3Secrets(cfg, cfg.accessKey, cfg.secretKey),
     ]);
-    if (!cfg.bucket || !cfg.accessKey || !cfg.secretKey) { showToast('请先填写 Bucket 与密钥'); return undefined; }
     const { createS3Provider } = await import('./providers/s3');
     return createS3Provider(cfg);
   }

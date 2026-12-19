@@ -3,10 +3,10 @@ import { esc } from '../../core/esc';
 import { iconHtml } from '../../assets/icons';
 import { getSetting, setSetting } from '../../core/repo/settingsRepo';
 import { exportAll, sanitizeDumpForBackup } from '../../core/repo/backupRepo';
-import { secretStore } from '../../core/secretStore';
 import { openSheet, closeSheet } from '../shell/sheet';
 import { showToast } from '../shell/toast';
 import { recordBackupFile } from './backupHistory';
+import { readEmailAuthCode, saveEmailAuthCode } from './cloudSecrets';
 import { backupFileName, buildSkbak } from './skbak';
 import { sendEmailBackup, testEmailService, validateEmailConfig, type EmailConfig } from './emailTransport';
 
@@ -18,41 +18,49 @@ function setBusy(value: boolean): void {
   currentHost?.querySelectorAll<HTMLInputElement | HTMLButtonElement>('input, button').forEach(el => { el.disabled = value; });
 }
 
-export function mountEmailBackup(host: HTMLElement, onChanged: () => void, summary: string): void {
-  if (Capacitor.getPlatform() !== 'android') { host.replaceChildren(); return; }
-  currentHost = host;
-  void (async () => {
-    try {
-      const [cfg, token] = await Promise.all([getSetting('cloud.email'), secretStore.get('cloud.email.authCode')]);
-      if (currentHost !== host || !host.isConnected) return;
-      host.innerHTML = `
+export function emailFormHtml(cfg: { username?: string; recipient: string }, hasAuthCode: boolean): string {
+  return `
         <p class="eb-hint">仅发送加密备份。</p>
         <div class="cb-form">
           <label class="cb-field"><span>发件邮箱</span><input class="note" type="email" data-email="username" value="${esc(cfg.username ?? '')}" placeholder="你的 QQ 邮箱" autocomplete="email" autocapitalize="off" spellcheck="false"></label>
-          <label class="cb-field"><span>SMTP 授权码</span><input class="note" type="password" data-email="authCode" value="${esc(token ?? '')}" placeholder="QQ 邮箱生成的 16 位授权码" autocomplete="new-password"></label>
+          <label class="cb-field"><span>SMTP 授权码</span><input class="note" type="password" data-email="authCode" value="" placeholder="${hasAuthCode ? '已保存（留空沿用或输入新授权码）' : 'QQ 邮箱生成的 16 位授权码'}" autocomplete="new-password"></label>
           <label class="cb-field"><span>收件邮箱</span><input class="note" type="email" data-email="recipient" value="${esc(cfg.recipient)}" placeholder="可填写自己的 QQ 邮箱" autocomplete="email" autocapitalize="off" spellcheck="false"></label>
         </div>
         <div class="btn-row cb-actions"><button class="btn ghost" data-email-act="test">保存并测试</button><button class="btn primary" data-email-act="send">发送备份</button></div>
         <p class="eb-hint">测试不发邮件，每份备份限 10 MB。</p>
         <details class="backup-details"><summary>邮箱配置与恢复说明</summary><p>在 QQ 邮箱开启 SMTP 并生成授权码。授权码由系统加密保存，不随备份迁移。</p><p>下载邮件附件后，点「选择备份文件」恢复。</p></details>`;
+}
+
+export function mountEmailBackup(host: HTMLElement, onChanged: () => void, summary: string): void {
+  if (Capacitor.getPlatform() !== 'android') { host.replaceChildren(); return; }
+  currentHost = host;
+  void (async () => {
+    try {
+      const cfg = await getSetting('cloud.email');
+      const token = await readEmailAuthCode(cfg.username ?? '');
+      if (currentHost !== host || !host.isConnected) return;
+      host.innerHTML = emailFormHtml(cfg, !!token);
       setBusy(busy);
       host.addEventListener('click', event => {
         const action = (event.target as HTMLElement).closest<HTMLElement>('[data-email-act]')?.dataset.emailAct;
         if (!action || busy) return;
         const read = (key: string) => host.querySelector<HTMLInputElement>(`[data-email="${key}"]`)!.value.trim();
-        try {
-          const auth = read('authCode');
-          const config = validateEmailConfig({ username: read('username'), recipient: read('recipient') }, auth);
-          if (action === 'send') openEmailSheet(config, auth, onChanged, summary);
-          else void testAndSave(config, auth);
-        } catch (error) { showToast((error as Error).message, 3600); }
+        void (async () => {
+          try {
+            const username = read('username');
+            const auth = read('authCode') || (await readEmailAuthCode(username)) || '';
+            const config = validateEmailConfig({ username, recipient: read('recipient') }, auth);
+            if (action === 'send') openEmailSheet(config, auth, onChanged, summary);
+            else await testAndSave(config, auth);
+          } catch (error) { showToast((error as Error).message, 3600); }
+        })();
       });
     } catch { if (currentHost === host) host.innerHTML = '<p class="tiny">邮箱配置读取失败，请重新打开备份页。</p>'; }
   })();
 }
 
 async function saveConfig(config: EmailConfig, token: string): Promise<void> {
-  await secretStore.set('cloud.email.authCode', token);
+  await saveEmailAuthCode(config.username, token);
   await setSetting('cloud.email', config);
 }
 
