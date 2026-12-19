@@ -131,7 +131,7 @@ export async function requestWebSearchChat(request: SearchRequest): Promise<stri
         : { type: 'input_text', text: part.text }) : message.content };
     });
     const response = await (onDelta ? fetchAiStream : fetch)(endpoint, {
-      method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${apiKey}` },
+      method: 'POST', redirect: 'error', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${apiKey}` },
       body: JSON.stringify({ model, ...searchModelOptions(model), input, tools: [{ type: 'web_search' }], store: false, ...(onDelta ? { stream: true } : {}) }),
       signal: controller.signal,
     });

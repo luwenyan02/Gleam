@@ -15,7 +15,7 @@ import type { Account, AiPendingItem, Attachment, Category, ChatWebSearch, Impor
 import { getSetting, setSetting } from './settingsRepo';
 import { listCategories } from './categoryRepo';
 import { listAccounts } from './accountRepo';
-import { assertImageModel, chatOptions, jsonDecisionOptions, nativeToolEndpoint, rememberToolMode, toolProbeEndpoint } from '../aiChatOptions';
+import { assertImageModel, chatOptions, jsonDecisionOptions, nativeToolEndpoint, normalizeHttpsAiBaseUrl, rememberToolMode, toolProbeEndpoint } from '../aiChatOptions';
 import { ConnectionTestError, formatConnectionTestHttpError, readBoundedText } from '../aiConnectionError';
 import { collectUnreferencedAttachments } from './entryAttachmentRepo';
 import { requestWebSearchChat, searchInstructions, webSearchEndpoint } from '../chatWebSearch';
@@ -59,7 +59,7 @@ const IMAGE_MAX_EDGE = 1024;
  * 拼接 chat/completions 端点：用户 baseUrl 已含 /v1（或直接给到端点）时不重复拼接。
  */
 function chatEndpoint(baseUrl: string): string {
-  const base = baseUrl.trim().replace(/\/+$/, '');
+  const base = normalizeHttpsAiBaseUrl(baseUrl);
   if (/\/chat\/completions$/.test(base)) return base;
   if (/\/v\d+[a-z]*$/i.test(base)) return `${base}/chat/completions`;
   return `${base}/v1/chat/completions`;
@@ -71,7 +71,7 @@ function chatEndpoint(baseUrl: string): string {
  * 裸域名 → 补 /v1/models。
  */
 function modelsEndpoint(baseUrl: string): string {
-  const base = baseUrl.trim().replace(/\/+$/, '');
+  const base = normalizeHttpsAiBaseUrl(baseUrl);
   if (/\/chat\/completions$/.test(base)) return base.replace(/\/chat\/completions$/, '/models');
   if (/\/v\d+[a-z]*$/i.test(base)) return `${base}/models`;
   return `${base}/v1/models`;
@@ -307,16 +307,17 @@ async function requestConfiguredChat({ baseUrl, model, apiKey }: { baseUrl: stri
     onSearch?.({ status: searchCount == null ? 'unknown' : searchCount > 0 ? 'searched' : 'not-used', sources: [] });
     return searchCount === 0 ? '本次没有执行搜索，暂时无法核实实时信息。请稍后重试。' : text;
   };
+  const targetEndpoint = qwen4Chat ?? chatEndpoint(baseUrl);
   const ctrl = new AbortController();
   const abortFromCaller = () => ctrl.abort();
   signal?.addEventListener('abort', abortFromCaller, { once: true });
   const timeout = qwen4Chat && (forceSearch || (onDelta && privateContent)) ? 120_000 : REQUEST_TIMEOUT;
   const timer = globalThis.setTimeout(() => ctrl.abort(), timeout);
   try {
-    const res = await (onDelta ? fetchAiStream : fetch)(qwen4Chat ?? chatEndpoint(baseUrl), {
+    const res = await (onDelta ? fetchAiStream : fetch)(targetEndpoint, {
       method: 'POST',
-      // 绑定到用户核对过的服务，避免私密请求经重定向送到其他地址。
-      ...(privateContent && expectedDestination ? {redirect:'error' as const} : {}),
+      // 统一禁止重定向，避免将 API Key 或私密内容经 3xx 转发到非预期主机。
+      redirect: 'error',
       headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${apiKey}` },
       body: JSON.stringify({ model, ...(jsonDecision ? jsonDecisionOptions(model) : {}), ...(qwen4Chat ? { reasoning_effort: 'low' } : chatOptions(baseUrl, model)), ...(forceSearch ? {
         enable_search: true, search_options: { forced_search: true }, include_tool_usage: true,
@@ -477,11 +478,13 @@ export async function listAiModels(preferred: string[] = []): Promise<string[]> 
   const { baseUrl, apiKey } = await getActiveAiConfig();
   if (!baseUrl.trim() || !apiKey?.trim()) throw new Error('请先填写 API 地址与 API Key');
 
+  const endpoint = modelsEndpoint(baseUrl);
   const ctrl = new AbortController();
-  const timer = window.setTimeout(() => ctrl.abort(), REQUEST_TIMEOUT);
+  const timer = globalThis.setTimeout(() => ctrl.abort(), REQUEST_TIMEOUT);
   let ids: string[];
   try {
-    const res = await fetch(modelsEndpoint(baseUrl), {
+    const res = await fetch(endpoint, {
+      redirect: 'error',
       headers: { Authorization: `Bearer ${apiKey}` },
       signal: ctrl.signal,
     });
@@ -498,7 +501,7 @@ export async function listAiModels(preferred: string[] = []): Promise<string[]> 
     if (err instanceof TypeError) throw new Error('网络请求失败，请检查 API 地址；也可手动填写模型名');
     throw err;
   } finally {
-    window.clearTimeout(timer);
+    globalThis.clearTimeout(timer);
   }
 
   const pref = new Map(preferred.map((m, index) => [m.toLowerCase(), index]));

@@ -274,7 +274,10 @@ export function initAiSettings(): void {
             if (key === 'ai.baseUrl') await setAiBaseUrl(value, expected);
             else await setAiConfigField(key, key === 'ai.model' ? value : Number(value), expected);
             failedSettingWrites.delete(key);
-          }).catch(() => { failedSettingWrites.add(key); showToast('AI 配置保存失败，请重试'); });
+          }).catch((err) => {
+            failedSettingWrites.add(key);
+            showToast(err instanceof Error && err.message.startsWith('API 地址') ? err.message : 'AI 配置保存失败，请重试');
+          });
         }
       });
       // A renderer-induced change can consume the browser's native change flag.
