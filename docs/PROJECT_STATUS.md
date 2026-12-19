@@ -1,5 +1,15 @@
 # 拾光项目状态与交接
 
+## v2.1.0 稳定性、性能与平台安全加固预览（2026-12-19）
+
+基于 `preview/orbstack`（`5200716`，v2.0.1 热修预览）建立工作分支 `feat/v2.1-stability-perf` 完成 v2.0.0 全量审查第二批与第三批治理，应用版本升级为 `2.1.0 / 20100`，推送至 `preview/orbstack`；尚未合并 `main` 或发布正式 Release。
+
+- **备份与云同步稳健性**：`.skbak` 解包增加流式解压上限（`manifest` 1 MiB、`data.json` 128 MiB、单附件 16 MiB、总解压 256 MiB），打包时对 JPG/PNG/WebP 采用 `STORE` 原样存储并串行计算校验；S3 客户端补齐 `ListObjectsV2` 分页与禁止自动跟随重定向；QQ 邮箱备份修复 10 MB 超限后表单锁死，并仅对明确的投递前认证失败清理待定状态以允许修正授权码重试（结果不确定时仍禁止自动重发）。
+- **导入导出与账务口径**：导入增加 50 MB 上限，修复百万级金额与小数舍入精度、外币转账、多行 CSV 引号解析及退款回导负金额查重，并改为按时间窗单次索引拉取预检；导出对账单增加 CSV/Excel 公式中和转义。修复总预算已用口径与 DST 周界、周期账汇总口径与不可变 `ruleId:dueAt` 入账键、月度预算保存/上月复制事务化及仓库清理边界。
+- **智能体、性能与交互竞态**：修复 `agent-lite` 金额/试算核验与单条记忆复核边界，加固 SSE 脱敏与共享解析抽取并补齐语音/扩展监听清理；2 万级流水索引化与增量渲染、批量选择由 `O(N²)` 降至 `O(N)`，修复异步抽屉与弹窗关闭竞态。
+- **按需拆包与平台安全**：按需拆分备份/导入、生活 AI、周期账/预算/设置等子页 chunk，主包 JS 由 `1,630.63 kB`（gzip `569.86 kB`）降至 `730.39 kB`（gzip `248.30 kB`，约 `-55.2%`），主 CSS 由 `227.27 kB` 降至 `125.64 kB`，补充 `vite:preloadError` 循环保护重载并保留离线使用手册图片预缓存。`index.html` 启用严格 CSP（`script-src 'self'`）并外置 `public/theme-init.js`；Android 清单增加 `android:usesCleartextTraffic="false"`、移除 `SCHEDULE_EXACT_ALARM` 并收紧 `file_paths.xml` 至最小 4 条业务路径（R8 `minifyEnabled` 因缺乏真机混淆验证暂保持 `false`）。
+- **验证与未验边界**：本地通过敏感信息检查（1,071 个文件）与仓库脚本测试（`test-preview-sync.py` 26 项、`test-cloud-env.py` 7 项、`test-history-secrets.py` 18 项）、全量单元测试（229 个文件 / 3,212 项）、3 时区离线 AI 评测（各 244 项）、`agent-lite` 离线评测（40/40）、生产构建、Android `cap sync` + `:app:testDebugUnitTest` + 无签名 `assembleRelease`（含合并清单核验），以及 29 组重点 Playwright 浏览器回归与 4 视口（360 / 390 深色 / 430 / 1280px）严格 CSP 与懒加载路由巡检。Mac OrbStack 本机页面验收、真实百炼/云盘/邮箱联调、Android 真机安装升级与 R8 代码压缩未在本环境执行；远端全量 E2E 分片与 Android 检查以对应 `Preview checks` CI 结果为准。
+
 ## v2.0.1 安全、账务与交互热修预览（2026-12-19）
 
 基于 `preview/orbstack`（`62fe2cb`，与 v2.0.0 基线同源）建立热修分支 `fix/v2.0.1-hotfix` 并推送至 `preview/orbstack`，应用版本升级为 `2.0.1 / 20001`；尚未合并 `main` 或发布正式 Release。
