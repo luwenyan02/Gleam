@@ -8,7 +8,7 @@ import { showToast } from '../shell/toast';
 import { recordBackupFile } from './backupHistory';
 import { readEmailAuthCode, saveEmailAuthCode } from './cloudSecrets';
 import { backupFileName, buildSkbak } from './skbak';
-import { sendEmailBackup, testEmailService, validateEmailConfig, type EmailConfig } from './emailTransport';
+import { EMAIL_MAX_BYTES, sendEmailBackup, testEmailService, validateEmailConfig, type EmailConfig } from './emailTransport';
 
 let currentHost: HTMLElement | undefined;
 let busy = false;
@@ -116,8 +116,13 @@ function openEmailSheet(config: EmailConfig, token: string, onChanged: () => voi
           try {
             if (!prepared) {
               const dump = sanitizeDumpForBackup(await exportAll());
+              const blob = await buildSkbak(dump, password);
+              if (blob.size > EMAIL_MAX_BYTES) {
+                sending = true;
+                throw new Error('邮箱备份最大支持 10 MB，请改用 WebDAV、S3 或本地备份');
+              }
               prepared = {
-                blob: await buildSkbak(dump, password), name: backupFileName(),
+                blob, name: backupFileName(),
                 requestId: crypto.randomUUID(), entryCount: (dump.entries ?? []).length,
               };
               p1.value = ''; p2.value = '';

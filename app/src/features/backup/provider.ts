@@ -63,7 +63,7 @@ export const CLOUD_TIMEOUT_MS = 30000;
  */
 export async function guardCloud<T>(fn: (signal: AbortSignal) => Promise<T>): Promise<T> {
   const ctrl = new AbortController();
-  const timer = window.setTimeout(() => ctrl.abort(), CLOUD_TIMEOUT_MS);
+  const timer = globalThis.setTimeout(() => ctrl.abort(), CLOUD_TIMEOUT_MS);
   try {
     return await fn(ctrl.signal);
   } catch (err) {
@@ -76,7 +76,7 @@ export async function guardCloud<T>(fn: (signal: AbortSignal) => Promise<T>): Pr
     }
     throw new CloudError('server', '云端操作失败，请稍后重试');
   } finally {
-    window.clearTimeout(timer);
+    globalThis.clearTimeout(timer);
   }
 }
 

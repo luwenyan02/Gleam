@@ -63,6 +63,22 @@ public class GleamMailSenderTest {
         try { new GleamMailLedger(store).send("request-001", "changed", () -> sent[0]++); fail(); } catch (IllegalStateException expected) {}
         assertEquals(1, sent[0]);
     }
+    @Test public void authFailureClearsPendingLedgerForRetry() throws Exception {
+        Map<String, String> values = new HashMap<>();
+        GleamMailLedger.Store store = new GleamMailLedger.Store() {
+            public String get(String key) { return values.get(key); }
+            public void put(String key, String value) { values.put(key, value); }
+            public void remove(String key) { values.remove(key); }
+        };
+        int[] sent = {0};
+        try {
+            new GleamMailLedger(store).send("request-003", "hash", () -> { throw new AuthenticationFailedException("bad auth"); });
+            fail();
+        } catch (AuthenticationFailedException expected) {}
+        assertNull(values.get("request-003"));
+        new GleamMailLedger(store).send("request-003", "hash", () -> sent[0]++);
+        assertEquals(1, sent[0]);
+    }
     static class FakeTransport extends Transport {
         int sent, port; String host;
         FakeTransport() { super(Session.getInstance(new Properties()), null); }
