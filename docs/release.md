@@ -1,8 +1,8 @@
 # 构建与 GitHub 发布指南
 
-## v2.0.0 个人 AI 助手预览（2026-12-14）
+## v2.0.0 个人 AI 助手（2026-12-19）
 
-`app/package.json` 为 `2.0.0`，Android 版本码 `20000`。这批改动交付至 [preview/orbstack](https://github.com/luwenyan02/Gleam/tree/preview/orbstack)，不合入 main，不签名、不上传安装包。
+版本为 `2.0.0`，Android 版本码 `20000`。基于预览分支 `d0afb0f`，从最终 main 提交的 CI 产物核对签名和网页资源。按下文 GitHub 发布流程上传 `Gleam-v2.0.0.apk` 和 `Gleam-v2.0.0.apk.sha256`。真机和真实服务尚未验证的项目须在发布说明中列明。
 
 1. **升级前**　在旧客户端导出可读的加密备份并单独保留。新包为 v6，旧版无法恢复。回退到旧客户端不能只依赖新包。
 2. **预览检查**　运行单元测试、离线 AI 评测、构建与敏感信息扫描。逐项检查[个人助手验收](ASSISTANT_ACCEPTANCE.md)，在 360、390 深色、430 及桌面宽度验证聊天、确认、代办、洞察和备份。核对预览提交对应的 Preview checks。
