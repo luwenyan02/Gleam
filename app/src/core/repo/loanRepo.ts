@@ -44,7 +44,17 @@ export async function deleteLoanAccount(id: number): Promise<void> {
 }
 
 export async function listLoanAccountEntries(accountId: number): Promise<Entry[]> {
-  const rows = await db.entries.filter(entry => entry.deletedAt === 0
-    && [entry.accountId, entry.fromAccountId, entry.toAccountId, entry.reimburseAccountId].includes(accountId)).toArray();
-  return rows.sort((a,b)=>b.occurredAt-a.occurredAt);
+  const [a, f, t, r] = await Promise.all([
+    db.entries.where('accountId').equals(accountId).toArray(),
+    db.entries.where('fromAccountId').equals(accountId).toArray(),
+    db.entries.where('toAccountId').equals(accountId).toArray(),
+    db.entries.where('reimburseAccountId').equals(accountId).toArray(),
+  ]);
+  const byId = new Map<number, Entry>();
+  for (const list of [a, f, t, r]) {
+    for (const entry of list) {
+      if (entry.deletedAt === 0 && entry.id != null) byId.set(entry.id, entry);
+    }
+  }
+  return [...byId.values()].sort((x, y) => y.occurredAt - x.occurredAt);
 }

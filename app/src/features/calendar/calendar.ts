@@ -221,8 +221,13 @@ function shiftMonth(delta: number): void {
   void refresh();
 }
 
+let calFilterOpening = false;
+
 function openFilterPanel(host: HTMLElement): void {
-  const mount = host.closest<HTMLElement>('.subpage') ?? host;
+  const subpage = host.closest<HTMLElement>('.subpage');
+  const mount = subpage ?? host;
+  if (calFilterOpening || mount.querySelector('.fp-panel')) return;
+  calFilterOpening = true;
   let release: (() => void) | undefined;
   const closePanel = (): void => {
     release?.();
@@ -237,8 +242,11 @@ function openFilterPanel(host: HTMLElement): void {
     },
     onCancel: closePanel,
   }).then((panel) => {
+    if (!host.isConnected || (subpage && (subpage.inert || !subpage.classList.contains('open')))) return;
     mount.appendChild(panel);
     release = manageOverlay(panel, closePanel);
+  }).finally(() => {
+    calFilterOpening = false;
   });
 }
 

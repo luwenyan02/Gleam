@@ -9,7 +9,7 @@ import { esc } from '../../core/esc';
 import { on } from '../../core/store';
 import { formatFen, formatFenCny, parseYuanToFen } from '../../core/money';
 import { listAccounts } from '../../core/repo/accountRepo';
-import { listEntries } from '../../core/repo/entryRepo';
+import { listTransfersToAccount } from '../../core/repo/entryRepo';
 import {
   addCreditStatement, createAndLinkCreditPayment, deleteCreditStatement,
   getCreditStatementSummary, linkExistingCreditPayment, listCreditStatementSummaries,
@@ -181,15 +181,20 @@ function openPaySheet(summary: CreditStatementSummary, cards: Map<number, Accoun
 function openLinkSheet(summary: CreditStatementSummary, cards: Map<number, Account>): void {
   const card = cards.get(summary.statement.accountId);
   let saving = false;
+  let closed = false;
   openSheet({
     ariaLabel: '关联转账',
-    onClose: () => sheetAbort?.abort(),
+    onClose: () => { closed = true; sheetAbort?.abort(); },
     render(el) {
       el.innerHTML = '<p class="sub" style="padding:12px">加载中…</p>';
       void (async () => {
-        const [entries, summaries] = await Promise.all([listEntries({}), listCreditStatementSummaries(summary.statement.accountId!)]);
+        const [entries, summaries] = await Promise.all([
+          listTransfersToAccount(summary.statement.accountId!),
+          listCreditStatementSummaries(summary.statement.accountId!),
+        ]);
+        if (closed || !el.isConnected) return;
         const linked = new Set(summaries.flatMap(s => s.payments.map(p => p.entryId)));
-        const candidates = entries.filter(e => e.type === 'transfer' && e.toAccountId === summary.statement.accountId && e.deletedAt === 0 && !linked.has(e.id!));
+        const candidates = entries.filter(e => !linked.has(e.id!));
         el.innerHTML = `
           <div class="sheet-head"><p class="sheet-title">关联转账 · ${esc(card?.name ?? '')}</p><button class="icon-btn" data-act="close" aria-label="关闭">${iconHtml('ic-close')}</button></div>
           <div class="sheet-scroll">

@@ -223,7 +223,9 @@ export async function restoreEntry(id: number): Promise<void> {
     await applyEffects({ ...e, deletedAt: 0 }, 1);
     if (!e.refundFlag) {
       const refunds = await db.entries
-        .filter((entry) => entry.refundFlag === true && entry.refundOfEntryId === id && entry.deletedAt === deletedAt)
+        .where('refundOfEntryId')
+        .equals(id)
+        .and((entry) => entry.refundFlag === true && entry.deletedAt === deletedAt)
         .toArray();
       for (const refund of refunds) {
         validate(refund);
@@ -240,30 +242,48 @@ export async function restoreEntry(id: number): Promise<void> {
 
 /**
  * 物理删除账单（仅允许对已软删除的账单调用；余额影响在软删除时已回滚）。
- * 同时清理标签关联。
+ * 同时清理标签关联与信用卡还款关联。
  */
 export async function purgeEntry(id: number): Promise<void> {
+  await purgeEntriesBatch([id]);
+}
+
+/**
+ * 批量物理删除回收站账单（单事务清理关联退款、标签、附件和信用卡还款记录，并合并事件派发）。
+ */
+export async function purgeEntriesBatch(ids: readonly number[]): Promise<number> {
+  const uniqueIds = [...new Set(ids)];
+  if (!uniqueIds.length) return 0;
+  let purgedCount = 0;
   await db.transaction('rw', [db.entries, db.entryTags, db.entryAttachments, db.attachments, db.creditPayments, db.lifeNotes, db.settings, db.lifeDrafts, db.lifeEditions], async () => {
-    const e = await db.entries.get(id);
-    if (!e) return;
-    if (e.deletedAt === 0) throw new Error('仅可物理删除回收站中的账单');
-    const allIds = [id];
-    if (!e.refundFlag) {
-      const refundIds = (await db.entries.where('refundOfEntryId').equals(id).toArray()).map((entry) => entry.id);
-      if (refundIds.length) {
-        allIds.push(...refundIds);
-        await removeEntryAttachmentLinks(refundIds);
-        await db.entryTags.where('entryId').anyOf(refundIds).delete();
-        await db.entries.bulkDelete(refundIds);
+    const existing = await db.entries.bulkGet(uniqueIds);
+    const toDelete = new Set<number>();
+    const nonRefundParents: number[] = [];
+    for (const e of existing) {
+      if (!e || e.id == null) continue;
+      if (e.deletedAt === 0) throw new Error('仅可物理删除回收站中的账单');
+      toDelete.add(e.id);
+      if (!e.refundFlag) nonRefundParents.push(e.id);
+    }
+    if (!toDelete.size) return;
+    if (nonRefundParents.length) {
+      const refunds = await db.entries.where('refundOfEntryId').anyOf(nonRefundParents).toArray();
+      for (const refund of refunds) {
+        if (refund.id != null) toDelete.add(refund.id);
       }
     }
+    const allIds = [...toDelete];
+    purgedCount = uniqueIds.filter((id) => toDelete.has(id)).length;
     await db.creditPayments.where('entryId').anyOf(allIds).delete();
-    await db.entryTags.where('entryId').equals(id).delete();
-    await removeEntryAttachmentLinks([id]);
-    await db.entries.delete(id);
+    await db.entryTags.where('entryId').anyOf(allIds).delete();
+    await removeEntryAttachmentLinks(allIds);
+    await db.entries.bulkDelete(allIds);
   });
-  emit('entries-changed', { id });
-  emit('credit-changed');
+  if (purgedCount > 0) {
+    emit('entries-changed', uniqueIds.length === 1 ? { id: uniqueIds[0] } : undefined);
+    emit('credit-changed');
+  }
+  return purgedCount;
 }
 
 /** 按 id 读取单条账单（含已软删除） */
@@ -459,6 +479,25 @@ export async function findTransferDuplicates(
   return rows.filter((e) =>
     e.deletedAt === 0 && e.type === 'transfer' && e.amount === amount
     && e.fromAccountId === fromAccountId && e.toAccountId === toAccountId);
+}
+
+/** 按转入账户索引列出未删除转账流水（信用卡还款关联等用，避免全表扫描）。 */
+export async function listTransfersToAccount(accountId: number): Promise<Entry[]> {
+  const rows = await db.entries
+    .where('toAccountId')
+    .equals(accountId)
+    .and((e) => e.deletedAt === 0 && e.type === 'transfer')
+    .toArray();
+  return rows.sort((a, b) => b.occurredAt - a.occurredAt);
+}
+
+/** 批量导入预查重：单次按 [deletedAt+occurredAt] 索引拉取时间窗口内的未删除账单。 */
+export async function listEntriesForDuplicateCheck(minAt: number, maxAt: number): Promise<Entry[]> {
+  if (!Number.isFinite(minAt) || !Number.isFinite(maxAt) || minAt > maxAt) return [];
+  return db.entries
+    .where('[deletedAt+occurredAt]')
+    .between([0, minAt], [0, maxAt], true, true)
+    .toArray();
 }
 
 /** 同秒同额但不同应收应付账户或借贷种类，不视为重复。 */

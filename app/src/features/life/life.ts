@@ -196,14 +196,22 @@ export function initLife(): void {
         error: () => { if (el.isConnected) paintListBadge(el, []); },
       });
     },
-    onShow() { void refresh(); },
+    onShow() { needsRefresh = false; void refresh(); },
+    onReveal() { if (needsRefresh) { needsRefresh = false; void refresh(); } },
   });
 
-  // 记录/账单变化时刷新（一级页常驻，不退订，与 home 同策略）
+  // 记录/账单变化时仅当前页可见才立即刷新，后台仅标脏，避免每记一笔就重建全部生活照片 URL
   for (const ev of ['life-changed', 'entries-changed'] as const) {
-    on(ev, () => { if (root?.isConnected) void refresh(); });
+    on(ev, () => {
+      if (!root?.isConnected) return;
+      if (root.classList.contains('is-active')) void refresh();
+      else needsRefresh = true;
+    });
   }
 }
+
+let needsRefresh = false;
+let pendingFocusNoteId: number | undefined;
 
 function shiftMonth(delta: number): void {
   const d = new Date(viewMonth);
@@ -212,16 +220,13 @@ function shiftMonth(delta: number): void {
   void refresh();
 }
 
-/** 搜索命中生活记录时定位：切到记录所在月份，刷新后滚动到该卡片并短暂高亮。 */
+/** 搜索命中生活记录时定位：切到记录所在月份，若「拾光」页尚未渲染则挂起，待渲染完成后滚动并高亮。 */
 export function focusLifeRecord(noteId: number, occurredAt: number): void {
   viewMonth = startOfMonth(occurredAt);
-  void refresh().then(() => {
-    const card = root?.querySelector<HTMLElement>(`[data-note="${noteId}"]`);
-    if (!card) return;
-    card.scrollIntoView({ block: 'center', behavior: 'smooth' });
-    card.classList.add('lf-focus');
-    setTimeout(() => card.classList.remove('lf-focus'), 1600);
-  });
+  pendingFocusNoteId = noteId;
+  if (root?.isConnected && root.classList.contains('is-active')) {
+    void refresh();
+  }
 }
 
 async function refresh(): Promise<void> {
@@ -350,6 +355,16 @@ async function refresh(): Promise<void> {
     return;
   }
   feed.innerHTML = timeline.map((item) => item.html).join('');
+  if (pendingFocusNoteId != null) {
+    const targetId = pendingFocusNoteId;
+    pendingFocusNoteId = undefined;
+    const card = el.querySelector<HTMLElement>(`[data-note="${targetId}"]`);
+    if (card) {
+      card.scrollIntoView({ block: 'center', behavior: 'smooth' });
+      card.classList.add('lf-focus');
+      setTimeout(() => card.classList.remove('lf-focus'), 1600);
+    }
+  }
 }
 
 /* ── 习惯打卡 ─────────────────── */

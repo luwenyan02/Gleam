@@ -112,12 +112,13 @@ export function initTemplateManage(): void {
  */
 function openTplForm(tpl: QuickTemplate | undefined, onSaved: () => void): void {
   const title = tpl ? '编辑模板' : '新建模板';
+  let closed = false;
   openSheet({
     ariaLabel: title,
-    onClose: () => sheetAbort?.abort(),
+    onClose: () => { closed = true; sheetAbort?.abort(); },
     async render(el) {
       const [tree, allAccounts] = await Promise.all([listExpenseTree(), listAccounts(true)]);
-      if (!el.isConnected) return;
+      if (closed || !el.isConnected) return;
       let categoryId = tpl?.categoryId;
       let accountId = tpl?.accountId;
       const accounts = allAccounts.filter(account => account.group !== 'receivable' && (!account.hidden || account.id === accountId));

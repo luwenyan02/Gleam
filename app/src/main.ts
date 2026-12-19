@@ -6,6 +6,7 @@ import './styles/tokens.css';
 import './styles/base.css';
 import { injectIcons } from './assets/icons';
 import { db } from './core/db';
+import { esc } from './core/esc';
 import { seedIfNeeded } from './core/seed';
 import { initTheme } from './core/theme';
 import { startScheduler } from './core/scheduler';
@@ -91,5 +92,5 @@ async function bootstrap(): Promise<void> {
 bootstrap().catch((err) => {
   console.error('[main] 启动失败:', err);
   document.getElementById('app')!.innerHTML =
-    `<p style="padding:40px 24px;text-align:center;color:#8A7A6A">启动失败，请刷新重试<br><small>${String(err)}</small></p>`;
+    `<p style="padding:40px 24px;text-align:center;color:#8A7A6A">启动失败，请刷新重试<br><small>${esc(String(err))}</small></p>`;
 });

@@ -60,6 +60,7 @@ vi.mock('../src/core/repo/accountRepo', () => ({
 }));
 vi.mock('../src/core/repo/entryRepo', () => ({
   listEntries: (...args: unknown[]) => mocks.listEntries(...args),
+  listTransfersToAccount: (...args: unknown[]) => mocks.listEntries(...args),
   getEntry: vi.fn(),
   getEntryTagIds: vi.fn(),
   dayKey: vi.fn(),
@@ -93,6 +94,7 @@ class MiniNode {
   tag = 'div';
   value = '';
   textContent = '';
+  isConnected = true;
   disabled = false;
   hidden = false;
   className = '';

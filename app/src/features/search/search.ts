@@ -378,7 +378,8 @@ async function doSearch(kw: string): Promise<void> {
       batchSelected.clear();
       batchResultIds.forEach((id) => batchSelected.add(id));
     } else {
-      for (const id of [...batchSelected]) if (!batchResultIds.includes(id)) batchSelected.delete(id);
+      const visibleIds = new Set(batchResultIds);
+      for (const id of [...batchSelected]) if (!visibleIds.has(id)) batchSelected.delete(id);
     }
     const hitEntries = displayEntries.slice(0, shown);
 
@@ -784,27 +785,35 @@ export function initSearch(): void {
       }
 
       // 高级筛选
+      let advFilterOpening = false;
       el.querySelector('#sr-adv-filter')!.addEventListener('click', async () => {
-        let releasePanel: () => void = () => {};
-        const panel = await createFilterPanel({
-          initial: filterState,
-          accountScope,
-          onConfirm(state) {
-            filterState = state;
-            releasePanel();
-            panel.remove();
-            // 更新漏斗图标状态
-            el.querySelector('#sr-adv-filter')!.classList.toggle('active', !isFilterEmpty(filterState));
-            triggerSearch();
-          },
-          onCancel() {
-            releasePanel();
-            panel.remove();
-          },
-        });
-        document.body.appendChild(panel);
-        panel.setAttribute('aria-label','高级筛选');
-        releasePanel = manageOverlay(panel, () => { releasePanel(); panel.remove(); });
+        if (advFilterOpening || document.body.querySelector('.fp-panel')) return;
+        advFilterOpening = true;
+        try {
+          let releasePanel: () => void = () => {};
+          const panel = await createFilterPanel({
+            initial: filterState,
+            accountScope,
+            onConfirm(state) {
+              filterState = state;
+              releasePanel();
+              panel.remove();
+              // 更新漏斗图标状态
+              el.querySelector('#sr-adv-filter')!.classList.toggle('active', !isFilterEmpty(filterState));
+              triggerSearch();
+            },
+            onCancel() {
+              releasePanel();
+              panel.remove();
+            },
+          });
+          if (!el.isConnected || subpage.inert || !subpage.classList.contains('open')) return;
+          document.body.appendChild(panel);
+          panel.setAttribute('aria-label','高级筛选');
+          releasePanel = manageOverlay(panel, () => { releasePanel(); panel.remove(); });
+        } finally {
+          advFilterOpening = false;
+        }
       });
 
       batchButton.addEventListener('click', () => {

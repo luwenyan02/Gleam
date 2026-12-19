@@ -11,6 +11,7 @@ import { entryKeyFeedback } from './entryKeyFeedback';
 import { iconHtml } from '../../assets/icons';
 import { categoryIcon } from '../../core/categoryIcons';
 import { esc } from '../../core/esc';
+import { on } from '../../core/store';
 import { parseYuanToFen, formatFen } from '../../core/money';
 import {
   LOAN_KINDS, LOAN_KIND_META,
@@ -1103,13 +1104,27 @@ export function showCreateInput(
   });
 }
 
+const ACCOUNT_HISTORY_TTL_MS = 5 * 60 * 1000;
+let accountHistoryCache: { loadedAt: number; rows: Entry[] } | undefined;
+on('entries-changed', () => { accountHistoryCache = undefined; });
+
+async function getAccountPickerHistory(): Promise<Entry[]> {
+  const now = Date.now();
+  if (accountHistoryCache && now - accountHistoryCache.loadedAt < ACCOUNT_HISTORY_TTL_MS) {
+    return accountHistoryCache.rows;
+  }
+  const from = new Date(now);
+  from.setFullYear(from.getFullYear() - 1);
+  const rows = await listEntries({ from: from.getTime(), to: now + 1 });
+  accountHistoryCache = { loadedAt: now, rows };
+  return rows;
+}
+
 async function pickAccount(field: 'accountId' | 'fromId' | 'toId', title: string): Promise<void> {
   const c = ctx;
   if (!c) return;
   const choices = c.type === 'loan' ? c.accounts.filter(account => account.group !== 'receivable') : c.accounts;
-  const now = Date.now(), from = new Date(now);
-  from.setFullYear(from.getFullYear() - 1);
-  const history = await listEntries({ from: from.getTime(), to: now + 1 });
+  const history = await getAccountPickerHistory();
   if (ctx !== c) return;
   const id = await openEntryAccountPicker({
     container: sheetEl!, title, accounts: choices, entries: history,
@@ -1130,9 +1145,7 @@ async function pickAccount(field: 'accountId' | 'fromId' | 'toId', title: string
 async function pickLoanAccount(): Promise<void> {
   const c = ctx;
   if (!c) return;
-  const now = Date.now(), from = new Date(now);
-  from.setFullYear(from.getFullYear() - 1);
-  const history = await listEntries({ from: from.getTime(), to: now + 1 });
+  const history = await getAccountPickerHistory();
   if (ctx !== c) return;
   const id = await openEntryAccountPicker({
     container: sheetEl!, title: '选择应收应付账户', accounts: c.loanAccounts,
