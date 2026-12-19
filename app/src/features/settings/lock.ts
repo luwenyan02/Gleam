@@ -11,14 +11,40 @@ import { getSetting, setSetting } from '../../core/repo/settingsRepo';
 
 /* ── 哈希与编码 ── */
 
+const PIN_PBKDF2_ITERATIONS = 200_000;
+const PIN_BACKOFF_THRESHOLD = 5;
+
+function toHex(buf: ArrayBuffer | Uint8Array): string {
+  const bytes = buf instanceof Uint8Array ? buf : new Uint8Array(buf);
+  return [...bytes].map((b) => b.toString(16).padStart(2, '0')).join('');
+}
+
+function timingSafeEqualHex(a: string, b: string): boolean {
+  if (a.length !== b.length) return false;
+  let diff = 0;
+  for (let i = 0; i < a.length; i++) diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  return diff === 0;
+}
+
 async function sha256Hex(text: string): Promise<string> {
   const buf = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text));
-  return [...new Uint8Array(buf)].map((b) => b.toString(16).padStart(2, '0')).join('');
+  return toHex(buf);
+}
+
+async function pbkdf2PinHex(pin: string, salt: string, iterations: number): Promise<string> {
+  const enc = new TextEncoder();
+  const key = await crypto.subtle.importKey('raw', enc.encode(pin), 'PBKDF2', false, ['deriveBits']);
+  const bits = await crypto.subtle.deriveBits(
+    { name: 'PBKDF2', salt: enc.encode(salt), iterations, hash: 'SHA-256' },
+    key,
+    256,
+  );
+  return toHex(bits);
 }
 
 function randomSalt(): string {
   const bytes = crypto.getRandomValues(new Uint8Array(16));
-  return [...bytes].map((b) => b.toString(16).padStart(2, '0')).join('');
+  return toHex(bytes);
 }
 
 function b64url(bytes: Uint8Array): string {
@@ -32,18 +58,26 @@ function fromB64url(s: string): Uint8Array {
 
 /* ── PIN 管理（设置页调用） ── */
 
-/** 设置 / 修改 PIN（≥4 位数字由界面校验，这里只负责哈希落库） */
+/** 设置 / 修改 PIN（≥4 位数字由界面校验，使用 PBKDF2-SHA256 哈希落库） */
 export async function setPin(pin: string): Promise<void> {
   const salt = randomSalt();
-  const hash = await sha256Hex(salt + pin);
-  await setSetting('security.pin', { hash, salt });
+  const hash = await pbkdf2PinHex(pin, salt, PIN_PBKDF2_ITERATIONS);
+  await setSetting('security.pin', { hash, salt, algo: 'pbkdf2-sha256', iterations: PIN_PBKDF2_ITERATIONS });
 }
 
-/** 校验 PIN */
+/** 校验 PIN（兼容旧版单轮 SHA-256 并在通过后平滑升级为 PBKDF2-SHA256） */
 export async function verifyPin(pin: string): Promise<boolean> {
   const saved = await getSetting('security.pin');
   if (!saved) return true;
-  return (await sha256Hex(saved.salt + pin)) === saved.hash;
+  if (saved.algo === 'pbkdf2-sha256' && typeof saved.iterations === 'number' && saved.iterations >= 100_000) {
+    const derived = await pbkdf2PinHex(pin, saved.salt, saved.iterations);
+    return timingSafeEqualHex(derived, saved.hash);
+  }
+  const legacyOk = timingSafeEqualHex(await sha256Hex(saved.salt + pin), saved.hash);
+  if (legacyOk) {
+    try { await setPin(pin); } catch { /* 升级失败不阻断本次已验证通过的解锁 */ }
+  }
+  return legacyOk;
 }
 
 /** 关闭应用锁（同时清掉生物识别凭据） */
@@ -130,13 +164,33 @@ export async function enforceAppLock(): Promise<void> {
     const input = overlay.querySelector<HTMLInputElement>('input')!;
     const err = overlay.querySelector<HTMLElement>('.lk-err')!;
     const done = () => { overlay.remove(); resolve(); };
+    let failures = 0;
+    let lockedUntil = 0;
+    let verifying = false;
 
     const tryPin = async () => {
-      if (!input.value) return;
-      if (await verifyPin(input.value)) done();
-      else {
-        err.textContent = 'PIN 码不正确';
-        input.value = '';
+      if (!input.value || verifying) return;
+      const waitSec = Math.ceil((lockedUntil - Date.now()) / 1000);
+      if (waitSec > 0) {
+        err.textContent = `尝试次数过多，请 ${waitSec} 秒后再试`;
+        return;
+      }
+      verifying = true;
+      try {
+        if (await verifyPin(input.value)) done();
+        else {
+          failures += 1;
+          input.value = '';
+          if (failures >= PIN_BACKOFF_THRESHOLD) {
+            const delaySec = Math.min(60, 15 * (2 ** (failures - PIN_BACKOFF_THRESHOLD)));
+            lockedUntil = Date.now() + delaySec * 1000;
+            err.textContent = `PIN 码连续错误，请 ${delaySec} 秒后再试`;
+          } else {
+            err.textContent = 'PIN 码不正确';
+          }
+        }
+      } finally {
+        verifying = false;
       }
     };
     overlay.addEventListener('click', (e) => {

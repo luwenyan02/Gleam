@@ -63,7 +63,10 @@ export function countDump(dump: TableDump): Record<string, number> {
  */
 export function sanitizeDumpForBackup(dump: TableDump): TableDump {
   const settings = (dump.settings ?? [])
-    .filter((row) => (row as { key?: string })?.key !== 'life.agentLite')
+    .filter((row) => {
+      const key = (row as { key?: string })?.key;
+      return key !== 'life.agentLite' && key !== 'security.pin' && key !== 'security.webauthn';
+    })
     .map((row) => {
     const r = row as { key: string; value: unknown };
     if (r.key === 'cloud.email.token' || r.key === 'cloud.email.authCode') return { ...r, value: '' };
@@ -116,6 +119,8 @@ const EXTERNAL_RESTORE_STRIP_KEYS = new Set([
   'cloud.s3',
   'cloud.email',
   'life.agentLite',
+  'security.pin',
+  'security.webauthn',
 ]);
 
 async function applyRestore(dump: Partial<TableDump>, onProgress?: (progress: RestoreProgress) => void,
@@ -143,8 +148,11 @@ async function applyRestore(dump: Partial<TableDump>, onProgress?: (progress: Re
   };
   report();
   await db.transaction('rw', tables, async () => {
-    // 在写事务内读取，避免确认期间或另一标签页对扩展的修改被旧包清空。
+    // 在写事务内读取，避免确认期间或另一标签页对扩展与设备锁的修改被旧包覆盖。
     const local = await db.settings.get(EXTENSION_KEY);
+    const [localPin, localWebauthn] = snapshotIncludesExtensions
+      ? [undefined, undefined]
+      : await Promise.all([db.settings.get('security.pin'), db.settings.get('security.webauthn')]);
     if (replaceExtensions) {
       const previous = local ? extensionRow([local])!.value : {skills:[], services:[]};
       if (expectedExtensions && JSON.stringify(previous) !== JSON.stringify(storedExtensions(expectedExtensions))) {
@@ -167,8 +175,10 @@ async function applyRestore(dump: Partial<TableDump>, onProgress?: (progress: Re
     // 空清单是包内的覆盖语义，不在未使用扩展的本机额外创建设置行。
     if (incoming && !incoming.value.skills.length && !incoming.value.services.length) await db.settings.delete(EXTENSION_KEY);
     await db.settings.put({ key: 'life.aiEnabled', value: false, updatedAt: now() });
-    // 外部恢复绝不从备份迁移明文密钥，也不沿用未信任的云端连接配置。
+    // 外部恢复绝不从备份迁移明文密钥或覆盖本机设备锁，也不沿用未信任的云端连接配置。
     if (!snapshotIncludesExtensions) {
+      if (localPin) await db.settings.put(localPin);
+      if (localWebauthn) await db.settings.put(localWebauthn);
       await db.settings.put({ key: 'security.secretsMigrated', value: true, updatedAt: now() });
     }
   });

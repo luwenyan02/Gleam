@@ -30,7 +30,7 @@ import type { Entry } from '../../core/types';
 import { restoredEntryRange, restoreFailureMessage } from './restoreStatus';
 import { getExtensions } from '../../core/repo/extensionRepo';
 import { extensionSummary, type ExtensionAssets } from '../../core/extensionAssets';
-import { afterExtensionRestore, beforeExtensionRestore, restorePreview, showBackupScope } from './backupScope';
+import { afterExtensionRestore, beforeExtensionRestore, MIN_BACKUP_PASSWORD_LENGTH, restorePreview, showBackupScope, validateBackupPassword } from './backupScope';
 import { openRestoreProgress } from './restoreProgress';
 
 /* ── 模块状态 ── */
@@ -205,7 +205,7 @@ function openBackupSheet(summary: string): void {
         <div class="sheet-scroll bk-form">
           <div class="field"><span>口令加密</span><button class="switch on" role="switch" aria-checked="true" data-act="enc" aria-label="口令加密"></button></div>
           <div id="bk-pwd">
-            <input class="note" type="password" id="bk-p1" placeholder="设置口令（至少 4 位）" autocomplete="new-password">
+            <input class="note" type="password" id="bk-p1" placeholder="设置口令（至少 ${MIN_BACKUP_PASSWORD_LENGTH} 位）" autocomplete="new-password">
             <input class="note" type="password" id="bk-p2" placeholder="再次输入口令" autocomplete="new-password">
             <p class="tiny" style="margin-bottom:8px">请记住口令，忘记后无法恢复。</p>
           </div>
@@ -223,8 +223,8 @@ function openBackupSheet(summary: string): void {
             if (el.querySelector('[data-act="enc"]')!.classList.contains('on')) {
               const p1 = el.querySelector<HTMLInputElement>('#bk-p1')!.value;
               const p2 = el.querySelector<HTMLInputElement>('#bk-p2')!.value;
-              if (p1.length < 4) { showToast('口令至少 4 位'); return; }
-              if (p1 !== p2) { showToast('两次输入的口令不一致'); return; }
+              const err = validateBackupPassword(p1, p2);
+              if (err) { showToast(err); return; }
               password = p1;
             }
             const btn = el.querySelector<HTMLButtonElement>('[data-act="gen"]')!;

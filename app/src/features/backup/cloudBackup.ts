@@ -18,7 +18,7 @@ import { showToast } from '../shell/toast';
 import { backupFileName, buildSkbak } from './skbak';
 import { buildCurrentProvider, CloudError, type BackupProvider, type CloudFile } from './provider';
 import { readS3Secrets, readWebdavPassword, saveS3Secrets, saveWebdavPassword } from './cloudSecrets';
-import { showBackupScope } from './backupScope';
+import { MIN_BACKUP_PASSWORD_LENGTH, showBackupScope, validateBackupPassword } from './backupScope';
 import { mountEmailBackup } from './emailBackup';
 import { recordBackupFile } from './backupHistory';
 import { createWebdavProvider } from './providers/webdav';
@@ -309,7 +309,7 @@ function openUploadSheet(provider: BackupProvider, hooks: CloudBackupHooks): voi
         <div class="sheet-scroll bk-form">
           <div class="field"><span>口令加密</span><button class="switch on" role="switch" aria-checked="true" data-act="enc" aria-label="口令加密"></button></div>
           <div id="cb-pwd">
-            <input class="note" type="password" id="cb-p1" placeholder="设置口令（至少 4 位）" autocomplete="new-password">
+            <input class="note" type="password" id="cb-p1" placeholder="设置口令（至少 ${MIN_BACKUP_PASSWORD_LENGTH} 位）" autocomplete="new-password">
             <input class="note" type="password" id="cb-p2" placeholder="再次输入口令" autocomplete="new-password">
             <p class="tiny" style="margin-bottom:8px">请记住口令，忘记后无法恢复。</p>
           </div>
@@ -328,8 +328,8 @@ function openUploadSheet(provider: BackupProvider, hooks: CloudBackupHooks): voi
             if (el.querySelector('[data-act="enc"]')!.classList.contains('on')) {
               const p1 = el.querySelector<HTMLInputElement>('#cb-p1')!.value;
               const p2 = el.querySelector<HTMLInputElement>('#cb-p2')!.value;
-              if (p1.length < 4) { showToast('口令至少 4 位'); return; }
-              if (p1 !== p2) { showToast('两次输入的口令不一致'); return; }
+              const err = validateBackupPassword(p1, p2);
+              if (err) { showToast(err); return; }
               password = p1;
             }
             const btn = el.querySelector<HTMLButtonElement>('[data-act="up"]')!;

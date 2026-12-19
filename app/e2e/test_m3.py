@@ -224,10 +224,10 @@ def main():
 
         # ── E：加密备份 错误口令拒绝 / 正确口令恢复 ──
         st_before_e = entry_stats(page)
-        enc = do_backup(page, password='2468')
-        fail_txt = do_restore(page, enc, password='0000', expect_fail=True)
+        enc = do_backup(page, password='24681357')
+        fail_txt = do_restore(page, enc, password='00000000', expect_fail=True)
         st_mid = entry_stats(page)
-        do_restore(page, enc, password='2468')
+        do_restore(page, enc, password='24681357')
         st_after_e = entry_stats(page)
         report('E 加密备份口令',
                st_mid['total'] == st_before_e['total'] and st_after_e['total'] == st_before_e['total'],
