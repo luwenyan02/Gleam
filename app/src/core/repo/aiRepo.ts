@@ -118,6 +118,7 @@ export class ToolSupportError extends AgentError {
 // 仅识别明确拒绝工具参数的信号。普通 400、上下文过长、模型不存在等不能触发重发。
 async function rejectsTools(res: Response): Promise<boolean> {
   if (![400, 422, 501].includes(res.status)) return false;
+  if (res.headers.get('X-Gleam-Tools-Unsupported') === '1') return true;
   const text = await readBoundedText(res);
   if (!text) return false;
   let error;

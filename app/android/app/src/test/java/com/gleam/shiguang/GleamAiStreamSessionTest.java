@@ -145,5 +145,12 @@ public class GleamAiStreamSessionTest {
         }
         headers.put("cookie","not allowed");
         try { GleamAiStreamSession.mcpRequest(URL,"{}",headers); fail("header"); } catch (IllegalArgumentException expected) {}
+        assertTrue(GleamAiStreamSession.rejectsTools(400, new ByteArrayInputStream("{\"error\":{\"param\":\"tools\",\"code\":\"unsupported_parameter\"}}".getBytes(StandardCharsets.UTF_8))));
+        assertTrue(GleamAiStreamSession.rejectsTools(422, new ByteArrayInputStream("{\"error\":{\"message\":\"This model does not support tools\"}}".getBytes(StandardCharsets.UTF_8))));
+        assertTrue(GleamAiStreamSession.rejectsTools(501, new ByteArrayInputStream("function calling 不支持".getBytes(StandardCharsets.UTF_8))));
+        assertFalse(GleamAiStreamSession.rejectsTools(400, new ByteArrayInputStream("{\"error\":{\"param\":\"model\",\"message\":\"tools[0].function invalid\"}}".getBytes(StandardCharsets.UTF_8))));
+        assertFalse(GleamAiStreamSession.rejectsTools(400, new ByteArrayInputStream("{\"error\":{\"message\":\"context length exceeded\"}}".getBytes(StandardCharsets.UTF_8))));
+        assertFalse(GleamAiStreamSession.rejectsTools(401, new ByteArrayInputStream("{\"error\":{\"param\":\"tools\",\"code\":\"unsupported\"}}".getBytes(StandardCharsets.UTF_8))));
+        assertFalse(GleamAiStreamSession.rejectsTools(400, new ByteArrayInputStream("<html>tools not supported</html>".getBytes(StandardCharsets.UTF_8))));
     }
 }

@@ -121,6 +121,58 @@ final class GleamAiStreamSession {
         if (!"EOF".equals(code)) call.cancel();
         if (owned != null) { try { owned.close(); } catch (RuntimeException ignored) {} }
     }
+    static final int MAX_TOOL_ERROR_BYTES = 8192;
+    private static final java.util.regex.Pattern TOOL_PARAM_RE =
+        java.util.regex.Pattern.compile("^(tools|tool_choice|parallel_tool_calls|function_call|functions)$", java.util.regex.Pattern.CASE_INSENSITIVE);
+    private static final java.util.regex.Pattern TOOL_CODE_RE =
+        java.util.regex.Pattern.compile("^(unsupported|unrecognized|unknown|not_supported)(_\\w+)?$", java.util.regex.Pattern.CASE_INSENSITIVE);
+    private static final java.util.regex.Pattern TOOL_SUBFIELD_RE =
+        java.util.regex.Pattern.compile("\\btools(?:\\[|\\.\\w)", java.util.regex.Pattern.CASE_INSENSITIVE);
+    private static final java.util.regex.Pattern TOOL_NAME_RE =
+        java.util.regex.Pattern.compile("\\b(tools|tool_choice|parallel_tool_calls|function[ _]calling)\\b", java.util.regex.Pattern.CASE_INSENSITIVE);
+    private static final java.util.regex.Pattern TOOL_UNSUPPORTED_RE =
+        java.util.regex.Pattern.compile("not (?:currently )?support|unsupported|unknown (?:field|parameter)|unrecognized (?:field|parameter)|不支持", java.util.regex.Pattern.CASE_INSENSITIVE);
+
+    /** Bounded local classification only; raw error text never leaves native memory. */
+    static boolean rejectsTools(int status, InputStream body) {
+        if ((status != 400 && status != 422 && status != 501) || body == null) return false;
+        String text;
+        try {
+            java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
+            byte[] buf = new byte[1024];
+            int total = 0, read;
+            while (total < MAX_TOOL_ERROR_BYTES && (read = body.read(buf, 0, Math.min(buf.length, MAX_TOOL_ERROR_BYTES - total))) != -1) {
+                if (read > 0) { out.write(buf, 0, read); total += read; }
+            }
+            text = new String(out.toByteArray(), StandardCharsets.UTF_8);
+        } catch (IOException ignored) { return false; }
+        if (text.isEmpty()) return false;
+        String param = null, code = null, message = null;
+        String trimmed = text.trim();
+        if (trimmed.startsWith("{")) {
+            try {
+                org.json.JSONObject root = new org.json.JSONObject(trimmed);
+                org.json.JSONObject err = root.optJSONObject("error");
+                org.json.JSONObject target = err != null ? err : root;
+                Object p = target.opt("param");
+                Object c = target.opt("code");
+                Object m = target.opt("message");
+                if (p instanceof String) param = (String) p;
+                if (c instanceof String) code = (String) c;
+                if (m instanceof String) message = (String) m;
+            } catch (Exception ignored) { return false; }
+        } else if (trimmed.startsWith("<") || trimmed.startsWith("[")) {
+            return false;
+        } else {
+            message = text;
+        }
+        if (param != null && !param.isEmpty() && !TOOL_PARAM_RE.matcher(param).matches()) return false;
+        if (param != null && TOOL_PARAM_RE.matcher(param).matches() && code != null && TOOL_CODE_RE.matcher(code).matches()) return true;
+        return message != null && !TOOL_SUBFIELD_RE.matcher(message).find()
+            && TOOL_NAME_RE.matcher(message).find()
+            && TOOL_UNSUPPORTED_RE.matcher(message).find();
+    }
+
     synchronized void deadline(ScheduledFuture<?> timeout) { if (closed) timeout.cancel(false); else deadline = timeout; }
     synchronized boolean closed() { return closed; }
     synchronized String reason() { return reason; }

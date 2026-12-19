@@ -1,6 +1,6 @@
 import { Capacitor, registerPlugin } from '@capacitor/core';
 
-interface NativeHeaders { status: number; contentType?: string; mcpSession?: string; }
+interface NativeHeaders { status: number; contentType?: string; mcpSession?: string; toolsUnsupported?: boolean; }
 interface NativeChunk { done: boolean; dataBase64?: string; }
 interface NativeAiStream {
   start(options: { id: string; url: string; authorization: string; body: string; jsonResponse?: boolean; mcp?: Record<string,string> }): Promise<NativeHeaders>;
@@ -66,9 +66,10 @@ async function fetchStream(url: string, init: RequestInit, mcp:boolean): Promise
     if (!closed) { clean(); cancelNative(); }
     throw signal?.aborted ? aborted() : failed();
   }
-  const responseHeaders: HeadersInit = response.contentType ? { 'Content-Type': response.contentType } : {};
+  const responseHeaders: Record<string, string> = response.contentType ? { 'Content-Type': response.contentType } : {};
   if (mcp && response.mcpSession) responseHeaders['Mcp-Session-Id']=response.mcpSession;
   if (response.status < 200 || response.status >= 300 || response.status === 204 || response.status === 205) {
+    if (!mcp && response.toolsUnsupported === true) responseHeaders['X-Gleam-Tools-Unsupported'] = '1';
     clean(); cancelNative();
     return new Response(null, { status: response.status, headers: responseHeaders });
   }

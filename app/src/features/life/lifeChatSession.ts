@@ -180,7 +180,12 @@ export function startChatReply(
   if (typeof document !== 'undefined') document.addEventListener('visibilitychange', onHidden);
   if (typeof window !== 'undefined') window.addEventListener('pagehide', flush);
   const off = on('settings-changed', () => {
-    void getSetting('life.aiEnabled').then(enabled => { if (!enabled) controller.abort(); });
+    void getSetting('life.aiEnabled').then(enabled => {
+      if (!enabled) {
+        resetLiteSession(draft.key);
+        controller.abort();
+      }
+    });
   });
   active.set(draft.key, reply);
   const previous = draft.chatReply;
@@ -361,8 +366,10 @@ export function startChatReply(
       await persist();
       reply.running = false;
       active.delete(draft.key);
+      const detached = listeners.size === 0;
       notify();
       listeners.clear();
+      if (detached) resetLiteSession(draft.key);
     }
   })();
   return reply;
