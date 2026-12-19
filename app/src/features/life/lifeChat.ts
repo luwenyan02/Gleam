@@ -967,6 +967,11 @@ function renderChat(host: HTMLElement, launch: Launch): void {
         if (!grant) expectedDestination = false;
         else queryGrant = grant;
       }
+      // 其他标签页修改配置时不会触发本页的 settings-changed。先同步地址，避免用旧地址重绘授权时取消新会话。
+      if (expectedDestination && !privateOnly && !signal.aborted && !disposed && isCurrentSession() &&
+          (currentDestination?.baseUrl !== expectedDestination.baseUrl || currentDestination.model !== expectedDestination.model)) {
+        await refreshRecipient();
+      }
       if (disposed || !isCurrentSession()) return;
       if (expectedDestination === false || signal.aborted) {
         const question = draft.messages[messageIndex];

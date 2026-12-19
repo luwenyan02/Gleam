@@ -142,6 +142,7 @@ def run(page, width):
     page.locator('[data-ledger-approve]:enabled').click()
     page.locator('[data-life-chat-stop]').wait_for(state='hidden')
     assert len(payloads) == 2 and page.locator('.assistant').count() == 1
+    assert 'changed-ledger.invalid' in page.locator('[data-agent-dest]').get_attribute('title')
 
     # 普通续聊与刷新后续聊都隔离前一轮财务问答，不重复弹窗。
     page.locator('#life-chat-input').fill('给我一个简短建议。')
