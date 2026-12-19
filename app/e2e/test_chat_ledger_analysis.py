@@ -157,7 +157,7 @@ def choose_followup(page, kind):
     result(page).locator('[data-ledger-followup]').filter(has_text=FOLLOWUP_LABELS[kind]).click()
 
 
-def summary(payload):
+def ledger_request(payload):
     assert len(payload['messages']) == 2, '账本请求必须排除历史聊天'
     data = json.loads(payload['messages'][-1]['content'])
     text = json.dumps(payload, ensure_ascii=False)
@@ -165,7 +165,12 @@ def summary(payload):
                       DRAFT, 'data:image', 'image_url', 'photoRefs', 'accountId', 'merchantId',
                       'sourceEntryId', 'entryId', 'categoryId', 'ledgerGrant', 'snapshot'):
         assert forbidden not in text, forbidden
-    return data['summary']
+    return data
+
+
+def summary(payload):
+    assert 'tools' not in payload
+    return ledger_request(payload)['summary']
 
 
 def assert_scope(page, month, kind, period='calendar', income=False):
@@ -411,6 +416,7 @@ def run(page, width):
     assert len(payloads) == count
 
     # 在途修改也不能留下成功核对卡；旧卡下钻必须拒绝错配的当前明细。
+    native_start = len(payloads)
     page.locator('[data-life-chat-retry]').click()
     ready(page, 'trend')
     hold[0] = True
@@ -537,8 +543,18 @@ def run(page, width):
     idle(page)
     assert len(payloads) == count
     assert_read_only(page, snapshot)
-    for payload in payloads[1:]:
-        summary(payload)
+    # 新地址独立检测协议。两次在途请求均为原生首轮，只发送授权范围，不提前发送金额。
+    periods = trend['analysis']['periods']
+    for i, payload in enumerate(payloads[1:], 1):
+        if i not in (native_start, native_start + 1):
+            summary(payload)
+            continue
+        assert {t['function']['name'] for t in payload['tools']} == {
+            'ledger_summary', 'ledger_categories', 'ledger_months', 'ledger_compare'}
+        assert ledger_request(payload) == {
+            'question': ledger_request(payloads[native_start - 1])['question'],
+            'months': MONTHS, 'from': periods[0]['range']['label'],
+            'through': periods[-1]['range']['label'], 'includeIncome': False}
     assert not errors, errors
 
 
