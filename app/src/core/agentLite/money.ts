@@ -133,7 +133,23 @@ function addFenValues(value: unknown, allowed: Set<number>): void {
 
 export function applyMoneyCheck(input: MoneyCheckInput): MoneyCheckResult {
   const allowed = new Set<number>();
-  for (const obs of input.observations) addFenValues(obs.value, allowed);
+  const allowedUnparsed = new Set<string>();
+  for (const obs of input.observations) {
+    addFenValues(obs.value, allowed);
+    if (
+      obs.tool === 'web_search' &&
+      isObject(obs.value) &&
+      obs.value.stale !== true &&
+      typeof obs.value.content === 'string'
+    ) {
+      const webMentions = extractCnyMentions(obs.value.content);
+      for (const fen of webMentions.amounts) {
+        allowed.add(fen);
+        allowed.add(Math.abs(fen));
+      }
+      for (const raw of webMentions.unparsed) allowedUnparsed.add(raw);
+    }
+  }
   for (const trial of input.trials) {
     allowed.add(trial.totalFen);
     allowed.add(trial.originalTotalFen);
@@ -148,7 +164,7 @@ export function applyMoneyCheck(input: MoneyCheckInput): MoneyCheckResult {
     allowed.add(fen);
     allowed.add(Math.abs(fen));
   }
-  const allowedUnparsed = new Set(questionMentions.unparsed);
+  for (const raw of questionMentions.unparsed) allowedUnparsed.add(raw);
 
   const replyMentions = extractCnyMentions(input.reply);
   const replyAmounts = replyMentions.amounts;

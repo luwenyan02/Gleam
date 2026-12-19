@@ -265,7 +265,7 @@ export function startChatReply(
           try {
             return await runLiteTask({
               ...agent, signal, sessionKey:draft.key, turnCursor:messageIndex, regenerate,
-              question, destination, check, memory:memory?.item.text, onStep:input.onAgentStep,
+              question, destination, check, memory:memory?.item.text, onStep:input.onAgentStep, onSearch:input.onSearch,
               autoRecall:!memoryAllowed || options.skipRecall ? false : undefined,
               requestFn:(target,request) => {
                 requests++;
