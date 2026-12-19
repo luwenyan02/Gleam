@@ -12,7 +12,7 @@ import {assertAgentTurn} from '../../core/agentTurn';
 import type JSZipType from 'jszip';
 import { migrateV1Account } from '../../core/accountMigration';
 import { countDump, TABLE_NAMES, type TableDump } from '../../core/repo/backupRepo';
-import type { Attachment, LifeDraft, LifeEdition } from '../../core/types';
+import { AI_ITEM_SOURCES, AI_ITEM_STATUSES, type Attachment, type LifeDraft, type LifeEdition } from '../../core/types';
 import { validateLifeDraft } from '../../core/repo/lifeDraftRepo';
 import { lifeDraftAttachmentRefs } from '../../core/lifeDraftPhotos';
 import { validateChatChart } from '../../core/chatChart';
@@ -76,6 +76,90 @@ export function backupFileName(d = new Date()): string {
   return `拾光备份_${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}_${p(d.getHours())}${p(d.getMinutes())}.skbak`;
 }
 
+/** .skbak 解压字节上限（防 Zip Bomb 触发移动端 OOM） */
+export interface SkbakParseLimits {
+  maxManifestBytes?: number;
+  maxDataJsonBytes?: number;
+  maxAttachmentBytes?: number;
+  maxTotalBytes?: number;
+}
+
+export const DEFAULT_SKBAK_LIMITS: Required<SkbakParseLimits> = {
+  maxManifestBytes: 1 * 1024 * 1024,
+  maxDataJsonBytes: 128 * 1024 * 1024,
+  maxAttachmentBytes: 16 * 1024 * 1024,
+  maxTotalBytes: 256 * 1024 * 1024,
+};
+
+function isCompressedImageMime(mime: string | undefined): boolean {
+  const lower = (mime ?? '').toLowerCase();
+  return lower === 'image/jpeg' || lower === 'image/jpg' || lower === 'image/png' || lower === 'image/webp';
+}
+
+type StreamableZipObject = JSZipType.JSZipObject & {
+  internalStream: (type: 'uint8array') => {
+    on(event: 'data', cb: (chunk: Uint8Array) => void): ReturnType<StreamableZipObject['internalStream']>;
+    on(event: 'error', cb: (err: unknown) => void): ReturnType<StreamableZipObject['internalStream']>;
+    on(event: 'end', cb: () => void): ReturnType<StreamableZipObject['internalStream']>;
+    pause(): void;
+    resume(): void;
+  };
+};
+
+function readZipEntryBytes(
+  file: JSZipType.JSZipObject,
+  maxBytes: number,
+  budget: { total: number; maxTotal: number },
+): Promise<Uint8Array> {
+  return new Promise<Uint8Array>((resolve, reject) => {
+    const chunks: Uint8Array[] = [];
+    let size = 0;
+    let settled = false;
+    const stream = (file as StreamableZipObject).internalStream('uint8array');
+    const fail = (err: Error) => {
+      if (settled) return;
+      settled = true;
+      try { stream.pause(); } catch { /* ignore */ }
+      reject(err);
+    };
+    stream
+      .on('data', (chunk: Uint8Array) => {
+        if (settled) return;
+        size += chunk.byteLength;
+        budget.total += chunk.byteLength;
+        if (size > maxBytes || budget.total > budget.maxTotal) {
+          fail(new Error('备份包体积超出安全上限，已中止解析'));
+          return;
+        }
+        chunks.push(chunk);
+      })
+      .on('error', (err: unknown) => {
+        fail(err instanceof Error ? err : new Error('备份包解压失败'));
+      })
+      .on('end', () => {
+        if (settled) return;
+        settled = true;
+        const out = new Uint8Array(size);
+        let offset = 0;
+        for (const chunk of chunks) {
+          out.set(chunk, offset);
+          offset += chunk.byteLength;
+        }
+        resolve(out);
+      })
+      .resume();
+  });
+}
+
+async function readZipEntryText(
+  file: JSZipType.JSZipObject,
+  maxBytes: number,
+  budget: { total: number; maxTotal: number },
+): Promise<string> {
+  const bytes = await readZipEntryBytes(file, maxBytes, budget);
+  return new TextDecoder().decode(bytes);
+}
+
 /* ── 打包 ── */
 
 /**
@@ -103,6 +187,17 @@ export async function buildSkbak(dump: TableDump, password?: string): Promise<Bl
     });
   }
   const dataJson = JSON.stringify(dataDump);
+  // 串行读取附件计算哈希，避免移动端大账本打包时 Promise.all 并发把全部图片同时读入内存。
+  const zip = new JSZip();
+  const folder = zip.folder('attachments')!;
+  const attachmentChecksums: Record<string, string> = {};
+  const canStreamBlob = typeof FileReader !== 'undefined';
+  for (const a of atts) {
+    const buf = await a.blob.arrayBuffer();
+    attachmentChecksums[String(a.id)] = await sha256Hex(buf);
+    const compression = isCompressedImageMime(a.mime) ? 'STORE' : 'DEFLATE';
+    folder.file(String(a.id), canStreamBlob ? a.blob : new Uint8Array(buf), { compression });
+  }
   const manifest: SkbakManifest = {
     app: '拾光',
     appVersion: APP_VERSION,
@@ -110,14 +205,11 @@ export async function buildSkbak(dump: TableDump, password?: string): Promise<Bl
     generatedAt: Date.now(),
     counts: countDump({ ...dump, settings: dataDump.settings }),
     checksum: await sha256Hex(dataJson),
-    attachmentChecksums: Object.fromEntries(await Promise.all(atts.map(async a => [String(a.id), await sha256Hex(await a.blob.arrayBuffer())]))),
+    attachmentChecksums,
   };
 
-  const zip = new JSZip();
-  zip.file('manifest.json', JSON.stringify(manifest, null, 2));
-  zip.file('data.json', dataJson);
-  const folder = zip.folder('attachments')!;
-  for (const a of atts) folder.file(String(a.id), a.blob);
+  zip.file('manifest.json', JSON.stringify(manifest, null, 2), { compression: 'DEFLATE' });
+  zip.file('data.json', dataJson, { compression: 'DEFLATE' });
   const zipBlob = await zip.generateAsync({ type: 'blob', compression: 'DEFLATE' });
   if (!password) return zipBlob;
 
@@ -224,7 +316,13 @@ export function sniffEncrypted(buf: ArrayBuffer): boolean {
 export async function parseSkbak(
   buf: ArrayBuffer,
   password?: string,
+  limits: SkbakParseLimits = {},
 ): Promise<{ manifest: SkbakManifest; dump: TableDump; memoryCount: number; extensions?: ExtensionAssets }> {
+  const maxManifestBytes = limits.maxManifestBytes ?? DEFAULT_SKBAK_LIMITS.maxManifestBytes;
+  const maxDataJsonBytes = limits.maxDataJsonBytes ?? DEFAULT_SKBAK_LIMITS.maxDataJsonBytes;
+  const maxAttachmentBytes = limits.maxAttachmentBytes ?? DEFAULT_SKBAK_LIMITS.maxAttachmentBytes;
+  const budget = { total: 0, maxTotal: limits.maxTotalBytes ?? DEFAULT_SKBAK_LIMITS.maxTotalBytes };
+
   let zipData = buf;
   const encrypted = sniffEncrypted(buf);
   if (encrypted) {
@@ -248,25 +346,57 @@ export async function parseSkbak(
   const manifestFile = zip.file('manifest.json');
   const dataFile = zip.file('data.json');
   if (!manifestFile || !dataFile) throw new Error('备份包缺少 manifest.json / data.json');
-  const manifest = parseManifest(await manifestFile.async('text'));
+  const manifest = parseManifest(await readZipEntryText(manifestFile, maxManifestBytes, budget));
   if (manifest.schemaVersion > SKBAK_SCHEMA_VERSION) {
     throw new Error(`备份包来自更新的数据版本（v${manifest.schemaVersion}），请先升级应用`);
   }
   if (manifest.schemaVersion < 1) {
     throw new Error(`备份包使用不支持的数据版本（v${manifest.schemaVersion}）`);
   }
-  const dataJson = await dataFile.async('text');
+  const dataJson = await readZipEntryText(dataFile, maxDataJsonBytes, budget);
   if ((await sha256Hex(dataJson)) !== manifest.checksum) {
     throw new Error('校验值不符，备份包可能已损坏，已中止恢复');
   }
 
   const dump = parseTableDump(dataJson, manifest);
+  // 校验核心账务表基本类型，防止损坏/篡改的非整数金额或非法枚举直接写入主库（兼容精简历史记录）。
+  for (const account of dump.accounts) {
+    if (
+      !isRecord(account)
+      || typeof account.id !== 'number' || !Number.isSafeInteger(account.id)
+      || (account.name !== undefined && typeof account.name !== 'string')
+      || (account.balance !== undefined && (typeof account.balance !== 'number' || !Number.isSafeInteger(account.balance)))
+    ) {
+      throw new Error('备份包账户记录结构损坏');
+    }
+  }
+  for (const cat of dump.categories) {
+    if (
+      !isRecord(cat)
+      || typeof cat.id !== 'number' || !Number.isSafeInteger(cat.id)
+      || (cat.name !== undefined && typeof cat.name !== 'string')
+      || (cat.kind !== undefined && cat.kind !== 'expense' && cat.kind !== 'income')
+    ) {
+      throw new Error('备份包分类记录结构损坏');
+    }
+  }
+  for (const entry of dump.entries) {
+    if (
+      !isRecord(entry)
+      || typeof entry.id !== 'number' || !Number.isSafeInteger(entry.id)
+      || (entry.type !== undefined && entry.type !== 'expense' && entry.type !== 'income' && entry.type !== 'transfer' && entry.type !== 'loan')
+      || (entry.amount !== undefined && (typeof entry.amount !== 'number' || !Number.isSafeInteger(entry.amount)))
+      || (entry.occurredAt !== undefined && (typeof entry.occurredAt !== 'number' || !Number.isFinite(entry.occurredAt)))
+      || (entry.deletedAt !== undefined && (typeof entry.deletedAt !== 'number' || !Number.isFinite(entry.deletedAt)))
+    ) {
+      throw new Error('备份包账单记录结构损坏');
+    }
+  }
   // 恢复写入已升级的数据库，不会触发 Dexie 的 v1 → v2 升级。
   if (manifest.schemaVersion === 1) {
     const includeHidden = dump.settings.some(row => isRecord(row) && row.key === 'netWorth.includeHidden' && row.value === true);
     for (const account of dump.accounts) {
-      if (!isRecord(account)) throw new Error('备份包账户记录结构损坏');
-      migrateV1Account(account, includeHidden);
+      migrateV1Account(account as Record<string, unknown>, includeHidden);
     }
   }
   // 即使旧包或明文文件被人工加入扩展字段，也不能覆盖本机选择。
@@ -316,9 +446,13 @@ export async function parseSkbak(
     ) {
       throw new Error('备份包附件记录结构损坏');
     }
+    if (a.size > maxAttachmentBytes) {
+      throw new Error('备份包体积超出安全上限，已中止解析');
+    }
     const f = zip.file(`attachments/${a.id}`);
     if (!f) throw new Error(`备份包附件 ${a.id} 文件缺失`);
-    const bytes = await f.async('arraybuffer');
+    const u8 = await readZipEntryBytes(f, maxAttachmentBytes, budget);
+    const bytes = u8.buffer.slice(u8.byteOffset, u8.byteOffset + u8.byteLength) as ArrayBuffer;
     if (bytes.byteLength !== a.size) {
       throw new Error(`备份包附件 ${a.id} 大小与声明不一致`);
     }
@@ -375,6 +509,33 @@ export async function parseSkbak(
         || (edition.coverAttachmentId != null && !attachmentIds.has(edition.coverAttachmentId))) throw new Error('重复或字段无效');
       editionKeys.add(edition.weekKey); editionIds.add(edition.id!);
     } catch { throw new Error('备份包生活周刊损坏'); }
+  }
+  const pendingRows = dump.settings.filter((row): row is Record<string, unknown> => isRecord(row) && row.key === 'ai.pendingItems');
+  if (pendingRows.length > 1) throw new Error('备份包 AI 待确认队列重复');
+  if (pendingRows.length === 1) {
+    const list = pendingRows[0].value;
+    if (!Array.isArray(list)) throw new Error('备份包 AI 待确认队列损坏');
+    const seenIds = new Set<string>();
+    const optStr = (v: unknown) => v === undefined || typeof v === 'string';
+    for (const item of list) {
+      if (
+        !isRecord(item)
+        || typeof item.tempId !== 'string' || !/^[A-Za-z0-9._-]{1,80}$/.test(item.tempId) || seenIds.has(item.tempId)
+        || typeof item.status !== 'string' || !(AI_ITEM_STATUSES as readonly string[]).includes(item.status)
+        || typeof item.source !== 'string' || !(AI_ITEM_SOURCES as readonly string[]).includes(item.source)
+        || (item.type !== undefined && item.type !== 'expense' && item.type !== 'income')
+        || (item.amount !== undefined && (typeof item.amount !== 'number' || !Number.isSafeInteger(item.amount)))
+        || (item.confidence !== undefined && (typeof item.confidence !== 'number' || !Number.isFinite(item.confidence) || item.confidence < 0 || item.confidence > 100))
+        || (item.occurredAt !== undefined && (typeof item.occurredAt !== 'number' || !Number.isFinite(item.occurredAt)))
+        || typeof item.createdAt !== 'number' || !Number.isFinite(item.createdAt)
+        || (item.attachmentId !== undefined && (typeof item.attachmentId !== 'number' || !Number.isSafeInteger(item.attachmentId) || !attachmentIds.has(item.attachmentId)))
+        || !optStr(item.categoryName) || !optStr(item.accountName) || !optStr(item.merchantName)
+        || !optStr(item.note) || !optStr(item.rawText) || !optStr(item.error)
+      ) {
+        throw new Error('备份包 AI 待确认队列损坏');
+      }
+      seenIds.add(item.tempId);
+    }
   }
   return { manifest, dump, memoryCount, extensions };
 }

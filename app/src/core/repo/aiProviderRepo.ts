@@ -1,4 +1,5 @@
 import { AI_PROVIDERS, matchProviderId } from '../aiModels';
+import { normalizeHttpsAiBaseUrl } from '../aiChatOptions';
 import { db } from '../db';
 import { secretStore } from '../secretStore';
 import { changeBrowserRetention, withAiStore, type AiStore } from './browserAiVault';
@@ -62,12 +63,14 @@ export function setActiveAiKey(apiKey: string, expected?: AiProviderDestination)
     const current = await readActive(store);
     assertDestination(current, expected);
     await preserveLegacy(store, current);
+    const pKey = profileKey(current.providerId);
+    const prevProfile = apiKey ? null : await store.get(pKey);
     try {
       await bindCredential(store, { ...current, apiKey });
       if (apiKey) await store.set('ai.apiKey', apiKey);
       else {
         await store.remove('ai.apiKey');
-        if (store !== secretStore) await store.remove(profileKey(current.providerId));
+        await store.remove(pKey);
       }
       await setSetting('ai.providerId', current.providerId);
       return store === secretStore ? secretStore.kind : 'browser';
@@ -75,6 +78,7 @@ export function setActiveAiKey(apiKey: string, expected?: AiProviderDestination)
       await bindCredential(store, current);
       if (current.apiKey) await store.set('ai.apiKey', current.apiKey);
       else await store.remove('ai.apiKey');
+      if (prevProfile) await store.set(pKey, prevProfile);
       throw error;
     }
   });
@@ -82,13 +86,14 @@ export function setActiveAiKey(apiKey: string, expected?: AiProviderDestination)
 
 export function setAiBaseUrl(baseUrl: string, expected?: AiProviderDestination): Promise<void> {
   return serial(async store => {
+    const normalized = baseUrl.trim() ? normalizeHttpsAiBaseUrl(baseUrl) : '';
     const current = await readActive(store);
     assertDestination(current, expected);
     await preserveLegacy(store, current);
     try {
-      await bindCredential(store, { ...current, baseUrl });
+      await bindCredential(store, { ...current, baseUrl: normalized });
       await db.transaction('rw', db.settings, async () => {
-        await setSetting('ai.baseUrl', baseUrl);
+        await setSetting('ai.baseUrl', normalized);
         await setSetting('ai.providerId', current.providerId);
       });
     } catch (error) { await bindCredential(store, current); throw error; }

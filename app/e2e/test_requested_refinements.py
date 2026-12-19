@@ -28,7 +28,7 @@ def test_model_connection(page, provider, calls, destinations):
     before=len(calls);model=page.locator('#ai-model').input_value()
     base=page.locator('#ai-base').input_value().rstrip('/')
     page.locator('[data-act="ai-test"]').click()
-    page.wait_for_function('document.querySelector("[data-act=ai-test]").textContent==="测试连接"')
+    page.wait_for_function('() => (document.querySelector("[data-act=ai-test]").textContent==="测试连接")')
     assert len(calls)==before+2, '连接测试和虚构工具检测各一次'
     assert not calls[-2].get('tools') and calls[-1]['tools'][0]['function']['name']=='gleam_probe'
     assert calls[-2]['model']==calls[-1]['model']==model
@@ -133,7 +133,7 @@ def models(page, width):
     assert calls[-2]['model']=='deepseek-v4.1-flash-1017'
     page.locator('#ai-model-pick').click();page.locator('.picker-panel.open').wait_for()
     page.locator('.picker-item[data-value="qwen3.8-flash"]').click();page.locator('.picker-mask').wait_for(state='detached')
-    page.wait_for_function('document.querySelector("#ai-model").value==="qwen3.8-flash"')
+    page.wait_for_function('() => (document.querySelector("#ai-model").value==="qwen3.8-flash")')
     test_model_connection(page,'dashscope',calls,destinations)
     assert calls[-2]['enable_thinking'] is False and calls[-2]['temperature']==0
     page.locator('#ai-provider').click();page.locator('.picker-item[data-value="openai"]').click();page.locator('.picker-mask').wait_for(state='detached')
@@ -142,12 +142,12 @@ def models(page, width):
     assert_provider_key(page,None)
     fill_provider_key(page,'openai')
     page.locator('#ai-model-pick').click();page.locator('.picker-item[data-value="gpt-6-astra"]').click();page.locator('.picker-mask').wait_for(state='detached')
-    page.wait_for_function('document.querySelector("#ai-model").value==="gpt-6-astra"')
+    page.wait_for_function('() => (document.querySelector("#ai-model").value==="gpt-6-astra")')
     test_model_connection(page,'openai',calls,destinations)
     assert calls[-2]['model']=='gpt-6-astra' and 'temperature' not in calls[-2]
     page.route('**/models',lambda route:route.fulfill(json={'data':[{'id':'gpt-6-astra'}]+[{'id':f'api-extra-{i}'} for i in range(20)]}))
     page.locator('[data-act="ai-models"]').click()
-    page.wait_for_function('document.querySelector("[data-act=ai-models]").textContent==="获取模型列表"')
+    page.wait_for_function('() => (document.querySelector("[data-act=ai-models]").textContent==="获取模型列表")')
     page.locator('#ai-model-pick').click();page.locator('.picker-panel.open').wait_for();page.wait_for_timeout(250)
     assert page.locator('.picker-item').count()>20, '接口返回候选不应截断到10项'
     assert page.locator('#ai-model').input_value()=='gpt-6-astra'

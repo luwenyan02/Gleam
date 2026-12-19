@@ -2,6 +2,16 @@ import { extensionSummary, type ExtensionAssets } from '../../core/extensionAsse
 import type { LocalCounts } from '../../core/repo/backupRepo';
 import { esc } from '../../core/esc';
 
+/** 本地、云盘与邮箱加密备份统一口令下限 */
+export const MIN_BACKUP_PASSWORD_LENGTH = 8;
+
+/** 校验新建加密备份的口令；不限制旧包解密口令长度以保持向后兼容 */
+export function validateBackupPassword(p1: string, p2: string): string | undefined {
+  if (p1.length < MIN_BACKUP_PASSWORD_LENGTH) return `口令至少 ${MIN_BACKUP_PASSWORD_LENGTH} 位`;
+  if (p1 !== p2) return '两次输入的口令不一致';
+  return undefined;
+}
+
 /** 每次打开本地或云盘备份都默认加密。本次手动关闭不影响下次备份。 */
 export function showBackupScope(el: HTMLElement, summary: string, passwordId: string): void {
   const button = el.querySelector<HTMLButtonElement>('[data-act="enc"]')!;

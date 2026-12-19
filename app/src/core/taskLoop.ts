@@ -135,6 +135,7 @@ export async function runTaskLoop(options:TaskOptions):Promise<string> {
   const timer=setTimeout(()=>controller.abort(new AgentError('timeout','任务超时，已停止后续调用')),
     Math.min(120000,options.timeoutMs??120000));
   const stopped=new Promise<never>((_,reject)=>signal.addEventListener('abort',()=>reject(signal.reason),{once:true}));
+  stopped.catch(()=>{});
   const wait=<T>(p:Promise<T>)=>Promise.race([p,stopped]);
   const check=async()=>{
     signal.throwIfAborted();

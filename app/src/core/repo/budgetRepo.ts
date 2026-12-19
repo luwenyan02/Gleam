@@ -58,13 +58,17 @@ export async function getBudget(month: string): Promise<Budget | undefined> {
  * @param autoRenew 是否延续到下月，缺省沿用全局设置
  */
 export async function setBudget(month: string, totalLimit: number, autoRenew?: boolean): Promise<void> {
+  validateLimit(totalLimit);
   const renew = autoRenew ?? (await getSetting('budget.autoRenew'));
-  const existing = await getBudget(month);
-  if (existing) {
-    await db.budgets.update(existing.id!, { totalLimit, autoRenew: renew, updatedAt: now() });
-  } else {
-    await db.budgets.add(stamp({ month, totalLimit, autoRenew: renew }) as Budget);
-  }
+  await db.transaction('rw', db.budgets, async () => {
+    const existing = await db.budgets.where('month').equals(month).toArray();
+    if (existing.length) {
+      await db.budgets.update(existing[0]!.id!, { totalLimit, autoRenew: renew, updatedAt: now() });
+      for (const dup of existing.slice(1)) await db.budgets.delete(dup.id!);
+    } else {
+      await db.budgets.add(stamp({ month, totalLimit, autoRenew: renew }) as Budget);
+    }
+  });
   emit('budgets-changed', { month });
 }
 
@@ -111,13 +115,17 @@ export async function listCategoryBudgets(month: string): Promise<CategoryBudget
  * @param limit 额度，分
  */
 export async function setCategoryBudget(month: string, categoryId: number, limit: number): Promise<void> {
-  const existing = await db.categoryBudgets.where('[month+categoryId]').equals([month, categoryId]).first();
-  if (limit <= 0) {
-    if (existing) await db.categoryBudgets.delete(existing.id!);
-  } else if (existing) {
-    await db.categoryBudgets.update(existing.id!, { limit, updatedAt: now() });
-  } else {
-    await db.categoryBudgets.add(stamp({ month, categoryId, limit }) as CategoryBudget);
-  }
+  if (!Number.isSafeInteger(limit) || limit < 0) throw new Error('子预算额度必须为非负整数（分）');
+  await db.transaction('rw', db.categoryBudgets, async () => {
+    const existing = await db.categoryBudgets.where('[month+categoryId]').equals([month, categoryId]).toArray();
+    if (limit === 0) {
+      for (const row of existing) await db.categoryBudgets.delete(row.id!);
+    } else if (existing.length) {
+      await db.categoryBudgets.update(existing[0]!.id!, { limit, updatedAt: now() });
+      for (const dup of existing.slice(1)) await db.categoryBudgets.delete(dup.id!);
+    } else {
+      await db.categoryBudgets.add(stamp({ month, categoryId, limit }) as CategoryBudget);
+    }
+  });
   emit('budgets-changed', { month });
 }

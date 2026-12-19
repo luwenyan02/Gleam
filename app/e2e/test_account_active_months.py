@@ -38,10 +38,10 @@ def run(page, width):
     assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
     page.screenshot(path=str(OUT/f'load-controls-{width}.png'))
     earlier.click()
-    page.wait_for_function("document.querySelectorAll('.account-month').length===16")
+    page.wait_for_function("() => (document.querySelectorAll('.account-month').length===16)")
     page.locator('[data-account-month="2004-01"] .account-month-head').click()
     load_all.click()
-    page.wait_for_function("document.querySelectorAll('.account-month').length===20")
+    page.wait_for_function("() => (document.querySelectorAll('.account-month').length===20)")
     assert page.locator('[data-account-month="2004-01"] .account-month-head').get_attribute('aria-expanded')=='true'
     assert page.locator('[data-account-month="2019-01"] .account-month-head').get_attribute('aria-expanded')=='false'
     assert load_all.count()==0
@@ -58,7 +58,7 @@ def run(page, width):
     page.wait_for_timeout(300);page.screenshot(path=str(OUT/f'types-{width}.png'))
     page.locator('#sheet [data-act="save"]').click()
     page.locator('#sheet.open').wait_for(state='detached')
-    page.wait_for_function("document.querySelector('.account-detail-top')?.textContent.includes('网络账户')")
+    page.wait_for_function("() => (document.querySelector('.account-detail-top')?.textContent.includes('网络账户'))")
     assert account(page,1)['balance']==10000
     page.locator('.account-month').first.locator('.account-month-head').click()
     page.wait_for_timeout(300)
@@ -71,7 +71,7 @@ def run(page, width):
     page.locator('[data-acct="1"]').click();page.locator('[data-account-action="all-months"]').wait_for()
     assert page.locator('.account-month').count()==8
     page.locator('[data-account-action="all-months"]').click()
-    page.wait_for_function("document.querySelectorAll('.account-month').length===20")
+    page.wait_for_function("() => (document.querySelectorAll('.account-month').length===20)")
     assert page.locator('[data-account-action="all-months"], [data-account-action="more-months"]').count()==0
     page.locator('#sp-account-detail .sub-head [data-act="back"]').click()
     page.locator('#sp-account-detail').wait_for(state='detached')

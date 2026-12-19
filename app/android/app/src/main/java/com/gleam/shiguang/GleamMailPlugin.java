@@ -46,6 +46,9 @@ public final class GleamMailPlugin extends Plugin {
                     public void put(String key, String value) throws Exception {
                         if (!prefs.edit().putString(key, value).commit()) throw new java.io.IOException("storage");
                     }
+                    public void remove(String key) throws Exception {
+                        if (!prefs.edit().remove(key).commit()) throw new java.io.IOException("storage");
+                    }
                 });
                 ledger.send(id, digest, () -> GleamMailSender.execute(username, recipient, code, name, content));
                 JSObject result = new JSObject(); result.put("status", "accepted"); call.resolve(result);

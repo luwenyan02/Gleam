@@ -10,7 +10,7 @@ import { SUBPAGE_CLOSE_EVENT } from '../shell/router';
 import { closeSheet, openSheet } from '../shell/sheet';
 import { showToast } from '../shell/toast';
 import { openKeepsakeDetail } from './keepsakeDetail';
-import { openKeepsakeChat, openQuestionDraft } from './lifeChat';
+import { openKeepsakeChat, openQuestionDraft } from './lifeChatLazy';
 import { openLifeNotePreview } from './lifeNotePreview';
 import { editVisit } from './wishSheets';
 import './lifeInsights.css';

@@ -211,7 +211,7 @@ def run(browser, width, height, theme, scale, red=False):
             raise AssertionError('旧生产构建意外具备图表卡片；失败证据无效')
         expect(page.locator('.assistant')).to_contain_text('图表后面的文字')
         page.locator('[data-chat-copy="1"]').click()
-        page.wait_for_function('window.__artifactCopied?.includes("图表后面的文字")')
+        page.wait_for_function('() => (window.__artifactCopied?.includes("图表后面的文字"))')
         assert 'data:image/' not in page.evaluate('window.__artifactCopied')
         draft=wait_for_draft(page, lambda d: len(d['messages'])==2 and not d.get('chatReply'))
         assert 'data:image/' not in draft['messages'][1]['content']
@@ -398,7 +398,7 @@ def official_images(browser, native=False):
             expect(sheet).to_contain_text('正在读取图片')
             assert page.evaluate('window.__artifactPendingReads')>0
             sheet.get_by_role('button',name='关闭图片预览').click()
-            page.wait_for_function('window.__artifactPendingReads===0')
+            page.wait_for_function('() => (window.__artifactPendingReads===0)')
             expect(page.locator('#sheet')).to_have_attribute('aria-hidden','true')
             assert page.evaluate('window.__artifactUrlsCreated')==baseline,'关闭后异步图片不应再创建对象URL'
             expect(trigger).to_be_focused()
@@ -444,7 +444,7 @@ def confirmed_ledger_chart(browser, width):
         assert page.evaluate('window.__chatRequests.length')==0, '本机改选范围不得发送AI请求'
         assert_read_only(page,snapshot)
         page.locator('[data-ledger-approve]').click()
-        page.wait_for_function('window.__chatRequests.length===1')
+        page.wait_for_function('() => (window.__chatRequests.length===1)')
         payload=page.evaluate('window.__chatRequests[0].payload')
         summary=ledger_summary(payload)
         assert summary['scope']=={'month':'2026-06','period':'calendar','includeIncome':True,'analysis':'trend'}

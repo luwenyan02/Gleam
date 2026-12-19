@@ -156,7 +156,7 @@ def run_handoff(browser):
       window.__oldSavingButton = document.querySelector('#sheet [data-act="save"]');
     }''')
     page.locator('#sheet [data-act="save"]').click()
-    page.wait_for_function('window.__heldRuleReads.length > 0')
+    page.wait_for_function('() => (window.__heldRuleReads.length > 0)')
     assert page.evaluate("""async()=>{
       const db=await new Promise(r=>{const q=indexedDB.open('GleamDB');q.onsuccess=()=>r(q.result)});
       const count=await new Promise(r=>{const q=db.transaction('recurringRules').objectStore('recurringRules').count();q.onsuccess=()=>r(q.result)});
@@ -169,7 +169,7 @@ def run_handoff(browser):
       window.__holdRuleReads = false;
       window.__heldRuleReads.splice(0).forEach(release => release());
     }""")
-    page.wait_for_function('!window.__oldSavingButton.disabled')
+    page.wait_for_function('() => (!window.__oldSavingButton.disabled)')
     expect(page.locator('#sheet.open #rc-name')).to_have_value('虚构新草稿B')
     expect(page.locator('#sheet.open #rc-amount')).to_have_value('22.22')
     expect(page.locator('#sheet.open #rc-dom')).to_have_value('6')

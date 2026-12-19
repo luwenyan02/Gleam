@@ -76,7 +76,7 @@ def run(browser, width, missing=False):
     context.route('**/*', route_request)
     page = context.new_page()
     page.on('pageerror', lambda error: errors.append(str(error)))
-    page.goto(URL); page.locator('#fab').wait_for(); page.wait_for_function('!!window.__shareCallback')
+    page.goto(URL); page.locator('#fab').wait_for(); page.wait_for_function('() => (!!window.__shareCallback)')
     entries_before = read_rows(page, 'entries')
     if missing:
         page.evaluate('window.__shareHasKey=false; window.__testShare()')

@@ -15,10 +15,11 @@ import type { Account, AiPendingItem, Attachment, Category, ChatWebSearch, Impor
 import { getSetting, setSetting } from './settingsRepo';
 import { listCategories } from './categoryRepo';
 import { listAccounts } from './accountRepo';
-import { assertImageModel, chatOptions, jsonDecisionOptions, nativeToolEndpoint, rememberToolMode, toolProbeEndpoint } from '../aiChatOptions';
+import { assertImageModel, chatOptions, jsonDecisionOptions, nativeToolEndpoint, normalizeHttpsAiBaseUrl, rememberToolMode, toolProbeEndpoint } from '../aiChatOptions';
 import { ConnectionTestError, formatConnectionTestHttpError, readBoundedText } from '../aiConnectionError';
 import { collectUnreferencedAttachments } from './entryAttachmentRepo';
 import { requestWebSearchChat, searchInstructions, webSearchEndpoint } from '../chatWebSearch';
+import { extractSseEvents } from '../sse';
 import { fetchAiStream } from '../aiStreamTransport';
 import { getActiveAiConfig, type AiProviderConfig } from './aiProviderRepo';
 
@@ -59,7 +60,7 @@ const IMAGE_MAX_EDGE = 1024;
  * 拼接 chat/completions 端点：用户 baseUrl 已含 /v1（或直接给到端点）时不重复拼接。
  */
 function chatEndpoint(baseUrl: string): string {
-  const base = baseUrl.trim().replace(/\/+$/, '');
+  const base = normalizeHttpsAiBaseUrl(baseUrl);
   if (/\/chat\/completions$/.test(base)) return base;
   if (/\/v\d+[a-z]*$/i.test(base)) return `${base}/chat/completions`;
   return `${base}/v1/chat/completions`;
@@ -71,7 +72,7 @@ function chatEndpoint(baseUrl: string): string {
  * 裸域名 → 补 /v1/models。
  */
 function modelsEndpoint(baseUrl: string): string {
-  const base = baseUrl.trim().replace(/\/+$/, '');
+  const base = normalizeHttpsAiBaseUrl(baseUrl);
   if (/\/chat\/completions$/.test(base)) return base.replace(/\/chat\/completions$/, '/models');
   if (/\/v\d+[a-z]*$/i.test(base)) return `${base}/models`;
   return `${base}/v1/models`;
@@ -118,6 +119,7 @@ export class ToolSupportError extends AgentError {
 // 仅识别明确拒绝工具参数的信号。普通 400、上下文过长、模型不存在等不能触发重发。
 async function rejectsTools(res: Response): Promise<boolean> {
   if (![400, 422, 501].includes(res.status)) return false;
+  if (res.headers.get('X-Gleam-Tools-Unsupported') === '1') return true;
   const text = await readBoundedText(res);
   if (!text) return false;
   let error;
@@ -307,16 +309,17 @@ async function requestConfiguredChat({ baseUrl, model, apiKey }: { baseUrl: stri
     onSearch?.({ status: searchCount == null ? 'unknown' : searchCount > 0 ? 'searched' : 'not-used', sources: [] });
     return searchCount === 0 ? '本次没有执行搜索，暂时无法核实实时信息。请稍后重试。' : text;
   };
+  const targetEndpoint = qwen4Chat ?? chatEndpoint(baseUrl);
   const ctrl = new AbortController();
   const abortFromCaller = () => ctrl.abort();
   signal?.addEventListener('abort', abortFromCaller, { once: true });
   const timeout = qwen4Chat && (forceSearch || (onDelta && privateContent)) ? 120_000 : REQUEST_TIMEOUT;
   const timer = globalThis.setTimeout(() => ctrl.abort(), timeout);
   try {
-    const res = await (onDelta ? fetchAiStream : fetch)(qwen4Chat ?? chatEndpoint(baseUrl), {
+    const res = await (onDelta ? fetchAiStream : fetch)(targetEndpoint, {
       method: 'POST',
-      // 绑定到用户核对过的服务，避免私密请求经重定向送到其他地址。
-      ...(privateContent && expectedDestination ? {redirect:'error' as const} : {}),
+      // 统一禁止重定向，避免将 API Key 或私密内容经 3xx 转发到非预期主机。
+      redirect: 'error',
       headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${apiKey}` },
       body: JSON.stringify({ model, ...(jsonDecision ? jsonDecisionOptions(model) : {}), ...(qwen4Chat ? { reasoning_effort: 'low' } : chatOptions(baseUrl, model)), ...(forceSearch ? {
         enable_search: true, search_options: { forced_search: true }, include_tool_usage: true,
@@ -330,10 +333,8 @@ async function requestConfiguredChat({ baseUrl, model, apiKey }: { baseUrl: stri
       if (forceSearch) throw new Error(res.status === 401 || res.status === 403 ? '联网搜索配置不可用，请检查 AI 设置' : '本次联网请求失败，请重试');
       // 仅无隐私数据的连接测试使用白名单错误码诊断，不打印、不回显原始响应正文。
       if (connectionTest) throw new ConnectionTestError(await formatConnectionTestHttpError(res));
-      // 记账收件箱保留原诊断行为；生活记录等私密调用绝不读取远端正文。
       if (!privateContent) {
-        const detail = (await res.text().catch(() => '')).slice(0, 200);
-        if (detail) console.warn(`AI 接口 ${res.status} 响应详情：${detail}`);
+        console.warn(`AI 接口返回异常状态码：${res.status}`);
       }
       if (privateContent) {
         throw privateFailure(res.status,'生活 AI 暂时不可用，请稍后重试');
@@ -355,13 +356,19 @@ async function requestConfiguredChat({ baseUrl, model, apiKey }: { baseUrl: stri
           if (buffer.length > 100_000) throw new Error('AI 返回内容过长');
           // 原生 HTTP 桥可能移除末尾换行；EOF 补分帧，不替代 finish_reason / DONE。
           if (chunk.done && buffer.trim()) buffer += '\n\n';
-          let end: number;
-          while ((end = buffer.indexOf('\n\n')) >= 0) {
-            const event = buffer.slice(0, end); buffer = buffer.slice(end + 2);
-            const data = event.split('\n').filter(line => line.startsWith('data:')).map(line => line.slice(5).trimStart()).join('\n');
-            if (!data) continue;
+          const extracted = extractSseEvents(buffer);
+          buffer = extracted.rest;
+          for (const { data } of extracted.events) {
             if (data === '[DONE]') { finished = true; break; }
-            const parsed = JSON.parse(data);
+            let parsed: { error?: unknown; choices?: Array<{ finish_reason?: unknown; delta?: TextPart & { content?: unknown } }>; usage?: { x_tools?: { search?: { count?: number } } }; tool_usage?: { web_search?: { num_requests?: number } } };
+            try {
+              parsed = JSON.parse(data);
+            } catch {
+              throw new AiResponseError(
+                privateContent ? '生活 AI 返回格式异常，请稍后重试' : 'AI 接口返回格式异常，请稍后重试',
+                'format',
+              );
+            }
             if (parsed.error) throw new Error('生活 AI 暂时不可用，请重试');
             if (forceSearch) usage(parsed);
             const part=parsed.choices?.[0];
@@ -477,11 +484,13 @@ export async function listAiModels(preferred: string[] = []): Promise<string[]> 
   const { baseUrl, apiKey } = await getActiveAiConfig();
   if (!baseUrl.trim() || !apiKey?.trim()) throw new Error('请先填写 API 地址与 API Key');
 
+  const endpoint = modelsEndpoint(baseUrl);
   const ctrl = new AbortController();
-  const timer = window.setTimeout(() => ctrl.abort(), REQUEST_TIMEOUT);
+  const timer = globalThis.setTimeout(() => ctrl.abort(), REQUEST_TIMEOUT);
   let ids: string[];
   try {
-    const res = await fetch(modelsEndpoint(baseUrl), {
+    const res = await fetch(endpoint, {
+      redirect: 'error',
       headers: { Authorization: `Bearer ${apiKey}` },
       signal: ctrl.signal,
     });
@@ -498,7 +507,7 @@ export async function listAiModels(preferred: string[] = []): Promise<string[]> 
     if (err instanceof TypeError) throw new Error('网络请求失败，请检查 API 地址；也可手动填写模型名');
     throw err;
   } finally {
-    window.clearTimeout(timer);
+    globalThis.clearTimeout(timer);
   }
 
   const pref = new Map(preferred.map((m, index) => [m.toLowerCase(), index]));

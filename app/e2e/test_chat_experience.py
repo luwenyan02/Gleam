@@ -131,13 +131,13 @@ def run(page, width):
     page.route('https://life-ai.invalid/**', lambda route: held.append(route))
     page.locator('#life-chat-input').fill('虚构问题：帮我安排一个轻松的周末。')
     page.locator('[data-life-chat-send]').click()
-    page.wait_for_function("document.querySelector('#life-chat-status').textContent.includes('正在想')")
+    page.wait_for_function("() => (document.querySelector('#life-chat-status').textContent.includes('正在想'))")
     assert page.locator('[data-chat-voice]').is_disabled()
     assert page.locator('[data-life-chat-photo]').is_disabled()
     screenshot(page, 'chat-waiting', width, '#sp-life-chat')
     page.screenshot(path=str(OUT / f'waiting-{width}.png'), animations='disabled')
     page.locator('[data-life-chat-stop]').click()
-    page.wait_for_function("document.querySelector('#life-chat-status').textContent.includes('已停止')")
+    page.wait_for_function("() => (document.querySelector('#life-chat-status').textContent.includes('已停止'))")
     for route in held:
         try:
             route.abort()

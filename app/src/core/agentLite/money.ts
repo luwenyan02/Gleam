@@ -25,21 +25,43 @@ export interface MoneyCheckResult {
   unverifiedAmounts: string[];
 }
 
-function decimalStringToFen(decimal: string): number | undefined {
+const CNY_UNIT_SHIFT: Record<string, number> = {
+  '分钱': 0,
+  '元': 2,
+  '块': 2,
+  '块钱': 2,
+  '百元': 4,
+  '百块': 4,
+  '百块钱': 4,
+  '千元': 5,
+  '千块': 5,
+  '千块钱': 5,
+  '万元': 6,
+  '万块': 6,
+  '万块钱': 6,
+  '亿元': 10,
+  '亿块': 10,
+  '亿块钱': 10,
+};
+
+function scaledDecimalStringToFen(decimal: string, shift: number): number | undefined {
   const clean = decimal.replace(/,/g, '').trim();
   const neg = clean.startsWith('-');
   const body = neg || clean.startsWith('+') ? clean.slice(1) : clean;
-  if (!/^\d+(?:\.\d{1,2})?$/.test(body)) return undefined;
+  if (!/^\d+(?:\.\d+)?$/.test(body)) return undefined;
   const [whole, dec = ''] = body.split('.');
-  const fen = Number((whole.replace(/^0+(?=\d)/, '') || '0') + dec.padEnd(2, '0'));
+  if (dec.length > shift) return undefined;
+  const digits = (whole.replace(/^0+(?=\d)/, '') || '0') + dec.padEnd(shift, '0');
+  const fen = Number(digits);
   if (!Number.isSafeInteger(fen)) return undefined;
   return neg && fen !== 0 ? -fen : fen;
 }
 
-export function extractCnyAmountsFen(text: string): number[] {
+function extractCnyMentions(text: string): { amounts: number[]; unparsed: string[] } {
   const normalized = moneyText(text).replace(/￥/g, '¥');
   const tokenRe = /([+-]?[ \t]*¥[ \t]*)?([+-]?)(\d+(?:[,.]\d+)*)(?:[ \t]*([百千万亿]?(?:元|块钱?)|分钱|[\p{Script=Han}]{1,3}元))?/gu;
-  const result: number[] = [];
+  const amounts: number[] = [];
+  const unparsed: string[] = [];
   let cursor = 0;
 
   for (const m of normalized.matchAll(tokenRe)) {
@@ -49,18 +71,30 @@ export function extractCnyAmountsFen(text: string): number[] {
     if (index < cursor) continue;
 
     if (symbol || unit) {
+      const unitShift = unit !== undefined ? CNY_UNIT_SHIFT[unit] : 2;
+      const isForeignOnly = !symbol && unitShift === undefined;
+      if (isForeignOnly) {
+        cursor = end;
+        continue;
+      }
       const prev = normalized.slice(cursor, index);
       const valid =
-        /^(?:\d+|\d{1,3}(?:,\d{3})+)(?:\.\d{1,2})?$/.test(raw) &&
-        (!unit || ['元', '块', '块钱'].includes(unit)) &&
+        unitShift !== undefined &&
+        /^(?:\d+|\d{1,3}(?:,\d{3})+)(?:\.\d+)?$/.test(raw) &&
         !(symbol && /[+-]/.test(symbol) && sign) &&
         !/[¥+\-]$/.test(prev) &&
         !/^(?:元|块钱?|分钱)/.test(normalized.slice(end));
       if (valid) {
-        const fen = decimalStringToFen((sign === '-' || symbol?.includes('-') ? '-' : '') + raw);
-        if (fen !== undefined) result.push(fen);
-        cursor = end;
+        const fen = scaledDecimalStringToFen((sign === '-' || symbol?.includes('-') ? '-' : '') + raw, unitShift);
+        if (fen !== undefined) {
+          amounts.push(fen);
+          cursor = end;
+          continue;
+        }
       }
+      const label = full.trim();
+      if (label) unparsed.push(label);
+      cursor = end;
       continue;
     }
 
@@ -68,13 +102,17 @@ export function extractCnyAmountsFen(text: string): number[] {
     const after = end < normalized.length ? normalized[end] : '';
     if (/[a-zA-Z0-9./-]/.test(before) || /[a-zA-Z0-9./%％-]/.test(after)) continue;
     if (/^(?:\d{1,3}(?:,\d{3})+(?:\.\d{1,2})?|\d+\.\d{2})$/.test(raw)) {
-      const fen = decimalStringToFen((sign === '-' ? '-' : '') + raw);
-      if (fen !== undefined) result.push(fen);
+      const fen = scaledDecimalStringToFen((sign === '-' ? '-' : '') + raw, 2);
+      if (fen !== undefined) amounts.push(fen);
       cursor = end;
     }
   }
 
-  return result;
+  return { amounts, unparsed };
+}
+
+export function extractCnyAmountsFen(text: string): number[] {
+  return extractCnyMentions(text).amounts;
 }
 
 function addFenValues(value: unknown, allowed: Set<number>): void {
@@ -95,7 +133,23 @@ function addFenValues(value: unknown, allowed: Set<number>): void {
 
 export function applyMoneyCheck(input: MoneyCheckInput): MoneyCheckResult {
   const allowed = new Set<number>();
-  for (const obs of input.observations) addFenValues(obs.value, allowed);
+  const allowedUnparsed = new Set<string>();
+  for (const obs of input.observations) {
+    addFenValues(obs.value, allowed);
+    if (
+      obs.tool === 'web_search' &&
+      isObject(obs.value) &&
+      obs.value.stale !== true &&
+      typeof obs.value.content === 'string'
+    ) {
+      const webMentions = extractCnyMentions(obs.value.content);
+      for (const fen of webMentions.amounts) {
+        allowed.add(fen);
+        allowed.add(Math.abs(fen));
+      }
+      for (const raw of webMentions.unparsed) allowedUnparsed.add(raw);
+    }
+  }
   for (const trial of input.trials) {
     allowed.add(trial.totalFen);
     allowed.add(trial.originalTotalFen);
@@ -105,12 +159,15 @@ export function applyMoneyCheck(input: MoneyCheckInput): MoneyCheckResult {
       allowed.add(Math.abs(item.amountFen));
     }
   }
-  for (const fen of extractCnyAmountsFen(input.userQuestion)) {
+  const questionMentions = extractCnyMentions(input.userQuestion);
+  for (const fen of questionMentions.amounts) {
     allowed.add(fen);
     allowed.add(Math.abs(fen));
   }
+  for (const raw of questionMentions.unparsed) allowedUnparsed.add(raw);
 
-  const replyAmounts = extractCnyAmountsFen(input.reply);
+  const replyMentions = extractCnyMentions(input.reply);
+  const replyAmounts = replyMentions.amounts;
   const unverifiedSeen = new Set<string>();
   const unverifiedAmounts: string[] = [];
   for (const fen of replyAmounts) {
@@ -122,6 +179,12 @@ export function applyMoneyCheck(input: MoneyCheckInput): MoneyCheckResult {
       }
     }
   }
+  for (const rawLabel of replyMentions.unparsed) {
+    if (!allowedUnparsed.has(rawLabel) && !unverifiedSeen.has(rawLabel)) {
+      unverifiedSeen.add(rawLabel);
+      unverifiedAmounts.push(rawLabel);
+    }
+  }
 
   const appendices: string[] = [];
   for (const trial of input.trials) {
@@ -131,6 +194,10 @@ export function applyMoneyCheck(input: MoneyCheckInput): MoneyCheckResult {
           `当前试算已调整，最新合计为 ${formatFen(trial.totalFen)} 元（原合计 ${formatFen(trial.originalTotalFen)} 元），请以下方试算卡片为准。`,
         );
       }
+    } else if (trial.excluded.length > 0) {
+      appendices.push(
+        `本次仅查看试算状态，已维持此前排除的 ${trial.excluded.length} 笔流水，当前试算合计为 ${formatFen(trial.totalFen)} 元（原合计 ${formatFen(trial.originalTotalFen)} 元）。`,
+      );
     } else {
       appendices.push(
         `本次仅查看试算状态，未排除任何流水，当前仍为原始合计 ${formatFen(trial.originalTotalFen)} 元。`,

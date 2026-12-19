@@ -129,7 +129,7 @@ def run(page, width, theme, scale):
     page.screenshot(path=str(OUT / f'interrupted-{width}-{theme}-{scale}.png'), animations='disabled')
     # 重试不重复插入用户消息；重进后“停止”仍控制原请求。
     page.locator('[data-life-chat-retry]').click()
-    page.wait_for_function('window.__chatRequests.length === 1')
+    page.wait_for_function('() => (window.__chatRequests.length === 1)')
     expect(page.locator('#dialog-scrim.show')).to_have_count(0)
     delta(page, '重试时收到的片段。')
     leave(page)
@@ -141,7 +141,7 @@ def run(page, width, theme, scale):
     assert page.evaluate('window.__chatRequests.at(-1).signal.aborted')
     page.locator('[data-life-chat-retry]').click()
     # 重进和重试沿用已启用设置，不再弹出逐轮内容确认。
-    page.wait_for_function('window.__chatRequests.length === 2')
+    page.wait_for_function('() => (window.__chatRequests.length === 2)')
     delta(page, '重试后的完整安排。')
     finish(page)
     expect(page.locator('[data-life-chat-stop]')).to_be_hidden()
@@ -150,7 +150,7 @@ def run(page, width, theme, scale):
     expect(page.locator('.chat-incomplete')).to_have_count(0)
     # 重新回答期间退出，原答案保留，成功后仅替换这一轮。
     page.locator('[data-chat-regenerate]').click()
-    page.wait_for_function('window.__chatRequests.length === 3')
+    page.wait_for_function('() => (window.__chatRequests.length === 3)')
     delta(page, '重新回答的完整安排。')
     leave(page)
     enter(page)

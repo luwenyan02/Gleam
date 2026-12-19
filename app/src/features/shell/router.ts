@@ -36,6 +36,7 @@ export type PageId = (typeof PAGE_IDS)[number];
 const pages = new Map<string, PageDef>();
 const rendered = new Set<string>();
 const subpages = new Map<string, SubpageDef>();
+const lazySubpages = new Map<string, { load: () => Promise<void>; loading?: Promise<void> }>();
 const subStack: HTMLElement[] = [];
 const HISTORY_DEPTH_KEY = 'gleamSubDepth';
 const SYSTEM_BACK_EVENT = 'gleam:system-back';
@@ -46,8 +47,17 @@ let appEl: HTMLElement | undefined;
 let activePage: PageId = 'page-home';
 let historyReady = false;
 let systemBackReady = false;
+let pendingSubpageToken = 0;
+let pendingSubpageId: string | null = null;
 const subpageOpeners = new WeakMap<HTMLElement, HTMLElement | null>();
 const cancelHistoryWrites = new WeakMap<HTMLElement, () => void>();
+
+function cancelPendingSubpage(): boolean {
+  if (!pendingSubpageId) return false;
+  pendingSubpageToken += 1;
+  pendingSubpageId = null;
+  return true;
+}
 
 function syncNavigationState(): void {
   if (!viewport || !appEl) return;
@@ -78,6 +88,7 @@ export function initRouter(app: HTMLElement, vp: HTMLElement): void {
     window.addEventListener('popstate', (event) => {
       const state = event.state as Record<string, unknown> | null;
       if (handleLayerHistory(state)) return;
+      cancelPendingSubpage();
       const requested = Number(state?.[HISTORY_DEPTH_KEY] ?? 0);
       const targetDepth = Number.isInteger(requested) && requested >= 0 ? requested : 0;
       while (subStack.length > targetDepth) closeTopSubpage();
@@ -106,6 +117,7 @@ function handleSystemBack(): void {
     return;
   }
   if (dismissEntrySwipe()) return;
+  if (cancelPendingSubpage()) return;
   if (subStack.length > 0) {
     closeSubpage();
     return;
@@ -137,6 +149,29 @@ export function registerPage(id: PageId, def: PageDef): void {
  */
 export function registerSubpage(id: string, def: SubpageDef): void {
   subpages.set(id, def);
+  lazySubpages.delete(id);
+}
+
+/** 按需懒加载一级页：首次切换到该页时再加载模块并触发真实 registerPage。 */
+export function registerLazyPage(id: PageId, load: () => Promise<void>): void {
+  let loading: Promise<void> | undefined;
+  registerPage(id, {
+    async render() {
+      try {
+        loading ??= load();
+        await loading;
+      } catch (err) {
+        loading = undefined;
+        throw err;
+      }
+    },
+  });
+}
+
+/** 按需懒加载子页：首次打开时加载模块，就绪后一次性挂载真实子页，避免空白闪烁与竞态。 */
+export function registerLazySubpage(id: string, _title: string, load: () => Promise<void>): void {
+  subpages.delete(id);
+  lazySubpages.set(id, { load });
 }
 
 /** 当前激活的一级页 id */
@@ -149,6 +184,7 @@ export function currentPage(): PageId {
  */
 export function switchPage(id: PageId): void {
   if (!viewport) return;
+  cancelPendingSubpage();
   activePage = id;
   for (const pageEl of viewport.querySelectorAll<HTMLElement>('.page')) {
     pageEl.classList.toggle('is-active', pageEl.id === id);
@@ -164,13 +200,8 @@ export function switchPage(id: PageId): void {
   emit('route-changed', { pageId: id });
 }
 
-/**
- * 打开子页（右滑入场）。未注册的 id 会抛错。
- */
-export function openSubpage(id: string): void {
+function mountSubpage(id: string, def: SubpageDef, opener: HTMLElement | null): void {
   if (!appEl) return;
-  const def = subpages.get(id);
-  if (!def) throw new Error(`子页未注册：${id}`);
   const sp = document.createElement('section');
   sp.className = 'subpage';
   sp.id = id;
@@ -181,7 +212,7 @@ export function openSubpage(id: string): void {
     </header>
     <div class="sub-body"></div>`;
   sp.querySelector('[data-act="back"]')!.addEventListener('click', closeSubpage);
-  subpageOpeners.set(sp, document.activeElement instanceof HTMLElement ? document.activeElement : null);
+  subpageOpeners.set(sp, opener);
   appEl.appendChild(sp);
   subStack.push(sp);
   syncNavigationState();
@@ -192,8 +223,42 @@ export function openSubpage(id: string): void {
   def.onShow?.();
 }
 
+/**
+ * 打开子页（右滑入场）。未注册的 id 会抛错。
+ */
+export function openSubpage(id: string): void {
+  if (!appEl) return;
+  const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+  const def = subpages.get(id);
+  if (def) {
+    cancelPendingSubpage();
+    mountSubpage(id, def, opener);
+    return;
+  }
+  const lazy = lazySubpages.get(id);
+  if (!lazy) throw new Error(`子页未注册：${id}`);
+  if (pendingSubpageId === id) return;
+  const token = ++pendingSubpageToken;
+  pendingSubpageId = id;
+  lazy.loading ??= lazy.load().catch((err) => {
+    lazy.loading = undefined;
+    throw err;
+  });
+  void lazy.loading.then(() => {
+    if (pendingSubpageToken !== token) return;
+    pendingSubpageId = null;
+    const real = subpages.get(id);
+    if (!real) return;
+    mountSubpage(id, real, opener);
+  }, (err) => {
+    if (pendingSubpageToken === token) pendingSubpageId = null;
+    console.error('[router] 加载子页失败:', id, err);
+  });
+}
+
 /** 关闭最上层子页（右滑出场后销毁） */
 export function closeSubpage(): void {
+  if (cancelPendingSubpage()) return;
   if (!subStack.length) return;
   const depth = Number((window.history.state as Record<string, unknown> | null)?.[HISTORY_DEPTH_KEY] ?? 0);
   if (depth >= subStack.length) {

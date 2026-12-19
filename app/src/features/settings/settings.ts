@@ -134,29 +134,40 @@ function openPinSheet(mode: 'set' | 'change' | 'off'): void {
           <p class="settings-status" style="margin-bottom:8px">忘记 PIN 将无法解锁。</p>
           <button class="btn primary" data-act="ok">${mode === 'off' ? '确认关闭' : '保存'}</button>
         </div>`;
+      let saving = false;
       el.addEventListener('click', (e) => {
         const act = (e.target as HTMLElement).closest<HTMLElement>('[data-act]')?.dataset.act;
         if (act === 'close') closeSheet();
-        else if (act === 'ok') {
+        else if (act === 'ok' && !saving) {
+          saving = true;
+          const okBtn = el.querySelector<HTMLButtonElement>('[data-act="ok"]');
+          if (okBtn) okBtn.disabled = true;
           void (async () => {
-            if (mode !== 'set') {
-              const old = el.querySelector<HTMLInputElement>('#pin-old')!.value;
-              if (!(await verifyPin(old))) { showToast('当前 PIN 码不正确'); return; }
+            try {
+              if (mode !== 'set') {
+                const old = el.querySelector<HTMLInputElement>('#pin-old')!.value;
+                if (!(await verifyPin(old))) { showToast('当前 PIN 码不正确'); return; }
+              }
+              if (mode === 'off') {
+                await clearPin();
+                closeSheet();
+                showToast('应用锁已关闭');
+              } else {
+                const p1 = el.querySelector<HTMLInputElement>('#pin-1')!.value;
+                const p2 = el.querySelector<HTMLInputElement>('#pin-2')!.value;
+                if (!/^\d{4,12}$/.test(p1)) { showToast('PIN 码须为 4-12 位数字'); return; }
+                if (p1 !== p2) { showToast('两次输入不一致'); return; }
+                await setPin(p1);
+                closeSheet();
+                showToast(mode === 'set' ? '应用锁已开启' : 'PIN 码已修改');
+              }
+              void refresh();
+            } catch (err) {
+              showToast(err instanceof Error ? err.message : String(err));
+            } finally {
+              saving = false;
+              if (okBtn) okBtn.disabled = false;
             }
-            if (mode === 'off') {
-              await clearPin();
-              closeSheet();
-              showToast('应用锁已关闭');
-            } else {
-              const p1 = el.querySelector<HTMLInputElement>('#pin-1')!.value;
-              const p2 = el.querySelector<HTMLInputElement>('#pin-2')!.value;
-              if (!/^\d{4,12}$/.test(p1)) { showToast('PIN 码须为 4-12 位数字'); return; }
-              if (p1 !== p2) { showToast('两次输入不一致'); return; }
-              await setPin(p1);
-              closeSheet();
-              showToast(mode === 'set' ? '应用锁已开启' : 'PIN 码已修改');
-            }
-            void refresh();
           })();
         }
       }, { signal: sheetSignal() });

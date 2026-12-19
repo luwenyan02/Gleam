@@ -117,6 +117,8 @@ async function renderDetail(body: HTMLElement): Promise<void> {
   const sumEl = body.querySelector<HTMLElement>('#dt-sum')!;
   const moreEl = body.querySelector<HTMLElement>('#dt-more')!;
 
+  let renderedCount = 0;
+
   async function load(): Promise<void> {
     const filter: EntryFilter = {};
     if (catSel === 'income') filter.type = 'income';
@@ -126,13 +128,23 @@ async function renderDetail(body: HTMLElement): Promise<void> {
     }
     if (acctSel != null) filter.accountIds = [acctSel];
     filtered = await listEntries(filter);
+    const filteredIds = new Set(filtered.map((entry) => entry.id));
     for (const id of [...selected]) {
-      if (!filtered.some((entry) => entry.id === id)) selected.delete(id);
+      if (!filteredIds.has(id)) selected.delete(id);
     }
     renderList();
   }
 
-  function renderList(): void {
+  function renderList(append = false): void {
+    const nextEnd = Math.min(shown, filtered.length);
+    if (append && renderedCount > 0 && renderedCount < nextEnd) {
+      const added = filtered.slice(renderedCount, nextEnd);
+      if (added.length) listEl.insertAdjacentHTML('beforeend', added.map((entry) => rowHtml(entry)).join(''));
+      renderedCount = nextEnd;
+      moreEl.textContent = filtered.length > renderedCount ? '下拉加载更多…' : (filtered.length ? '已展示全部' : '');
+      updateBatchBar();
+      return;
+    }
     let expense = 0;
     let income = 0;
     for (const entry of filtered) {
@@ -140,11 +152,12 @@ async function renderDetail(body: HTMLElement): Promise<void> {
       else if (entry.type === 'income') income += entry.amount;
     }
     sumEl.textContent = `筛选结果：${filtered.length} 笔 · 支出 ${formatFenCny(expense)} · 收入 ${formatFenCny(income)}`;
-    const slice = filtered.slice(0, shown);
+    const slice = filtered.slice(0, nextEnd);
     listEl.innerHTML = slice.length
       ? slice.map((entry) => rowHtml(entry)).join('')
       : '<p class="tiny" style="padding:16px;text-align:center">没有符合筛选条件的账单</p>';
-    moreEl.textContent = filtered.length > shown ? '下拉加载更多…' : (filtered.length ? '已展示全部' : '');
+    renderedCount = slice.length;
+    moreEl.textContent = filtered.length > renderedCount ? '下拉加载更多…' : (filtered.length ? '已展示全部' : '');
     updateBatchBar();
   }
 
@@ -279,7 +292,7 @@ async function renderDetail(body: HTMLElement): Promise<void> {
     if (shown >= filtered.length) return;
     if (body.scrollTop + body.clientHeight >= body.scrollHeight - 200) {
       shown += CHUNK;
-      renderList();
+      renderList(true);
     }
   });
 

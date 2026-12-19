@@ -5,7 +5,7 @@
  * 具体实现见 providers/webdav.ts 与 providers/s3.ts。
  */
 import { getSetting } from '../../core/repo/settingsRepo';
-import { secretStore } from '../../core/secretStore';
+import { readS3Secrets, readWebdavPassword } from './cloudSecrets';
 
 /** 云端备份文件元信息 */
 export interface CloudFile {
@@ -63,7 +63,7 @@ export const CLOUD_TIMEOUT_MS = 30000;
  */
 export async function guardCloud<T>(fn: (signal: AbortSignal) => Promise<T>): Promise<T> {
   const ctrl = new AbortController();
-  const timer = window.setTimeout(() => ctrl.abort(), CLOUD_TIMEOUT_MS);
+  const timer = globalThis.setTimeout(() => ctrl.abort(), CLOUD_TIMEOUT_MS);
   try {
     return await fn(ctrl.signal);
   } catch (err) {
@@ -76,7 +76,7 @@ export async function guardCloud<T>(fn: (signal: AbortSignal) => Promise<T>): Pr
     }
     throw new CloudError('server', '云端操作失败，请稍后重试');
   } finally {
-    window.clearTimeout(timer);
+    globalThis.clearTimeout(timer);
   }
 }
 
@@ -101,20 +101,16 @@ export function ensureOk(res: Response, action: string): void {
 export async function buildCurrentProvider(): Promise<BackupProvider | undefined> {
   const kind = await getSetting('cloud.provider');
   if (kind === 'webdav') {
-    const [saved, password] = await Promise.all([
-      getSetting('cloud.webdav'), secretStore.get('cloud.webdav.password'),
-    ]);
+    const saved = await getSetting('cloud.webdav');
+    const password = await readWebdavPassword(saved);
     const cfg = { ...saved, password: password ?? '' };
-    if (!cfg.server || !cfg.username) return undefined;
+    if (!cfg.server || !cfg.username || !cfg.password) return undefined;
     const { createWebdavProvider } = await import('./providers/webdav');
     return createWebdavProvider(cfg);
   }
   if (kind === 's3') {
-    const [saved, accessKey, secretKey] = await Promise.all([
-      getSetting('cloud.s3'),
-      secretStore.get('cloud.s3.accessKey'),
-      secretStore.get('cloud.s3.secretKey'),
-    ]);
+    const saved = await getSetting('cloud.s3');
+    const { accessKey, secretKey } = await readS3Secrets(saved);
     const cfg = { ...saved, accessKey: accessKey ?? '', secretKey: secretKey ?? '' };
     if (!cfg.bucket || !cfg.accessKey || !cfg.secretKey) return undefined;
     const { createS3Provider } = await import('./providers/s3');

@@ -46,7 +46,7 @@ def main() -> int:
 
             page.click('.tab[data-page="page-report"]')
             page.wait_for_selector('#report-dim')
-            page.wait_for_function("document.querySelector('#r-spend')?.textContent?.includes('12.00')")
+            page.wait_for_function("() => (document.querySelector('#r-spend')?.textContent?.includes('12.00'))")
             assert page.locator('#r-seg [data-p]').count() == 4
             assert page.locator('#report-dim [data-dimension]').count() == 6
             assert '30.00' in page.inner_text('#r-income')

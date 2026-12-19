@@ -35,11 +35,26 @@ export function setNativeTools(destination:ToolDestination, enabled:boolean):voi
   toolModes.set(toolKey(destination),enabled);
 }
 
+/** 校验并规范化 AI 接口基础地址：仅允许 HTTPS，禁止凭据、查询参数与锚点。 */
+export function normalizeHttpsAiBaseUrl(baseUrl: string): string {
+  const trimmed = baseUrl.trim();
+  let url: URL;
+  try {
+    url = new URL(trimmed);
+  } catch {
+    throw new Error('API 地址格式无效，仅支持 HTTPS');
+  }
+  if (url.protocol !== 'https:' || url.username || url.password || /[?#]/.test(trimmed)) {
+    throw new Error('API 地址仅支持 HTTPS，且不能包含用户名、密码或参数');
+  }
+  return trimmed.replace(/\/+$/, '');
+}
+
 /** 直连工具协议与 Responses 搜索能力分别核验。只向当前设置中的 HTTPS 目的地发送。 */
 export function toolProbeEndpoint(baseUrl:string):string|undefined {
   try {
-    const url=new URL(baseUrl.trim());
-    if(url.protocol!=='https:'||url.username||url.password||/[?#]/.test(baseUrl))return;
+    const normalized = normalizeHttpsAiBaseUrl(baseUrl);
+    const url=new URL(normalized);
     const path=url.pathname.replace(/\/+$/,'');
     if(path.endsWith('/chat/completions'))return url.origin+path;
     if(path.endsWith('/responses'))return url.origin+path.slice(0,-10)+'/chat/completions';

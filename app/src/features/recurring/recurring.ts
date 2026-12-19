@@ -198,6 +198,18 @@ async function checkInitialBackfill(ruleId: number): Promise<void> {
 
 /* ── 新建 / 编辑规则抽屉 ── */
 
+export function recurringFormLabelsHtml(opts: {
+  type: CategoryKind;
+  transferLabel: string;
+  categoryLabel: string;
+  accountLabel: string;
+}): string {
+  return `
+          <div class="field"><span>周期转账到</span><button class="pick-btn rc-control" id="rc-transfer" aria-label="周期转账目标账户">${esc(opts.transferLabel)}</button></div>
+          <div class="field"><span>分类</span><button class="pick-btn rc-control" id="rc-cat" aria-label="${opts.type === 'income' ? '收入' : '支出'}分类">${esc(opts.categoryLabel)}</button></div>
+          <div class="field"><span>入账账户</span><button class="pick-btn rc-control" id="rc-acct" aria-label="入账账户">${esc(opts.accountLabel)}</button></div>`;
+}
+
 async function openRuleForm(rule?: RecurringRule): Promise<void> {
   const [accounts, tree, incomeCategories] = await Promise.all([
     listAccounts(false), listExpenseTree(), listCategories('income'),
@@ -291,9 +303,12 @@ async function openRuleForm(rule?: RecurringRule): Promise<void> {
           <div class="field"><span>每几${freq === 'weekly' ? '周' : freq === 'monthly' ? '月' : freq === 'yearly' ? '年' : '天'}</span><input class="note num rc-control" id="rc-interval" inputmode="numeric" style="max-width:90px;text-align:right" value="${interval}"></div>
           <div class="field"><span>开始日期</span><button class="pick-btn rc-control" id="rc-start" aria-label="生效开始日期">${startDate ? dateLabel(startDate) : '立即生效'}</button></div>
           <div class="field"><span>结束日期</span><button class="pick-btn rc-control" id="rc-end" aria-label="生效结束日期">${endDate ? dateLabel(endDate) : '长期有效'}</button></div>
-          <div class="field"><span>周期转账到</span><button class="pick-btn rc-control" id="rc-transfer" aria-label="周期转账目标账户">${transferToAccountId ? acctBtnLabel(transferToAccountId) : '不转账'}</button></div>
-          <div class="field"><span>分类</span><button class="pick-btn rc-control" id="rc-cat" aria-label="${type === 'income' ? '收入' : '支出'}分类">${catBtnLabel(selectedCatId)}</button></div>
-          <div class="field"><span>入账账户</span><button class="pick-btn rc-control" id="rc-acct" aria-label="入账账户">${acctBtnLabel(selectedAcctId)}</button></div>
+          ${recurringFormLabelsHtml({
+            type,
+            transferLabel: transferToAccountId ? acctBtnLabel(transferToAccountId) : '不转账',
+            categoryLabel: catBtnLabel(selectedCatId),
+            accountLabel: acctBtnLabel(selectedAcctId),
+          })}
           <button class="btn primary" data-act="save" style="margin-top:14px">${rule ? '保存修改' : '创建周期账'}</button>
           ${rule ? '<button class="btn ghost" data-act="del" style="margin-top:10px;color:var(--over)">删除此周期账</button>' : ''}
         </div>`;
@@ -506,20 +521,26 @@ async function openPendingSheet(): Promise<void> {
     onClose: () => sheetAbort?.abort(),
     render(el) {
       let booking = false;
+      let snapshot = pendingQueue.slice();
+      const rowKey = (ruleId: number, dueAt: number) => `${ruleId}:${dueAt}`;
       const draw = (): void => {
+        snapshot = pendingQueue.slice();
         el.innerHTML = `
           <div class="sheet-head">
-            <p class="sheet-title">待确认入账（${pendingQueue.length} 笔）</p>
+            <p class="sheet-title">待确认入账（${snapshot.length} 笔）</p>
             <button class="icon-btn" data-act="close" aria-label="关闭">${iconHtml('ic-close')}</button>
           </div>
           <div class="sheet-scroll">
             <p class="tiny" style="padding:0 0 6px">核对后入账，也可稍后处理。</p>
-            ${pendingQueue.map((p, i) => `
+            ${snapshot.map((p, i) => {
+              const key = rowKey(p.ruleId, p.dueAt);
+              return `
               <div class="field">
                 <span>${esc(p.name)}<i class="rc-due">${p.transferToAccountId != null ? '转账' : p.type === 'income' ? '收入' : '支出'} · ${mdText(p.dueAt)} 到期 · ${esc(acctName.get(p.accountId) ?? '账户已删除')}${p.transferToAccountId != null ? ` → ${esc(acctName.get(p.transferToAccountId) ?? '账户已删除')}` : ''}</i></span>
-                <input class="note num" data-amt="${i}" inputmode="decimal" style="max-width:110px;margin-bottom:0;text-align:right" value="${yuanValue(p.amount)}" aria-label="${esc(p.name)}入账金额（元）">
-                <button class="chip" data-book="${i}">入账</button>
-              </div>`).join('')}
+                <input class="note num" data-amt="${i}" data-amt-key="${key}" inputmode="decimal" style="max-width:110px;margin-bottom:0;text-align:right" value="${yuanValue(p.amount)}" aria-label="${esc(p.name)}入账金额（元）">
+                <button class="chip" data-book="${i}" data-pending-key="${key}">入账</button>
+              </div>`;
+            }).join('')}
             <button class="btn primary" data-act="book-all" style="margin-top:14px">全部按上方金额入账</button>
           </div>`;
       };
@@ -542,11 +563,14 @@ async function openPendingSheet(): Promise<void> {
         }
       };
 
-      /** 按队列下标入账一笔；金额取输入框当前值 */
-      async function book(i: number): Promise<boolean> {
-        const p = pendingQueue[i];
+      /** 按稳定的 (ruleId, dueAt) 入账一笔，避免后台刷新导致数组下标错位 */
+      async function bookByKey(key: string): Promise<boolean> {
+        const p = snapshot.find((item) => rowKey(item.ruleId, item.dueAt) === key);
+        if (!p) return false;
+        const input = el.querySelector<HTMLInputElement>(`[data-amt-key="${key}"]`);
+        if (!input) return false;
         try {
-          const amount = parseYuanToFen(el.querySelector<HTMLInputElement>(`[data-amt="${i}"]`)!.value.trim());
+          const amount = parseYuanToFen(input.value.trim());
           if (amount <= 0) throw new Error(`「${p.name}」金额需大于 0`);
           const result = await confirmPendingOccurrence(p.ruleId, p.dueAt, amount);
           pendingQueue.splice(0, pendingQueue.length, ...result.pending);
@@ -570,9 +594,10 @@ async function openPendingSheet(): Promise<void> {
       el.addEventListener('click', (e) => {
         const target = e.target as HTMLElement;
         const bookBtn = target.closest<HTMLElement>('[data-book]');
-        if (bookBtn) {
+        if (bookBtn?.dataset.pendingKey) {
+          const key = bookBtn.dataset.pendingKey;
           void runBooking(async () => {
-            const ok = await book(Number(bookBtn.dataset.book));
+            const ok = await bookByKey(key);
             if (ok) finishIfEmpty();
           });
           return;
@@ -581,8 +606,8 @@ async function openPendingSheet(): Promise<void> {
         if (act === 'close') closeSheet();
         else if (act === 'book-all') {
           void runBooking(async () => {
-            // 倒序入账，避免 splice 造成下标位移
-            for (let i = pendingQueue.length - 1; i >= 0; i--) await book(i);
+            const keys = snapshot.map((item) => rowKey(item.ruleId, item.dueAt));
+            for (const key of keys) await bookByKey(key);
             finishIfEmpty();
           });
         }

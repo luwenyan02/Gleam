@@ -57,7 +57,7 @@ def live_feedback(browser,profile):
         page.locator('[data-chat-voice]').click();page.locator('[data-voice-start]:enabled').click()
         expect(page.locator('[data-voice-status]')).to_have_text(LIVE_MESSAGE)
         expect(page.locator('[data-voice-start]')).to_be_enabled();assert starts(page,True)==1
-        page.wait_for_function('window.__liveListeners.size===0')
+        page.wait_for_function('() => (window.__liveListeners.size===0)')
         page.wait_for_timeout(120);assert starts(page,True)==1
         # 只有用户主动再点开始才重试；短转写不会触发额外排版请求。
         page.evaluate('window.__routeStartFailure=false');page.locator('[data-voice-start]').click()
@@ -68,7 +68,7 @@ def live_feedback(browser,profile):
         page.evaluate('message=>window.__liveEvent({state:"ended",reason:"LIVE_AUDIO_ROUTE",message})',LIVE_MESSAGE)
         expect(page.locator('[data-voice-status]')).to_have_text(LIVE_MESSAGE)
         expect(page.locator('.chat-voice-overlay')).to_have_attribute('data-voice-state','ended')
-        expect(page.locator('[data-voice-start]')).to_be_enabled();page.wait_for_function('window.__liveListeners.size===0')
+        expect(page.locator('[data-voice-start]')).to_be_enabled();page.wait_for_function('() => (window.__liveListeners.size===0)')
         assert any(call['method']=='end' for call in page.evaluate('window.__liveCalls'))
         page.evaluate('window.__lateLiveCallbacks.forEach(cb=>cb({sessionId:window.__oldLiveSession,state:"listening",messages:[{role:"assistant",content:"不应出现的迟到转写"}]}))')
         expect(page.locator('[data-voice-status]')).to_have_text(LIVE_MESSAGE)
@@ -114,7 +114,7 @@ def short_feedback(browser,profile):
         expect(page.locator('[data-hv-editor]')).to_be_visible();page.mouse.up()
         expect(page.locator('.hold-voice-mask')).to_have_attribute('data-state','idle')
         expect(page.locator('[data-hv-message]')).to_have_text(SHORT_MESSAGE)
-        expect(page.locator('[data-hv-text]')).to_have_value(partial);page.wait_for_function('window.__voiceListeners.size===0')
+        expect(page.locator('[data-hv-text]')).to_have_value(partial);page.wait_for_function('() => (window.__voiceListeners.size===0)')
         page.evaluate('window.__lateShortCallbacks.forEach(cb=>cb({sessionId:window.__oldShortSession,state:"listening",text:"不应采用的迟到短语音"}))')
         expect(page.locator('[data-hv-text]')).to_have_value(partial);expect(page.locator('.hold-voice-mask')).to_have_attribute('data-state','idle');assert starts(page)==2
         capture(page,'short-route-editor',profile,'.hold-voice-stage')

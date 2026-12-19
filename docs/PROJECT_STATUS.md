@@ -1,5 +1,25 @@
 # 拾光项目状态与交接
 
+## v2.1.0 稳定性、性能与平台安全加固（2026-12-19）
+
+基于 `preview/orbstack`（`5200716`，v2.0.1 热修预览）建立工作分支 `feat/v2.1-stability-perf` 完成 v2.0.0 全量审查第二批、第三批治理及两项预览实测跟进，应用版本升级为 `2.1.0 / 20100`。用户已完成预览验收并明确授权合入 `main` 与正式发版；云环境执行 PR 全量 CI、`main` 合并、最终 `main` 完整 CI 与 GitHub Release 草稿准备，最终原 F979 证书签名、APK 校验及发布为 `latest` 须在持有签名材料的用户本机完成（云环境不保存签名材料，不发布无签名或无附件的 `latest` Release）。
+
+- **备份与云同步稳健性**：`.skbak` 解包增加流式解压上限（`manifest` 1 MiB、`data.json` 128 MiB、单附件 16 MiB、总解压 256 MiB），打包时对 JPG/PNG/WebP 采用 `STORE` 原样存储并串行计算校验；S3 客户端补齐 `ListObjectsV2` 分页与禁止自动跟随重定向；QQ 邮箱备份修复 10 MB 超限后表单锁死，并仅对明确的投递前认证失败清理待定状态以允许修正授权码重试（结果不确定时仍禁止自动重发）。
+- **导入导出与账务口径**：导入增加 50 MB 上限，修复百万级金额与小数舍入精度、外币转账、多行 CSV 引号解析及退款回导负金额查重，并改为按时间窗单次索引拉取预检；导出对账单增加 CSV/Excel 公式中和转义。修复总预算已用口径与 DST 周界、周期账汇总口径与不可变 `ruleId:dueAt` 入账键、月度预算保存/上月复制事务化及仓库清理边界。
+- **智能体、性能与交互竞态**：为默认精简智能体 `agent-lite` 补齐独立 `web_search` 联网检索工具（支持白名单内百炼模型、未禁用联网且未限定纯本机范围时挂载，公开实时问题无需本机隐私授权弹窗直接执行，仅发公开检索词并拦截记忆/日记/账单/安排原文外泄，放行检索返回价格核验且不生成多余综合任务卡；同时收紧系统提示词防止对公开问题擅自翻查本机记录）；精简 `agent-lite` 读取授权弹框（`reviewTask` 新增 `.task-review-compact` 紧凑态，消除模型名重复与空核对折叠区，精简至标题、单行目标模型与单句撤回提示）；修复 `agent-lite` 金额/试算核验与单条记忆复核边界，加固 SSE 脱敏与共享解析抽取并补齐语音/扩展监听清理；2 万级流水索引化与增量渲染、批量选择由 `O(N²)` 降至 `O(N)`，修复异步抽屉与弹窗关闭竞态。
+- **按需拆包与平台安全**：按需拆分备份/导入、生活 AI、周期账/预算/设置等子页 chunk，主包 JS 由 `1,630.63 kB`（gzip `569.86 kB`）降至 `739.57 kB`（gzip `251.44 kB`，约 `-54.6%`），主 CSS 由 `227.27 kB` 降至 `131.79 kB`（并归位应用锁、使用手册、AI 配置与模板/分类跨 chunk 样式，将懒加载子页延迟至模块就绪后一次性挂载消除空白闪烁与竞态）；静态保留约 9 kB 的 `lifeLists` 并在进入「拾光」页时后台预热 `lifeChat`，确保离线与弱网下心愿/待办与本机查账即点即开；补充 `vite:preloadError` 循环保护重载并保留离线使用手册图片预缓存。`index.html` 启用严格 CSP（`script-src 'self'`，`connect-src` 保留本地内存 `data: blob:` 以支持分享截图与附件读取）并外置 `public/theme-init.js`；Android 清单增加 `android:usesCleartextTraffic="false"`、移除 `SCHEDULE_EXACT_ALARM` 并收紧 `file_paths.xml` 至最小 4 条业务路径（R8 `minifyEnabled` 因缺乏真机混淆验证暂保持 `false`）。
+- **验证与未验边界**：本地通过 `npm audit --audit-level=high`、敏感信息检查（1,074 个文件）与仓库脚本测试（`test-preview-sync.py` 26 项、`test-cloud-env.py` 7 项、`test-history-secrets.py` 18 项）、全量单元测试（230 个文件 / 3,219 项）、3 时区离线 AI 评测（各 244 项）、`agent-lite` 离线评测（40/40）、生产构建、Android `cap sync` + `:app:testDebugUnitTest` + 无签名 `assembleRelease`（含合并清单核验），以及重点 Playwright 浏览器回归与 4 视口（360 / 390 深色 / 430 / 1280px）严格 CSP、授权弹框与全懒加载路由巡检；主分支全量验证以对应 PR 及 `main` 的完整 `CI` 结果为准。真实百炼/云盘/邮箱联调、原 F979 证书签名、Android 真机安装升级/换机与 R8 代码压缩待用户受控环境与真机验收。
+
+## v2.0.1 安全、账务与交互热修预览（2026-12-19）
+
+基于 `preview/orbstack`（`62fe2cb`，与 v2.0.0 基线同源）建立热修分支 `fix/v2.0.1-hotfix` 并推送至 `preview/orbstack`，应用版本升级为 `2.0.1 / 20001`；尚未合并 `main` 或发布正式 Release。
+
+- **安全与备份加固**：修复周期账表单与 AI 收件箱存储型 XSS，并在 `.skbak` 恢复时严格校验 `ai.pendingItems`；外部恢复剥离遗留明文密钥、将云端连接配置重置为安全默认值（保持干净库 `settings` 行数一致）并保留本机应用锁；WebDAV/S3/QQ 邮箱凭据绑定目标地址/账号，表单不再将明文密钥写入 DOM `value`；本机与云盘加密备份口令统一下限至 ≥8 位（兼容旧短口令解密）；应用锁 PIN 升级至 PBKDF2-SHA256（20 万次迭代 + 失败退避，兼容旧哈希平滑升级）并从 `.skbak` 排除；Android `data_extraction_rules.xml` 全面排除系统云备份与设备到设备直传，换机统一通过加密 `.skbak` 进行。
+- **AI 与精简智能体**：强制 AI 接口仅允许 HTTPS（禁止 userinfo/查询串/片段与 HTTP 重定向），修复 Android 清除 AI Key 后切平台复活；`agent-lite` 关闭聊天或切会话时重置授权状态，`tool_call.id` 跨步全局去重，补齐取消路径 `unhandledRejection` 处理；Android 原生流式通道在非 MCP 400/422/501 时受限识别工具不支持信号并自动降级兼容路径（不回传原文）。
+- **账务与交互防重**：`deleteAccount` 拦截周期转账目标与待确认周期账引用；`reconcileAccount` 事务化串行；`batchEntryRepo` 保护挖财 `sourceAdjustment` 只读记录；统一同一支出「已退款 + 已报销 ≤ 原支出」互斥上限；`deleteCategory` 事务内校验并迁移账单、周期账、模板、子预算与设置引用；回收站允许单独恢复原消费仍在的退款并修复挖财负冲回双重负号；修复信用卡账单「到期提醒」开关失效；记一笔「新建标签/商家」浮层接入 `manageOverlay` 支持返回键独立关闭；为账户、对账、信用卡还款/关联、分类、模板、标签商家与 PIN 表单补齐防重复提交锁。
+- **CI 门禁补齐**：新增 `npm run test:agent-lite` 并接入 `.github/workflows/ci.yml`、`.github/workflows/preview.yml` 与 `scripts/cloud-env.py`。
+- **验证与未验边界**：本地通过敏感文件检查、全量单元测试（223 个文件 / 3,179 项）、3 时区离线 AI 评测（各 244 项）、`agent-lite` 离线评测（40/40）、仓库脚本测试（`test-preview-sync.py` 26 项、`test-cloud-env.py` 7 项、`test-history-secrets.py` 18 项）、生产构建、Android `cap sync` + `:app:testDebugUnitTest` 及 18 组重点 Playwright 浏览器回归（覆盖 360/390 浅深色/400/430/1024/1280px）；Mac OrbStack 本机页面验收、真实百炼账号调用及 Android 真机安装/升级与换机未在本机执行，远端 CI 以对应 `Preview checks` 实际结果为准。
+
 ## v2.0.0 发布基线（2026-12-19）
 
 从 v1.17.1（`db63523`）快进到预览提交 `d0afb0f`，版本为 `2.0.0 / 20000`。普通聊天默认使用精简智能体，个人技能和 MCP 仍属实验功能。心愿与待办共用入口，设置和账单导入说明已精简。备份默认加密，v1 至 v5 单向恢复到 v6。签名、升级限制和验收范围见[发布指南](release.md)，实际发布状态以 [GitHub Releases](https://github.com/luwenyan02/Gleam/releases) 为准。

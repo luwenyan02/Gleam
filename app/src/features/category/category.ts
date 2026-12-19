@@ -252,19 +252,32 @@ function openCatForm(opts: { kind: CategoryKind; parentId?: number; parentName?:
         else if (act === 'save') void save();
       }, { signal: sheetSignal() });
 
+      let saving = false;
       async function save(): Promise<void> {
+        if (saving) return;
         const name = el.querySelector<HTMLInputElement>('#cf-name')!.value.trim();
         if (!name) { showToast('请填写分类名称'); return; }
+        saving = true;
+        const saveBtn = el.querySelector<HTMLButtonElement>('[data-act="save"]');
+        if (saveBtn) saveBtn.disabled = true;
         try {
           await addCategory({ name, icon, iconOverride: iconChosen || undefined, kind: opts.kind, parentId: opts.parentId });
           closeSheet();
           showToast(`已新建「${name}」`);
         } catch (err) {
           showToast(err instanceof Error ? err.message : String(err));
+        } finally {
+          saving = false;
+          if (saveBtn) saveBtn.disabled = false;
         }
       }
     },
   });
+}
+
+/** 判断 deleteCategory 错误是否需要弹出转移目标选择抽屉 */
+export function deleteCategoryNeedsTransfer(message: string): boolean {
+  return message.includes('须指定转移目标分类') || message.includes('账单引用');
 }
 
 /** 编辑分类：改名、换图标、小类移动/升为大类、删除（有引用须转移） */
@@ -323,9 +336,14 @@ async function openCatEdit(cat: Category): Promise<void> {
         else if (act === 'del') void remove();
       }, { signal: sheetSignal() });
 
+      let saving = false;
       async function save(): Promise<void> {
+        if (saving) return;
         const name = el.querySelector<HTMLInputElement>('#cf-name')!.value.trim();
         if (!name) { showToast('请填写分类名称'); return; }
+        saving = true;
+        const saveBtn = el.querySelector<HTMLButtonElement>('[data-act="save"]');
+        if (saveBtn) saveBtn.disabled = true;
         try {
           await updateCategory(cat.id, { name, ...(iconChosen ? { icon, iconOverride: true } : {}) });
           if (isChild && moveTo !== (cat.parentId ?? null)) {
@@ -337,25 +355,32 @@ async function openCatEdit(cat: Category): Promise<void> {
           closeSheet();
         } catch (err) {
           showToast(err instanceof Error ? err.message : String(err));
+        } finally {
+          saving = false;
+          if (saveBtn) saveBtn.disabled = false;
         }
       }
 
       async function remove(): Promise<void> {
+        if (saving) return;
         const ok = await confirmDialog({
           title: `删除「${cat.name}」？`,
-          message: '删除后不可恢复；若有账单引用该分类，需要先转移到其他分类。',
+          message: '删除后不可恢复；若有账单、周期账、模板或预算引用该分类，需要先转移到其他分类。',
           okText: '删除',
           danger: true,
         });
         if (!ok) return;
+        saving = true;
         try {
           await deleteCategory(cat.id);
           closeSheet();
           showToast(`已删除「${cat.name}」`);
         } catch (err) {
           const msg = err instanceof Error ? err.message : String(err);
-          if (msg.includes('账单引用')) openTransferSheet(cat);
+          if (deleteCategoryNeedsTransfer(msg)) openTransferSheet(cat);
           else showToast(msg);
+        } finally {
+          saving = false;
         }
       }
     },
@@ -377,13 +402,14 @@ async function openTransferSheet(cat: Category): Promise<void> {
     ariaLabel: '选择转移目标分类',
     onClose: () => sheetAbort?.abort(),
     render(el) {
+      let transferring = false;
       el.innerHTML = `
         <div class="cm-sheet-head">
-          <p class="sheet-title">转移「${esc(cat.name)}」的账单到…</p>
+          <p class="sheet-title">转移「${esc(cat.name)}」的关联记录到…</p>
           <button class="icon-btn" data-act="close" aria-label="关闭">${iconHtml('ic-close')}</button>
         </div>
         <div class="sheet-scroll">
-          <p class="sub" style="padding:0 2px 8px">该分类有账单引用 · 选择目标分类后，账单将转移过去并删除原分类</p>
+          <p class="sub" style="padding:0 2px 8px">该分类仍有引用 · 选择目标分类后，账单、周期账、模板与子预算将一并转移并删除原分类</p>
           <div class="card list">
             ${candidates.map((c) => `
               <button class="row" data-to="${c.id}">
@@ -395,16 +421,22 @@ async function openTransferSheet(cat: Category): Promise<void> {
       el.addEventListener('click', (e) => {
         const target = e.target as HTMLElement;
         if (target.closest('[data-act="close"]')) { closeSheet(); return; }
-        const row = target.closest<HTMLElement>('[data-to]');
-        if (!row) return;
+        const row = target.closest<HTMLButtonElement>('[data-to]');
+        if (!row || transferring) return;
+        transferring = true;
+        row.disabled = true;
         const toId = Number(row.dataset.to);
         void deleteCategory(cat.id, toId)
           .then(() => {
             closeSheet();
             const to = candidates.find((c) => c.id === toId);
-            showToast(`已删除「${cat.name}」，账单转移到「${to?.name ?? ''}」`);
+            showToast(`已删除「${cat.name}」，关联记录已转移到「${to?.name ?? ''}」`);
           })
-          .catch((err: unknown) => showToast(err instanceof Error ? err.message : String(err)));
+          .catch((err: unknown) => showToast(err instanceof Error ? err.message : String(err)))
+          .finally(() => {
+            transferring = false;
+            row.disabled = false;
+          });
       }, { signal: sheetSignal() });
     },
   });

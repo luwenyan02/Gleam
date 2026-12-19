@@ -123,6 +123,7 @@ def verify():
         ['npm', 'run', 'check:secrets'],
         ['npm', 'run', 'test:unit'],
         ['npm', 'run', 'test:ai-eval'],
+        ['npm', 'run', 'test:agent-lite'],
         ['node', 'node_modules/typescript/bin/tsc', '--noEmit'],
         ['npm', 'run', 'build'],
     ]:

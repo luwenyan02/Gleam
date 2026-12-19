@@ -23,14 +23,13 @@ import { saveBlobFile } from './download';
 import { exportMonthExcel } from './excel';
 import { mountCloudBackup } from './cloudBackup';
 import { getLastLocalBackupAt, listBackupHistory, readBackupFile, recordBackupFile } from './backupHistory';
-import { openImportWizardFor } from '../import/import';
 import type { ImportSource } from '../import/wacai';
 import { openMonthWheel } from '../../shared/dateTimeWheel';
 import type { Entry } from '../../core/types';
 import { restoredEntryRange, restoreFailureMessage } from './restoreStatus';
 import { getExtensions } from '../../core/repo/extensionRepo';
 import { extensionSummary, type ExtensionAssets } from '../../core/extensionAssets';
-import { afterExtensionRestore, beforeExtensionRestore, restorePreview, showBackupScope } from './backupScope';
+import { afterExtensionRestore, beforeExtensionRestore, MIN_BACKUP_PASSWORD_LENGTH, restorePreview, showBackupScope, validateBackupPassword } from './backupScope';
 import { openRestoreProgress } from './restoreProgress';
 
 /* ── 模块状态 ── */
@@ -205,7 +204,7 @@ function openBackupSheet(summary: string): void {
         <div class="sheet-scroll bk-form">
           <div class="field"><span>口令加密</span><button class="switch on" role="switch" aria-checked="true" data-act="enc" aria-label="口令加密"></button></div>
           <div id="bk-pwd">
-            <input class="note" type="password" id="bk-p1" placeholder="设置口令（至少 4 位）" autocomplete="new-password">
+            <input class="note" type="password" id="bk-p1" placeholder="设置口令（至少 ${MIN_BACKUP_PASSWORD_LENGTH} 位）" autocomplete="new-password">
             <input class="note" type="password" id="bk-p2" placeholder="再次输入口令" autocomplete="new-password">
             <p class="tiny" style="margin-bottom:8px">请记住口令，忘记后无法恢复。</p>
           </div>
@@ -223,8 +222,8 @@ function openBackupSheet(summary: string): void {
             if (el.querySelector('[data-act="enc"]')!.classList.contains('on')) {
               const p1 = el.querySelector<HTMLInputElement>('#bk-p1')!.value;
               const p2 = el.querySelector<HTMLInputElement>('#bk-p2')!.value;
-              if (p1.length < 4) { showToast('口令至少 4 位'); return; }
-              if (p1 !== p2) { showToast('两次输入的口令不一致'); return; }
+              const err = validateBackupPassword(p1, p2);
+              if (err) { showToast(err); return; }
               password = p1;
             }
             const btn = el.querySelector<HTMLButtonElement>('[data-act="gen"]')!;
@@ -447,7 +446,12 @@ function pickImportFile(source: ImportSource): void {
   input.accept = IMPORT_COPY[source].accept;
   input.onchange = () => {
     const file = input.files?.[0];
-    if (file) void openImportWizardFor(file, source);
+    if (file) {
+      void import('../import/import').then((m) => {
+        m.initImport();
+        return m.openImportWizardFor(file, source);
+      });
+    }
   };
   input.click();
 }
@@ -481,8 +485,12 @@ export function initBackup(): void {
           void (async () => {
             const month = `${exMonth.year}-${String(exMonth.month).padStart(2, '0')}`;
             if (!month) { showToast('请选择导出月份'); return; }
-            const n = await exportMonthExcel(month);
-            showToast(n ? `已导出 ${n} 条账单` : '该月没有账单，已导出空表');
+            try {
+              const n = await exportMonthExcel(month);
+              showToast(n ? `已导出 ${n} 条账单` : '该月没有账单，已导出空表');
+            } catch (err) {
+              showToast(err instanceof Error ? err.message : '导出失败，请重试');
+            }
           })();
         } else if (act === 'month-pick') {
           const today = new Date();

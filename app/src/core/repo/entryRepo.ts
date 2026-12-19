@@ -102,17 +102,18 @@ async function validateAccountReferences(entry: NewEntry | Entry): Promise<void>
   validateLoanAccounts(entry, new Map(present.map(account => [account.id, account])));
 }
 
-/** 通用新增、编辑、恢复和导入都不能绕过原支出/可退额校验。 */
+/** 通用新增、编辑、恢复和导入都不能绕过原支出/可退额校验（须与已报销金额互斥叠加）。 */
 async function validateRefundReference(entry: NewEntry | Entry, id?: number): Promise<void> {
   if (!entry.refundFlag) return;
   const original = entry.refundOfEntryId != null ? await db.entries.get(entry.refundOfEntryId) : undefined;
   if (!original || original.deletedAt !== 0 || original.type !== 'expense' || original.refundFlag) {
     throw new Error('关联的原支出账单不存在');
   }
-  const siblings = await db.entries.filter(row => row.deletedAt === 0 && row.refundFlag === true
-    && row.refundOfEntryId === original.id && row.id !== id).toArray();
-  if (siblings.reduce((sum, row) => sum + row.amount, 0) + entry.amount > original.amount) {
-    throw new Error('退款总额不能超过原支出金额');
+  const siblings = await db.entries.where('refundOfEntryId').equals(original.id)
+    .and(row => row.deletedAt === 0 && row.refundFlag === true && row.id !== id).toArray();
+  const reimbursed = original.reimburseStatus === 'done' ? (original.reimbursedAmount ?? 0) : 0;
+  if (siblings.reduce((sum, row) => sum + row.amount, 0) + reimbursed + entry.amount > original.amount) {
+    throw new Error('退款与报销合计不能超过原支出金额');
   }
 }
 
@@ -155,10 +156,13 @@ export async function updateEntry(id: number, patch: Partial<NewEntry>, tagIds?:
     await validateRefundReference(next, id);
     if (!next.refundFlag) {
       const refunds = await db.entries
-        .filter((entry) => entry.deletedAt === 0 && entry.refundFlag === true && entry.refundOfEntryId === id)
+        .where('refundOfEntryId').equals(id)
+        .and((entry) => entry.deletedAt === 0 && entry.refundFlag === true)
         .toArray();
-      if (refunds.length && (next.type !== 'expense' || refunds.reduce((sum, entry) => sum + entry.amount, 0) > next.amount)) {
-        throw new Error('该账单已有退款，修改后的类型或金额与退款记录冲突');
+      const refundedSum = refunds.reduce((sum, entry) => sum + entry.amount, 0);
+      const reimbursedSum = next.reimburseStatus === 'done' ? (next.reimbursedAmount ?? 0) : 0;
+      if (refunds.length && (next.type !== 'expense' || refundedSum + reimbursedSum > next.amount)) {
+        throw new Error('该账单已有退款，修改后的类型或金额与退款/报销记录冲突');
       }
     }
     if (old.deletedAt === 0) await applyEffects(old, -1);
@@ -219,7 +223,9 @@ export async function restoreEntry(id: number): Promise<void> {
     await applyEffects({ ...e, deletedAt: 0 }, 1);
     if (!e.refundFlag) {
       const refunds = await db.entries
-        .filter((entry) => entry.refundFlag === true && entry.refundOfEntryId === id && entry.deletedAt === deletedAt)
+        .where('refundOfEntryId')
+        .equals(id)
+        .and((entry) => entry.refundFlag === true && entry.deletedAt === deletedAt)
         .toArray();
       for (const refund of refunds) {
         validate(refund);
@@ -236,26 +242,48 @@ export async function restoreEntry(id: number): Promise<void> {
 
 /**
  * 物理删除账单（仅允许对已软删除的账单调用；余额影响在软删除时已回滚）。
- * 同时清理标签关联。
+ * 同时清理标签关联与信用卡还款关联。
  */
 export async function purgeEntry(id: number): Promise<void> {
-  await db.transaction('rw', [db.entries, db.entryTags, db.entryAttachments, db.attachments, db.lifeNotes, db.settings, db.lifeDrafts, db.lifeEditions], async () => {
-    const e = await db.entries.get(id);
-    if (!e) return;
-    if (e.deletedAt === 0) throw new Error('仅可物理删除回收站中的账单');
-    if (!e.refundFlag) {
-      const refundIds = (await db.entries.filter((entry) => entry.refundOfEntryId === id).toArray()).map((entry) => entry.id);
-      if (refundIds.length) {
-        await removeEntryAttachmentLinks(refundIds);
-        await db.entryTags.where('entryId').anyOf(refundIds).delete();
-        await db.entries.bulkDelete(refundIds);
+  await purgeEntriesBatch([id]);
+}
+
+/**
+ * 批量物理删除回收站账单（单事务清理关联退款、标签、附件和信用卡还款记录，并合并事件派发）。
+ */
+export async function purgeEntriesBatch(ids: readonly number[]): Promise<number> {
+  const uniqueIds = [...new Set(ids)];
+  if (!uniqueIds.length) return 0;
+  let purgedCount = 0;
+  await db.transaction('rw', [db.entries, db.entryTags, db.entryAttachments, db.attachments, db.creditPayments, db.lifeNotes, db.settings, db.lifeDrafts, db.lifeEditions], async () => {
+    const existing = await db.entries.bulkGet(uniqueIds);
+    const toDelete = new Set<number>();
+    const nonRefundParents: number[] = [];
+    for (const e of existing) {
+      if (!e || e.id == null) continue;
+      if (e.deletedAt === 0) throw new Error('仅可物理删除回收站中的账单');
+      toDelete.add(e.id);
+      if (!e.refundFlag) nonRefundParents.push(e.id);
+    }
+    if (!toDelete.size) return;
+    if (nonRefundParents.length) {
+      const refunds = await db.entries.where('refundOfEntryId').anyOf(nonRefundParents).toArray();
+      for (const refund of refunds) {
+        if (refund.id != null) toDelete.add(refund.id);
       }
     }
-    await db.entryTags.where('entryId').equals(id).delete();
-    await removeEntryAttachmentLinks([id]);
-    await db.entries.delete(id);
+    const allIds = [...toDelete];
+    purgedCount = uniqueIds.filter((id) => toDelete.has(id)).length;
+    await db.creditPayments.where('entryId').anyOf(allIds).delete();
+    await db.entryTags.where('entryId').anyOf(allIds).delete();
+    await removeEntryAttachmentLinks(allIds);
+    await db.entries.bulkDelete(allIds);
   });
-  emit('entries-changed', { id });
+  if (purgedCount > 0) {
+    emit('entries-changed', uniqueIds.length === 1 ? { id: uniqueIds[0] } : undefined);
+    emit('credit-changed');
+  }
+  return purgedCount;
 }
 
 /** 按 id 读取单条账单（含已软删除） */
@@ -276,12 +304,13 @@ export async function listRefunds(originalEntryId: number): Promise<Entry[]> {
   return rows.sort((a, b) => b.occurredAt - a.occurredAt);
 }
 
-/** 原支出尚可退款金额；非有效支出返回 0。 */
+/** 原支出尚可退款金额（扣除已退款与已报销到账）；非有效支出返回 0。 */
 export async function refundableAmount(originalEntryId: number): Promise<number> {
   const original = await db.entries.get(originalEntryId);
   if (!original || original.deletedAt !== 0 || original.type !== 'expense' || original.refundFlag) return 0;
   const refunded = (await listRefunds(originalEntryId)).reduce((sum, entry) => sum + entry.amount, 0);
-  return Math.max(0, original.amount - refunded);
+  const reimbursed = original.reimburseStatus === 'done' ? (original.reimbursedAmount ?? 0) : 0;
+  return Math.max(0, original.amount - refunded - reimbursed);
 }
 
 export interface CreateRefundInput {
@@ -295,7 +324,7 @@ export interface CreateRefundInput {
 }
 
 /**
- * 新建关联退款：退款作为独立支出退款记录，账户余额增加、支出统计冲减，且总额不得超过原支出。
+ * 新建关联退款：退款作为独立支出退款记录，账户余额增加、支出统计冲减，且与已报销合计不得超过原支出。
  */
 export async function createRefund(input: CreateRefundInput): Promise<number> {
   if (!Number.isInteger(input.amount) || input.amount <= 0) throw new Error('退款金额须大于 0');
@@ -305,10 +334,11 @@ export async function createRefund(input: CreateRefundInput): Promise<number> {
       throw new Error('仅支出账单可以发起退款');
     }
     const existing = await db.entries
-      .filter((entry) => entry.deletedAt === 0 && entry.refundFlag === true
-        && entry.refundOfEntryId === input.originalEntryId)
+      .where('refundOfEntryId').equals(input.originalEntryId)
+      .and((entry) => entry.deletedAt === 0 && entry.refundFlag === true)
       .toArray();
-    const remaining = original.amount - existing.reduce((sum, entry) => sum + entry.amount, 0);
+    const reimbursed = original.reimburseStatus === 'done' ? (original.reimbursedAmount ?? 0) : 0;
+    const remaining = Math.max(0, original.amount - existing.reduce((sum, entry) => sum + entry.amount, 0) - reimbursed);
     if (input.amount > remaining) throw new Error(`最多可退款 ${remaining} 分`);
     const entry = stamp({
       type: 'expense' as const,
@@ -421,7 +451,17 @@ export async function findDuplicates(
     .where('[occurredAt+type+amount+accountId]')
     .equals([occurredAt, type, amount, accountId ?? 0])
     .toArray();
-  return rows.filter((e) => e.deletedAt === 0);
+  const matched = rows.filter((e) => e.deletedAt === 0);
+  if (type === 'expense' && amount < 0) {
+    const refundRows = await db.entries
+      .where('[occurredAt+type+amount+accountId]')
+      .equals([occurredAt, 'expense', -amount, accountId ?? 0])
+      .toArray();
+    for (const r of refundRows) {
+      if (r.deletedAt === 0 && r.refundFlag === true) matched.push(r);
+    }
+  }
+  return matched;
 }
 
 /**
@@ -439,6 +479,25 @@ export async function findTransferDuplicates(
   return rows.filter((e) =>
     e.deletedAt === 0 && e.type === 'transfer' && e.amount === amount
     && e.fromAccountId === fromAccountId && e.toAccountId === toAccountId);
+}
+
+/** 按转入账户索引列出未删除转账流水（信用卡还款关联等用，避免全表扫描）。 */
+export async function listTransfersToAccount(accountId: number): Promise<Entry[]> {
+  const rows = await db.entries
+    .where('toAccountId')
+    .equals(accountId)
+    .and((e) => e.deletedAt === 0 && e.type === 'transfer')
+    .toArray();
+  return rows.sort((a, b) => b.occurredAt - a.occurredAt);
+}
+
+/** 批量导入预查重：单次按 [deletedAt+occurredAt] 索引拉取时间窗口内的未删除账单。 */
+export async function listEntriesForDuplicateCheck(minAt: number, maxAt: number): Promise<Entry[]> {
+  if (!Number.isFinite(minAt) || !Number.isFinite(maxAt) || minAt > maxAt) return [];
+  return db.entries
+    .where('[deletedAt+occurredAt]')
+    .between([0, minAt], [0, maxAt], true, true)
+    .toArray();
 }
 
 /** 同秒同额但不同应收应付账户或借贷种类，不视为重复。 */
@@ -525,8 +584,16 @@ export async function settleReimbursement(
       const e = await db.entries.get(id);
       if (!e || e.deletedAt !== 0 || e.type !== 'expense' || e.reimburseStatus !== 'pending') continue;
       if (e.refundFlag || e.sourceAdjustment) throw new Error('退款或冲回记录不能同时报销');
-      const amt = amountById?.get(id) ?? e.amount;
-      if (!Number.isSafeInteger(amt) || amt <= 0 || amt > e.amount) throw new Error('报销到账金额须为正整数（分），且不能超过原支出');
+      const refunds = await db.entries
+        .where('refundOfEntryId').equals(id)
+        .and((row) => row.deletedAt === 0 && row.refundFlag === true)
+        .toArray();
+      const refundedSum = refunds.reduce((sum, row) => sum + row.amount, 0);
+      const maxReimbursable = Math.max(0, e.amount - refundedSum);
+      const amt = amountById?.get(id) ?? maxReimbursable;
+      if (!Number.isSafeInteger(amt) || amt <= 0 || amt > maxReimbursable) {
+        throw new Error('报销到账金额须为正整数（分），且与退款合计不能超过原支出');
+      }
       await db.entries.update(id, {
         reimburseStatus: 'done',
         reimbursedAt: now(),

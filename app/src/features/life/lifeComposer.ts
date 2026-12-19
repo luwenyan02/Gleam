@@ -15,7 +15,7 @@ import { prepareReceipt } from '../entry/receiptEditor';
 import { openEntryDetail } from '../detail/entrySwipe';
 import { openDateWheel } from '../../shared/dateTimeWheel';
 import { openPickList } from '../../shared/pickList';
-import { openLifeChat } from './lifeChat';
+import { openLifeChat } from './lifeChatLazy';
 import './lifeAi.css';
 
 const queues = new Map<string, Promise<void>>();

@@ -116,7 +116,7 @@ def run(browser, width, dark=False):
     finish(page);expect(page.locator('.chat-incomplete')).to_contain_text('活动流不能丢的片段')
     expect(page.locator('[data-chat-source]')).to_be_hidden()
     assert page.evaluate('window.__chatRequests.length')==3
-    page.locator('[data-life-chat-retry]').click();page.wait_for_function('window.__chatRequests.length===4')
+    page.locator('[data-life-chat-retry]').click();page.wait_for_function('() => (window.__chatRequests.length===4)')
     delta(page,'手动重试完整回答');finish(page)
     wait_for_draft(page,lambda d:len(d['messages'])==5 and not d.get('chatReply'),key='chat:note:90001')
     leave(page);mutate_source(page,{'aiExcluded':True,'updatedAt':5});enter(page)

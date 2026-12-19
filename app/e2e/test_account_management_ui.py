@@ -79,11 +79,11 @@ def run_case(page, width):
     assert cash_rows.count() == 2
     assert cash_rows.nth(0).get_attribute('data-manage-account') == '1'
     page.locator('[data-manage-account="2"] [data-move="up"]').click()
-    page.wait_for_function("document.querySelector('[data-manage-group=\"cash\"] [data-manage-account]')?.dataset.manageAccount === '2'")
+    page.wait_for_function("() => (document.querySelector('[data-manage-group=\"cash\"] [data-manage-account]')?.dataset.manageAccount === '2')")
 
     page.locator('[data-manage-account="3"] [data-account-settings]').click()
     page.locator('#sheet [data-manage-action="networth"]').click()
-    page.wait_for_function("document.querySelector('[data-manage-account=\"3\"]')?.textContent.includes('不计入净资产')")
+    page.wait_for_function("() => (document.querySelector('[data-manage-account=\"3\"]')?.textContent.includes('不计入净资产'))")
     assert account(page, 3)['countInNetWorth'] is False
 
     page.locator('[data-manage-account="3"] [data-account-settings]').click()
@@ -95,22 +95,22 @@ def run_case(page, width):
     page.locator('[data-manage-account="3"] [data-account-settings]').click()
     page.locator('#sheet [data-manage-action="visibility"]').click()
     page.locator('#dialog-scrim.show [data-act="ok"]').click()
-    page.wait_for_function("document.querySelector('[data-manage-account=\"3\"]')?.textContent.includes('已隐藏')")
+    page.wait_for_function("() => (document.querySelector('[data-manage-account=\"3\"]')?.textContent.includes('已隐藏'))")
     assert account(page, 3)['hidden'] is True
 
     page.locator('[data-manage-account="3"] [data-account-settings]').click()
     page.locator('#sheet [data-manage-action="visibility"]').click()
-    page.wait_for_function("document.querySelector('[data-manage-account=\"3\"]')?.textContent.includes('显示中')")
+    page.wait_for_function("() => (document.querySelector('[data-manage-account=\"3\"]')?.textContent.includes('显示中'))")
     assert account(page, 3)['hidden'] is False
     page.locator('[data-manage-account="3"] [data-account-settings]').click()
     page.locator('#sheet [data-manage-action="visibility"]').click()
     page.locator('#dialog-scrim.show [data-act="ok"]').click()
-    page.wait_for_function("document.querySelector('[data-manage-account=\"3\"]')?.textContent.includes('已隐藏')")
+    page.wait_for_function("() => (document.querySelector('[data-manage-account=\"3\"]')?.textContent.includes('已隐藏'))")
 
     page.locator('[data-manage-account="4"] [data-account-settings]').click()
     page.locator('#sheet [data-manage-action="delete"]').click()
     page.locator('#dialog-scrim.show [data-act="ok"]').click()
-    page.wait_for_function("!document.querySelector('[data-manage-account=\"4\"]')")
+    page.wait_for_function("() => (!document.querySelector('[data-manage-account=\"4\"]'))")
     assert account(page, 4) is None
     assert page.evaluate('document.documentElement.scrollWidth <= innerWidth + 1')
     page.screenshot(path=str(OUT / f'account-manage-{width}.png'), animations='disabled')

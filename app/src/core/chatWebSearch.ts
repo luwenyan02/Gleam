@@ -1,5 +1,6 @@
 import type { ChatWebSearch } from './types';
 import { fetchAiStream } from './aiStreamTransport';
+import { extractSseEvents } from './sse';
 
 const STATES = ['enabled', 'searching', 'searched', 'not-used', 'unsupported', 'failed', 'unknown'];
 const SEARCH_TIMEOUT = 120_000;
@@ -131,7 +132,7 @@ export async function requestWebSearchChat(request: SearchRequest): Promise<stri
         : { type: 'input_text', text: part.text }) : message.content };
     });
     const response = await (onDelta ? fetchAiStream : fetch)(endpoint, {
-      method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${apiKey}` },
+      method: 'POST', redirect: 'error', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${apiKey}` },
       body: JSON.stringify({ model, ...searchModelOptions(model), input, tools: [{ type: 'web_search' }], store: false, ...(onDelta ? { stream: true } : {}) }),
       signal: controller.signal,
     });
@@ -175,17 +176,15 @@ export async function requestWebSearchChat(request: SearchRequest): Promise<stri
         if (buffer.length > 1_000_000) throw new Error('联网返回内容过长');
         // CapacitorHttp 会丢掉最后一个换行；EOF 只补分帧，成功仍须明确的 completed。
         if (chunk.done && buffer.trim()) buffer += '\n\n';
-        let match: RegExpExecArray | null;
-        while ((match = /\r?\n\r?\n/.exec(buffer))) {
-          const event = buffer.slice(0, match.index); buffer = buffer.slice(match.index + match[0].length);
-          const data = event.split(/\r?\n/).filter(line => line.startsWith('data:')).map(line => line.slice(5).trimStart()).join('\n');
-          if (!data) continue;
+        const extracted = extractSseEvents(buffer);
+        buffer = extracted.rest;
+        for (const frame of extracted.events) {
+          const { data } = frame;
           if (data === '[DONE]') throw new Error('回复中断，请重试');
           const parsed = JSON.parse(data);
-          const type = typeof parsed.type === 'string' ? parsed.type
-            : event.split(/\r?\n/).find(line => line.startsWith('event:'))?.slice(6).trim();
+          const type = typeof parsed.type === 'string' ? parsed.type : frame.event;
           if (type === 'error' || type === 'response.failed' || type === 'response.incomplete') throw new Error('联网回复未完成，请重试');
-          if (/^response\.web_search_call\.(?:in_progress|searching)$/.test(type)) update('searching');
+          if (/^response\.web_search_call\.(?:in_progress|searching)$/.test(type ?? '')) update('searching');
           if (type === 'response.output_item.done' && parsed.item) {
             item(parsed.item);
             if (parsed.item.type === 'message' && Array.isArray(parsed.item.content)) {

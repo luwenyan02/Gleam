@@ -124,7 +124,7 @@ def run():
                         # Ask the real registration to check for the second SW bytes. No
                         # explicit navigation: the built autoUpdate callback must reload.
                         page.evaluate("void navigator.serviceWorker.getRegistration().then(r=>r.update())")
-                        page.wait_for_function("document.querySelector('meta[name=gleam-pwa-test-revision]')?.content==='two'")
+                        page.wait_for_function("() => document.querySelector('meta[name=gleam-pwa-test-revision]')?.content==='two'")
                         page.locator('#fab').wait_for()
                         assert len(navigations) > before_update, 'Browser autoUpdate did not reload the app'
                         assert page.evaluate("localStorage.getItem('pwa-update-synthetic')") == 'retained'

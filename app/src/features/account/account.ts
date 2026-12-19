@@ -645,7 +645,9 @@ export async function openAccountForm(acct?: Account, presetGroup: AccountGroup 
         else if (act === 'save') void save();
       }, { signal: sheetSignal() });
 
+      let saving = false;
       async function save(): Promise<void> {
+        if (saving) return;
         const name = el.querySelector<HTMLInputElement>('#af-name')!.value.trim();
         if (!name) { showToast('请填写账户名称'); return; }
         const note = el.querySelector<HTMLInputElement>('#af-note')!.value.trim() || undefined;
@@ -661,6 +663,9 @@ export async function openAccountForm(acct?: Account, presetGroup: AccountGroup 
           repayDay = Number(repayRaw);
           if (!Number.isInteger(repayDay) || repayDay < 1 || repayDay > 31) { showToast('还款日须为 1-31 的整数'); return; }
         }
+        saving = true;
+        const saveBtn = el.querySelector<HTMLButtonElement>('[data-act="save"]');
+        if (saveBtn) saveBtn.disabled = true;
         try {
           const limitRaw = el.querySelector<HTMLInputElement>('#af-limit')!.value.trim();
           const creditLimit = group === 'credit' && limitRaw ? parseYuanToFen(limitRaw) : undefined;
@@ -679,6 +684,9 @@ export async function openAccountForm(acct?: Account, presetGroup: AccountGroup 
           }
         } catch (err) {
           showToast(err instanceof Error ? err.message : String(err));
+        } finally {
+          saving = false;
+          if (saveBtn) saveBtn.disabled = false;
         }
       }
     },
@@ -690,6 +698,7 @@ export async function openAccountForm(acct?: Account, presetGroup: AccountGroup 
 /** 对账抽屉：输入实际余额，生成「余额对账调整」记录而非直接改数 */
 function openReconcileSheet(acct: Account): void {
   let negative = acct.balance < 0;
+  let saving = false;
   openSheet({
     ariaLabel: `对账：${acct.name}`,
     onClose: () => sheetAbort?.abort(),
@@ -740,6 +749,10 @@ function openReconcileSheet(acct: Account): void {
       }
 
       async function save(): Promise<void> {
+        if (saving) return;
+        saving = true;
+        const saveBtn = el.querySelector<HTMLButtonElement>('[data-act="save"]');
+        if (saveBtn) saveBtn.disabled = true;
         try {
           const parsed = parseSignedYuan(el.querySelector<HTMLInputElement>('#rc-target')!.value);
           const target = negative ? -Math.abs(parsed) : parsed;
@@ -748,11 +761,16 @@ function openReconcileSheet(acct: Account): void {
           showToast(entryId == null ? '余额一致，无需调整' : `已生成对账调整：${formatFen(target - acct.balance, { sign: true })} 元`);
         } catch (err) {
           showToast(err instanceof Error ? err.message : String(err));
+        } finally {
+          saving = false;
+          if (saveBtn) saveBtn.disabled = false;
         }
       }
     },
   });
 }
+
+export { openReconcileSheet as openAccountReconcileSheet };
 
 /* ── 页面装配 ── */
 

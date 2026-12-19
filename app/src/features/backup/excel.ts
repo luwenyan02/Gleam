@@ -16,7 +16,7 @@ import { listEntries } from '../../core/repo/entryRepo';
 import { listCategories } from '../../core/repo/categoryRepo';
 import { listAccountsByGroup } from '../../core/repo/accountRepo';
 import { listMerchants } from '../../core/repo/merchantRepo';
-import { listTags, listEntryIdsByTag } from '../../core/repo/tagRepo';
+import { listTags, listEntryTagLinks } from '../../core/repo/tagRepo';
 import { ACCOUNT_GROUPS, LOAN_KIND_META, type Entry } from '../../core/types';
 import { formatWacaiPair } from '../import/wacai';
 
@@ -74,14 +74,16 @@ export async function exportMonthExcel(month: string): Promise<number> {
   const acctName = new Map<number, string>();
   for (const g of ACCOUNT_GROUPS) for (const a of groups[g]) acctName.set(a.id, a.name);
   const merchantName = new Map(merchants.map((mm) => [mm.id, mm.name]));
-  // 标签：tagId→name 与 entryId→names（经 tagRepo 反查，避免直查 db）
+  // 标签：批量按本月 entryId 读取关联，避免按标签数 N+1 反查
+  const tagNameById = new Map(tags.map((t) => [t.id, t.name]));
   const tagNamesByEntry = new Map<number, string[]>();
-  for (const t of tags) {
-    for (const eid of await listEntryIdsByTag(t.id)) {
-      const arr = tagNamesByEntry.get(eid);
-      if (arr) arr.push(t.name);
-      else tagNamesByEntry.set(eid, [t.name]);
-    }
+  const entryIds = entries.map((e) => e.id).filter((id): id is number => id != null);
+  for (const link of entryIds.length ? await listEntryTagLinks(entryIds) : []) {
+    const name = tagNameById.get(link.tagId);
+    if (!name) continue;
+    const arr = tagNamesByEntry.get(link.entryId);
+    if (arr) arr.push(name);
+    else tagNamesByEntry.set(link.entryId, [name]);
   }
 
   /** 类别列：支出两级「大类/小类」、收入单级、转账固定、借贷为小类名 */

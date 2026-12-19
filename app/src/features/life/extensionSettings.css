@@ -1,7 +1,3 @@
-#sp-ai-settings [data-extensions]{
-  margin-left:auto;min-height:44px;padding:0 3px;display:flex;align-items:center;gap:5px;
-  color:var(--primary);font-size:var(--text-body);font-weight:600
-}
 .ext-tabs{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));position:sticky;top:0;z-index:1;background:var(--border)}
 .ext-tabs button{padding-inline:4px;font-size:var(--text-body)}
 .ext-tabs button.active{color:var(--primary)}

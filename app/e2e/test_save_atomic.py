@@ -39,7 +39,7 @@ def run(page,store):
     page.locator('#chip-shop').click();page.locator('.picker-item[data-value="1"]').click();page.locator('.picker-mask').wait_for(state='detached')
     fail_once(page,store)
     page.locator('#keypad [data-k="save"]').click()
-    page.wait_for_function("document.querySelector('#toast')?.innerText.includes('虚构写入故障')")
+    page.wait_for_function("() => (document.querySelector('#toast')?.innerText.includes('虚构写入故障'))")
     failed=snapshot(page)
     assert failed['entries']==[],'失败后不应有已入账流水'
     assert failed['notes']==[],'失败后不应留下孤立生活记录'

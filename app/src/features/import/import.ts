@@ -17,7 +17,7 @@ import { ensureTag } from '../../core/repo/tagRepo';
 import { ensureMerchant, touchMerchant } from '../../core/repo/merchantRepo';
 import { clearLedgerForImport, saveImportAtomically, verifyImportBalances, type ImportBalanceCheck } from '../../core/repo/importSaveRepo';
 import {
-  findDuplicates, findLoanDuplicates, findTransferDuplicates, importEntriesBatch, verifyImportedEntries,
+  importEntriesBatch, listEntriesForDuplicateCheck, verifyImportedEntries,
   type ImportEntryItem, type NewEntry,
 } from '../../core/repo/entryRepo';
 import { loanDirection } from '../../core/loanLedger';
@@ -192,25 +192,37 @@ function mappedExistingAccountId(st: WizardState, usage: Parameters<typeof accou
   return plan.matchedId;
 }
 
-async function hasStoredDuplicate(st: WizardState, row: WacaiRow): Promise<boolean> {
+function storedEntryDupKeys(entry: Entry): string[] {
+  if (entry.type === 'transfer') {
+    return [`transfer|${entry.occurredAt}|${entry.amount}|${entry.fromAccountId ?? ''}|${entry.toAccountId ?? ''}`];
+  }
+  if (entry.type === 'loan') {
+    return [`loan|${entry.occurredAt}|${entry.loanKind ?? ''}|${entry.amount}|${entry.fromAccountId ?? ''}|${entry.toAccountId ?? ''}`];
+  }
+  const keys = [`${entry.type}|${entry.occurredAt}|${entry.amount}|${entry.accountId ?? 0}`];
+  if (entry.type === 'expense' && entry.refundFlag === true) {
+    keys.push(`expense|${entry.occurredAt}|${-entry.amount}|${entry.accountId ?? 0}`);
+  }
+  return keys;
+}
+
+function rowDupKey(st: WizardState, row: WacaiRow): string | undefined {
   if (row.type === 'transfer') {
     const from = mappedExistingAccountId(st, 'general', row.fromAccountName!);
     const to = mappedExistingAccountId(st, 'general', row.toAccountName!);
-    if (from == null || to == null) return false;
-    return (await findTransferDuplicates(row.occurredAt, row.amountFen, from, to)).length > 0;
+    if (from == null || to == null) return undefined;
+    return `transfer|${row.occurredAt}|${row.amountFen}|${from}|${to}`;
   }
   if (row.type === 'loan') {
     const fund = mappedExistingAccountId(st, 'fund', row.accountName!);
     const loan = mappedExistingAccountId(st, 'loan', row.loanAccountName!);
-    if (fund == null || loan == null) return false;
+    if (fund == null || loan == null) return undefined;
     const direction = loanDirection(row.loanKind!, fund, loan);
-    return (await findLoanDuplicates(
-      row.occurredAt, row.amountFen, row.loanKind!, direction.fromAccountId, direction.toAccountId,
-    )).length > 0;
+    return `loan|${row.occurredAt}|${row.loanKind ?? ''}|${row.amountFen}|${direction.fromAccountId}|${direction.toAccountId}`;
   }
   const account = mappedExistingAccountId(st, 'general', row.accountName!);
-  if (account == null) return false;
-  return (await findDuplicates(row.occurredAt, row.type, row.amountFen, account)).length > 0;
+  if (account == null) return undefined;
+  return `${row.type}|${row.occurredAt}|${row.amountFen}|${account}`;
 }
 
 async function findDuplicateCandidates(st: WizardState): Promise<DuplicateCandidate[]> {
@@ -218,15 +230,25 @@ async function findDuplicateCandidates(st: WizardState): Promise<DuplicateCandid
   for (const rowNo of findBatchDuplicateRowNumbers(st.result.rows)) {
     candidates.set(rowNo, new Set(['同批存在相同时间、金额和账户']));
   }
-  const storedMatches = await Promise.all(st.result.rows.map(async (row) => ({
-    rowNo: row.rowNo,
-    matched: await hasStoredDuplicate(st, row),
-  })));
-  for (const match of storedMatches) {
-    if (!match.matched) continue;
-    const reasons = candidates.get(match.rowNo) ?? new Set<string>();
-    reasons.add('账本已有相同时间、金额和账户的流水');
-    candidates.set(match.rowNo, reasons);
+  if (st.result.rows.length) {
+    let minAt = Infinity;
+    let maxAt = -Infinity;
+    for (const row of st.result.rows) {
+      if (row.occurredAt < minAt) minAt = row.occurredAt;
+      if (row.occurredAt > maxAt) maxAt = row.occurredAt;
+    }
+    const existing = await listEntriesForDuplicateCheck(minAt, maxAt);
+    const existingKeys = new Set<string>();
+    for (const entry of existing) {
+      for (const k of storedEntryDupKeys(entry)) existingKeys.add(k);
+    }
+    for (const row of st.result.rows) {
+      const key = rowDupKey(st, row);
+      if (!key || !existingKeys.has(key)) continue;
+      const reasons = candidates.get(row.rowNo) ?? new Set<string>();
+      reasons.add('账本已有相同时间、金额和账户的流水');
+      candidates.set(row.rowNo, reasons);
+    }
   }
   return [...candidates.entries()]
     .sort(([left], [right]) => left - right)

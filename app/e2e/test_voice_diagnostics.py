@@ -133,7 +133,7 @@ def run(page, width, motion):
     # cancels it; late readiness must not start any provider operation or commit.
     page.evaluate('window.__holdNextConfiguration=true;window.__finishConfiguration=null')
     start(); busy('preparing')
-    page.wait_for_function("typeof window.__finishConfiguration==='function'")
+    page.wait_for_function("() => (typeof window.__finishConfiguration==='function')")
     assert count('testCandidate') == count('commitTestedKey') == 0
     capture('preparing')
     button.click()
@@ -147,7 +147,7 @@ def run(page, width, motion):
     page.evaluate('window.__holdTest=true')
     start()
     busy()
-    page.wait_for_function("typeof window.__finishTest==='function'")
+    page.wait_for_function("() => (typeof window.__finishTest==='function')")
     assert count('testCandidate') == 1 and count('commitTestedKey') == 0
     assert snapshot()['hasKey'] is False
     # An unrelated settings refresh preserves the active transaction and the same
@@ -157,7 +157,7 @@ def run(page, width, motion):
       const threshold=document.querySelector('#ai-thres');threshold.value='90';
       threshold.dispatchEvent(new Event('change',{bubbles:true}));
     }''')
-    page.wait_for_function("document.querySelector('#voice-bailian-key')!==window.__oldVoiceInput")
+    page.wait_for_function("() => (document.querySelector('#voice-bailian-key')!==window.__oldVoiceInput)")
     busy()
     assert count('testCandidate') == 1 and count('commitTestedKey') == 0
     assert snapshot()['hasKey'] is False
@@ -246,7 +246,7 @@ def run(page, width, motion):
     page.evaluate('window.__holdNextConfiguration=true;window.__finishConfiguration=null')
     before = count('testCandidate')
     start(); busy('preparing')
-    page.wait_for_function("typeof window.__finishConfiguration==='function'")
+    page.wait_for_function("() => (typeof window.__finishConfiguration==='function')")
     page.locator('#ai-key').fill('preflight-replaced-main-key-uvwxy'); page.locator('#ai-key').press('Tab')
     expect(page.locator('#ai-key')).to_have_attribute('placeholder', summary('preflight-replaced-main-key-uvwxy'))
     page.evaluate('window.__finishConfiguration()')
@@ -257,7 +257,7 @@ def run(page, width, motion):
     # Canceled candidates may deliver a late mock ACK, but JS must never request their commit.
     key.fill(DRAFT_KEY); start()
     busy()
-    page.wait_for_function("typeof window.__finishTest==='function'")
+    page.wait_for_function("() => (typeof window.__finishTest==='function')")
     before, started = count('commitTestedKey'), count('testCandidate')
     button.click()
     page.evaluate('window.__finishTest()')
@@ -272,7 +272,7 @@ def run(page, width, motion):
         page.locator('#voice-bailian-workspace').fill('verified-workspace')
         set_region('新加坡')
         page.evaluate('window.__finishTest=null')
-        start(); page.wait_for_function("typeof window.__finishTest==='function'")
+        start(); page.wait_for_function("() => (typeof window.__finishTest==='function')")
         before = count('commitTestedKey')
         if change == 'key':
             key.fill('another-uncommitted-candidate-54321')
@@ -300,7 +300,7 @@ def run(page, width, motion):
             set_region('新加坡')
         page.evaluate('window.__finishCommit=null')
         start()
-        page.wait_for_function("typeof window.__finishCommit==='function'")
+        page.wait_for_function("() => (typeof window.__finishCommit==='function')")
         busy()
         outcomes = page.evaluate('window.__voiceCommitOutcomes.length')
         if change == 'cancel':
@@ -330,7 +330,7 @@ def run(page, width, motion):
     shared.uncheck(); key.fill(DRAFT_KEY)
     page.locator('#voice-bailian-workspace').fill('verified-workspace')
     set_region('新加坡'); start()
-    page.wait_for_function("typeof window.__finishTest==='function'")
+    page.wait_for_function("() => (typeof window.__finishTest==='function')")
     before, commits = count('cancel'), count('commitTestedKey')
     page.locator('#sp-ai-settings [data-act="back"]').click()
     page.wait_for_function('(n)=>window.__voiceCalls.filter(x=>x.method==="cancel").length>n', arg=before)

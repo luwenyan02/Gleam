@@ -71,7 +71,7 @@ def run(page, width):
       threshold.value = '85';
       threshold.dispatchEvent(new Event('change', { bubbles: true }));
     }""")
-    page.wait_for_function('window.__focusedKeyRendered')
+    page.wait_for_function('() => (window.__focusedKeyRendered)')
     assert page.evaluate("window.__focusedKeyNode === document.querySelector('#ai-key')")
     expect(field).to_be_focused()
     expect(field).to_have_value('')
@@ -96,7 +96,7 @@ def run(page, width):
       threshold.value = '90';
       threshold.dispatchEvent(new Event('change', { bubbles: true }));
     }""")
-    page.wait_for_function('window.__draftRefreshes > 0')
+    page.wait_for_function('() => (window.__draftRefreshes > 0)')
     expect(field).to_have_value(draft)
     assert page.evaluate("window.__draftNode === document.querySelector('#ai-key')")
     expect(field).to_be_focused()
@@ -122,11 +122,11 @@ def run(page, width):
     # Saving updates the old placeholder before settings-changed queues a full
     # refresh. Wait for that saved-state render, not merely the earlier text update,
     # before checking layout or scrolling a card that the refresh will replace.
-    page.wait_for_function("""({previous, expected}) => {
+    page.wait_for_function("""() => (({previous, expected}) => {
       const current = document.querySelector('#ai-key');
       return !previous.isConnected && current && current !== previous
         && current.value === '' && current.placeholder === expected;
-    }""", arg={'previous': before_short_save, 'expected': '••••••'})
+    })""", arg={'previous': before_short_save, 'expected': '••••••'})
     before_short_save.dispose()
     expect(field).to_have_value('')
     expect(field).to_have_attribute('placeholder', '••••••')

@@ -7,23 +7,36 @@ import { requestToolTurn } from '../repo/aiRepo';
 import { recheck, trialReply } from '../repo/ledgerRecheck';
 import { guard, type Destination } from '../repo/readPlanner';
 import { getSetting } from '../repo/settingsRepo';
+import { listPersonalMemories } from '../repo/personalMemoryRepo';
 import type { AgentOptions, TaskAnswer } from '../repo/taskAgent';
+import type { TaskData } from '../repo/taskData';
 import { AgentError, type ToolRequest } from '../taskLoop';
+import type { ChatWebSearch } from '../types';
 import { createSessionConsent, destinationKey, type SessionConsent } from './consent';
 import { runLiteLoop, type LiteObservation, type LiteSource } from './loop';
 import { applyMoneyCheck } from './money';
-import { createToolsContext, createLiteTools, type LiteTrialSnapshot, type ToolsContext } from './tools';
+import {
+  canUseLiteWebSearch,
+  createToolsContext,
+  createLiteTools,
+  type LiteTrialSnapshot,
+  type ToolsContext,
+} from './tools';
 import { createLiteTranscript, type LiteTranscript, type ToolRecordMeta } from './transcript';
 
-function buildSystemPrompt(today: string, allowedSources?: readonly LiteSource[]): string {
+function buildSystemPrompt(today: string, allowedSources?: readonly LiteSource[], webSearchAvailable = false): string {
   const scopeLine = allowedSources?.length
     ? `用户本次已限定仅允许读取以下本机资料：${allowedSources.map((s) => SOURCE_NAMES[s]).join('、')}。不要尝试读取未选中的资料来源；若问题依赖未选中的来源，请直接提示用户放宽本次范围。`
     : '';
+  const webSearchLine = webSearchAvailable
+    ? '公开的实时信息或外部常识（如天气、新闻、百科、公开票价/路线等）请直接调用 web_search 检索，不要擅自调用本机账单、日记、打卡、心愿或活动记录工具去翻查用户的本地记录；调用 web_search 时 query 只填简洁公开检索词，严禁包含个人记忆或任何本机隐私原文。仅当用户询问自己的记账、消费、日记、打卡、心愿、安排或明确要求“在拾光里查”时，才调用本机工具。'
+    : '当前未开启联网搜索（可能因模型不支持联网、用户禁止联网或限定了本机资料范围）。遇到天气、新闻、实时行情等需要联网的公开问题时，请直接如实说明当前无法联网查询，切勿擅自调用本机账单、日记、打卡或活动记录工具去搜索公开问题。';
   return [
     '你是拾光，本地优先的个人记账与生活记录助手。本机提供查账、生活记录、安排、打卡、试算和代办草稿工具。',
     `当前本地日期：${today}。未指定年份的相对时间（如“本月”“十一月”“上个月”“去年”）均以此日期为准推算；历史记录（账单、生活记录、打卡）查询截止日 to 不得晚于今天；查询「我的安排」（query_plans）支持未来日期。`,
+    webSearchLine,
     '账本口径：人民币以分核算（1 元 = 100 分）；转账与借贷不算日常收支；query_ledger 返回的 summary.expenseFen 与分组 groups[].expenseFen 均已扣除关联退款与已冲抵报销，本身就是净支出，切勿再减去 refundFen；若含 grossExpenseFen 则为扣减前原支出合计；涉及试算调整后必须以最新 totalFen 为准。',
-    '金额严谨性：回复中只直接引用工具返回的金额字段（如 expenseFen、incomeFen、grossExpenseFen、refundFen、reimbursedOffsetFen、amountFen、netFen、totalFen、linkedTotals 中的 *Fen 字段及 statistics 返回的极值/均值）或用户原话中的数字；不要自行心算并输出工具未提供的差额、超支/结余额、部分项小计、近似取整金额或衍生均值（对比两项或对照预算时，直接并列各自金额说明高低或是否超出即可；如需极值或均值，请通过 query_ledger 的 statistics 参数获取）。',
+    '金额严谨性：回复中只直接引用工具返回的金额字段（如 expenseFen、incomeFen、grossExpenseFen、refundFen、reimbursedOffsetFen、amountFen、netFen、totalFen、linkedTotals 中的 *Fen 字段及 statistics 返回的极值/均值）、联网检索返回的公开价格或用户原话中的数字；不要自行心算并输出工具未提供的差额、超支/结余额、部分项小计、近似取整金额或衍生均值（对比两项或对照预算时，直接并列各自金额说明高低或是否超出即可；如需极值或均值，请通过 query_ledger 的 statistics 参数获取）。',
     '查账先调用 query_ledger 取得 ref 与行号，需要假设排除/恢复/重置时对已有 ref 调用 ledger_trial；查询用户已保存的日程、待办或「我的安排」时，调用 query_plans（可按 filter=all/today/upcoming/undated/overdue、日期范围 from/to 或关键词 terms 筛选）；起草安排或心愿请调用 draft_action。',
     '查询心愿或日记是否有关联账单及明细时，调用 query_life 并设 mode="linked"、from="all"（除非用户限定账单日期）、sources 同时包含 "wish"/"diary" 与 "ledger"，不要只按心愿标题去 query_ledger 搜关键词；未查 ledger 时不得断言没有关联账单。',
     scopeLine,
@@ -50,6 +63,7 @@ const TOOL_STEPS: Record<string, string> = {
   query_records: '核对活动与消费记录',
   ledger_trial: '执行本机试算',
   draft_action: '起草代办事项',
+  web_search: '联网检索',
 };
 
 interface LiteSessionState {
@@ -58,6 +72,7 @@ interface LiteSessionState {
   consent: SessionConsent;
   transcript: LiteTranscript;
   ledgerRefs: ToolsContext['ledgerRefs'];
+  privateRecords: Array<{ turnCursor: number; record: TaskData }>;
   refSeq: number;
 }
 
@@ -78,6 +93,7 @@ function getOrCreateSession(sessionKey: string, destination: Destination): LiteS
       consent: createSessionConsent(destination),
       transcript: createLiteTranscript(),
       ledgerRefs: new Map(),
+      privateRecords: [],
       refSeq: 0,
     };
     sessions.set(sessionKey, state);
@@ -112,6 +128,8 @@ export interface LiteTaskOptions extends Pick<
   allowedSources?: readonly LiteSource[];
   maxSteps?: number;
   timeoutMs?: number;
+  onSearch?: (state: ChatWebSearch) => void;
+  searchFn?: ToolsContext['searchFn'];
   requestFn?: (destination: Destination, input: ToolRequest) => Promise<unknown>;
 }
 
@@ -145,6 +163,14 @@ function summarizeObservation(tool: string, value: unknown): string {
       note: '历史安排明细已压缩，如需核对请重新调用 query_plans',
     });
   }
+  if (tool === 'web_search') {
+    return JSON.stringify({
+      compressed: true,
+      tool,
+      status: value.status,
+      note: '历史联网检索结果已压缩，如需最新信息请重新调用 web_search',
+    });
+  }
   return JSON.stringify({ compressed: true, tool, note: '历史详细内容已压缩，如需查看明细可重新查询' });
 }
 
@@ -162,6 +188,7 @@ export async function runLiteTask(opts: LiteTaskOptions): Promise<TaskAnswer> {
     for (const [ref, entry] of session.ledgerRefs.entries()) {
       if (entry.createdTurnCursor >= turnCursor) session.ledgerRefs.delete(ref);
     }
+    session.privateRecords = session.privateRecords.filter((entry) => entry.turnCursor < turnCursor);
   }
 
   const steps: string[] = [];
@@ -175,6 +202,10 @@ export async function runLiteTask(opts: LiteTaskOptions): Promise<TaskAnswer> {
     destination: opts.destination,
     autoRecall: opts.autoRecall ?? (await getSetting('life.autoRecall')),
     allowedSources: opts.allowedSources,
+    memory: opts.memory,
+    privateRecords: session.privateRecords.map((entry) => entry.record),
+    onSearch: opts.onSearch,
+    searchFn: opts.searchFn,
     turnCursor,
     ledgerRefs: session.ledgerRefs,
     nextRef: () => `L${++session.refSeq}`,
@@ -197,7 +228,7 @@ export async function runLiteTask(opts: LiteTaskOptions): Promise<TaskAnswer> {
     async run(args: Record<string, unknown>, sig: AbortSignal) {
       const name = tool.schema.function.name;
       opts.onStep?.(TOOL_STEPS[name] ?? name);
-      steps.push(TOOL_STEPS[name] ?? name);
+      if (name !== 'web_search') steps.push(TOOL_STEPS[name] ?? name);
       currentObsMeta = undefined;
       const out = await tool.run(args, sig);
       if (dataToolNames.has(name)) {
@@ -212,7 +243,12 @@ export async function runLiteTask(opts: LiteTaskOptions): Promise<TaskAnswer> {
   const initialUserMsg = { role: 'user', content: userContent };
   const requestFn = opts.requestFn ?? requestToolTurn;
 
-  const systemPrompt = buildSystemPrompt(opts.today, opts.allowedSources);
+  const webSearchAvailable = canUseLiteWebSearch({
+    question: opts.question,
+    destination: opts.destination,
+    allowedSources: opts.allowedSources,
+  });
+  const systemPrompt = buildSystemPrompt(opts.today, opts.allowedSources, webSearchAvailable);
 
   const signals = [opts.signal, session.lifetime.signal, ...(opts.stopSignal ? [opts.stopSignal] : [])];
   if (signals.some((signal) => signal.aborted)) return { reply: '', steps, sources: [], records: [], cancelled: true };
@@ -225,11 +261,21 @@ export async function runLiteTask(opts: LiteTaskOptions): Promise<TaskAnswer> {
       assertModelSend(opts.question);
       await guard(opts.destination, sig, opts.check);
       ctx.autoRecall = opts.autoRecall ?? (await getSetting('life.autoRecall'));
+      let currentMemoryTexts: Set<string> | undefined;
       await session.transcript.revalidate(sig, {
         autoRecall: ctx.autoRecall,
         onInvalidate: (src) => session.consent.revoke(src),
+        verifyMemory: async (memoryText, s) => {
+          s.throwIfAborted();
+          if (!currentMemoryTexts) {
+            const rows = await listPersonalMemories();
+            currentMemoryTexts = new Set(rows.map((m) => m.text));
+          }
+          return currentMemoryTexts.has(memoryText);
+        },
       });
     };
+    ctx.check = () => beforeModelRequest(linkedController.signal);
 
     const request = async (loopMessages: unknown[], loopTools: unknown[], sig: AbortSignal) => {
       // loopMessages[0] 为占位系统提示词，由 transcript.buildRequestMessages 组装完整跨轮历史
@@ -259,11 +305,11 @@ export async function runLiteTask(opts: LiteTaskOptions): Promise<TaskAnswer> {
       const ans = await opts.confirm(
         {
           kind: 'read',
-          title: `允许本次聊天读取${SOURCE_NAMES[source]}？`,
+          title: `允许读取${SOURCE_NAMES[source]}？`,
           target: formattedTarget,
-          content: `本会话内向当前模型（${formattedTarget}）开放读取「${SOURCE_NAMES[source]}」资料。切换模型、关闭页面或点击「撤回授权」后立即失效。`,
-          description: '同一会话同一模型不重复弹窗；原件修改、删除或设为「排除 AI」时会自动撤销对应内容。',
-          accept: '允许本会话读取',
+          content: '',
+          description: '仅当前对话有效，可随时撤回。',
+          accept: '允许读取',
           decline: '暂不允许',
         },
         sig,
@@ -311,6 +357,7 @@ export async function runLiteTask(opts: LiteTaskOptions): Promise<TaskAnswer> {
         throw new Error('智能体执行失败，请稍后重试');
       }
       const errMsg = loopRes.error instanceof Error ? loopRes.error.message : '本次请求中断';
+      for (const record of ctx.records) session.privateRecords.push({ turnCursor, record });
       return {
         reply: `${errMsg}。已查到的部分依据保留在下方。`,
         steps,
@@ -318,6 +365,7 @@ export async function runLiteTask(opts: LiteTaskOptions): Promise<TaskAnswer> {
         records: ctx.records,
         partial: true,
         proposal,
+        ...(ctx.latestSearch ? { search: structuredClone(ctx.latestSearch) } : {}),
       };
     }
 
@@ -358,6 +406,7 @@ export async function runLiteTask(opts: LiteTaskOptions): Promise<TaskAnswer> {
       turnMsgs[turnMsgs.length - 1] = { ...turnMsgs.at(-1)!, content: checked.reply };
     }
     session.transcript.appendTurn(turnCursor, opts.destination, turnMsgs, turnToolMeta);
+    for (const record of ctx.records) session.privateRecords.push({ turnCursor, record });
 
     return {
       reply: checked.reply,
@@ -366,6 +415,7 @@ export async function runLiteTask(opts: LiteTaskOptions): Promise<TaskAnswer> {
       records: ctx.records,
       partial: loopRes.status === 'budget',
       proposal,
+      ...(ctx.latestSearch ? { search: structuredClone(ctx.latestSearch) } : {}),
       ...(trials.length ? { liteTrials: trials } : {}),
     };
   } finally {

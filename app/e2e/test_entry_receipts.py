@@ -36,7 +36,7 @@ def counts(page):
 
 def select(page, files):
     page.locator('#receipt-editor input[type=file]').set_input_files(files)
-    page.wait_for_function("!document.querySelector('[data-receipt-add]').disabled")
+    page.wait_for_function("() => (!document.querySelector('[data-receipt-add]').disabled)")
 
 
 GEOMETRY = r"""() => {
@@ -90,7 +90,7 @@ def run(page, width):
     page.locator('[data-preview="0"]').click()
     page.locator('.receipt-preview').wait_for()
     assert page.locator('.receipt-preview img').get_attribute('alt') == '虚构蓝.png'
-    page.wait_for_function("document.querySelector('.receipt-preview')?.contains(document.activeElement)")
+    page.wait_for_function("() => (document.querySelector('.receipt-preview')?.contains(document.activeElement))")
     page.keyboard.press('Escape'); page.locator('.receipt-preview').wait_for(state='detached')
     page.locator('[data-replace="1"]').click()
     select(page, [image(page, '虚构绿.png', '#36704b')])
@@ -102,7 +102,7 @@ def run(page, width):
     page.locator('#keypad [data-k="1"]').click()
     fail_once(page, 'entryAttachments')
     page.locator('#keypad [data-k="save"]').click()
-    page.wait_for_function("document.querySelector('#toast')?.textContent.includes('虚构写入故障')")
+    page.wait_for_function("() => (document.querySelector('#toast')?.textContent.includes('虚构写入故障'))")
     assert [len(x) for x in counts(page)] == [0, 0, 0]
     page.locator('#keypad [data-k="save"]').click(); page.locator('#sheet.open').wait_for(state='detached')
     rows = counts(page)
@@ -127,11 +127,11 @@ def run(page, width):
     expect(page.locator('#sheet.open #receipt-editor .receipt-item')).to_have_count(1)
     files = [image(page, f'虚构-{i}.png', '#36704b') for i in range(8)]
     page.locator('#sheet.open #receipt-editor input[type=file]').set_input_files(files)
-    page.wait_for_function("document.querySelectorAll('.receipt-item').length === 9")
+    page.wait_for_function("() => (document.querySelectorAll('.receipt-item').length === 9)")
     assert page.locator('[data-receipt-add]').is_disabled()
     assert page.locator('#receipt-editor .receipt-strip').evaluate('e => e.scrollWidth > e.clientWidth')
     page.locator('#keypad [data-k="save"]').click(); page.locator('#sheet.open').wait_for(state='detached')
-    page.wait_for_function("document.querySelectorAll('[data-view-receipt]').length === 9")
+    page.wait_for_function("() => (document.querySelectorAll('[data-view-receipt]').length === 9)")
     geometry = stable_receipt_geometry(page, width)
     # Keep the actual 144px layout requirement. Only tolerate millionth-of-a-pixel
     # DOMRect subtraction noise; this cannot accept a genuinely shrunken control.

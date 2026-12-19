@@ -210,7 +210,7 @@ def check_width(page, width: int) -> None:
     assert page.locator('#rc-type [data-type="income"]').get_attribute("class").endswith("active")
     assert page.locator("#rc-cat").get_attribute("aria-label") == "收入分类"
     assert_equal_widths(page)
-    page.wait_for_function("getComputedStyle(document.querySelector('#toast')).opacity === '0'")
+    page.wait_for_function("() => (getComputedStyle(document.querySelector('#toast')).opacity === '0')")
     page.screenshot(
         path=str(SHOTS / f"recurring-edit-{width}.png"),
         full_page=True,

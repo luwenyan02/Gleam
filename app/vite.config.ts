@@ -23,7 +23,6 @@ export default defineConfig({
       registerType: 'autoUpdate',
       // Native WebViews use packaged assets; only browsers should install the PWA worker.
       injectRegister: false,
-      includeAssets: ['icons/icon-192.png', 'icons/icon-512.png'],
       manifest: {
         name: '拾光',
         short_name: '拾光',
@@ -45,6 +44,7 @@ export default defineConfig({
         skipWaiting: true,
         clientsClaim: true,
         globPatterns: ['**/*.{js,css,html,png,webp,svg,woff2}'],
+        globIgnores: ['build-info.json'],
       },
     }),
   ],

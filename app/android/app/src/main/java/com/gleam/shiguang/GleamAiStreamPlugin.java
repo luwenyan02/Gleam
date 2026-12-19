@@ -95,7 +95,12 @@ public final class GleamAiStreamPlugin extends Plugin {
                     result.put("mcpSession", response.header("Mcp-Session-Id"));
                 }
                 if (!response.isSuccessful() || response.code() == 204 || response.code() == 205) {
-                    // Never read private remote error bodies.
+                    // Never forward raw remote error bodies; only classify safe tool-support signal locally.
+                    if (mcp == null && (response.code() == 400 || response.code() == 422 || response.code() == 501)
+                        && response.body() != null
+                        && GleamAiStreamSession.rejectsTools(response.code(), response.body().byteStream())) {
+                        result.put("toolsUnsupported", true);
+                    }
                     remove(id, session, "HTTP_STATUS");
                     try { response.close(); } catch (RuntimeException ignored) {}
                     pluginCall.resolve(result); return;

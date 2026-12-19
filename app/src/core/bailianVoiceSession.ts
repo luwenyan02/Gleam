@@ -44,7 +44,12 @@ export class BailianVoiceSession {
       session.listener = listener;
       const result = await this.bridge.start({ ...config, sessionId: session.id,
         expectedCredentialRevision: readiness.credentialRevision, consent: true, userInitiated: true });
-      if (this.active !== session || this.disposed || result.sessionId !== session.id) return;
+      if (this.active !== session || this.disposed) return;
+      if (result.sessionId !== session.id) {
+        this.finish(session);
+        this.callbacks.onError('语音会话已失效，请重新开始');
+        return;
+      }
       const text = result.text.trim();
       if (!text || text.length > 500) throw { code: text ? 'SPEECH_TRANSCRIPT_LIMIT' : 'SPEECH_AUDIO_EMPTY', data: { phase: 'transcribing' } };
       this.finish(session);

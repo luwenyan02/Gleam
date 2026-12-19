@@ -1,10 +1,14 @@
 import { isActionDay, parseActionProposal, proposalSchema, type ActionProposal } from '../actionProposal';
 import { PLAN_BUCKETS, formatPlanDate, groupAssistantPlans, type PlanBucket, type PlanFilter } from '../assistantPlanGroups';
+import { webSearchEndpoint } from '../chatWebSearch';
 import { MANUAL_PLAN_SESSION, listAssistantPlans, type AssistantPlan } from '../repo/assistantActionRepo';
 import { db } from '../db';
 import { clueText, evidenceLimitMessage } from '../ledgerEvidence';
 import { taskQueryTool } from '../ledgerPlan';
 import { lifeTool } from '../lifeSearchPlan';
+import { searchBlocked } from '../outbound';
+import { copiesPrivateText } from '../repo/agentFacts';
+import { AiConfigError, requestAiChat } from '../repo/aiRepo';
 import type { LifeSource as LifeSearchSource } from '../repo/lifeEvidence';
 import { recordTool } from '../recordPlan';
 import { dayKey } from '../repo/entryRepo';
@@ -13,7 +17,8 @@ import type { QueryReview } from '../repo/ledgerPlanner';
 import { matchingLifeDays } from '../repo/recordDays';
 import { enrichLifeTaskPayload, readTaskData, type TaskData } from '../repo/taskData';
 import type { Destination } from '../repo/readPlanner';
-import type { Entry } from '../types';
+import { isStructuredReply } from '../taskPresentation';
+import type { ChatWebSearch, Entry } from '../types';
 import { LiteToolError, type LiteSource, type LiteTool } from './loop';
 
 export interface LiteTrialExcludedItem {
@@ -46,6 +51,12 @@ export interface ToolsContext {
   destination: Destination;
   autoRecall: boolean;
   allowedSources?: readonly LiteSource[];
+  memory?: string;
+  privateRecords?: readonly TaskData[];
+  check?: () => Promise<void>;
+  onSearch?: (state: ChatWebSearch) => void;
+  searchFn?: (query: string, signal: AbortSignal, onSearch: (state: ChatWebSearch) => void) => Promise<string>;
+  latestSearch?: ChatWebSearch;
   turnCursor: number;
   ledgerRefs: Map<string, { review: QueryReview; createdTurnCursor: number; originalRecord: TaskData }>;
   nextRef: () => string;
@@ -56,12 +67,27 @@ export interface ToolsContext {
   onProposal?: (proposal: ActionProposal) => void;
 }
 
+export function canUseLiteWebSearch(opts: {
+  question: string;
+  destination: Destination;
+  allowedSources?: readonly LiteSource[];
+}): boolean {
+  if (opts.allowedSources?.length) return false;
+  if (searchBlocked(opts.question)) return false;
+  return !!webSearchEndpoint(opts.destination.baseUrl, opts.destination.model);
+}
+
 export function createToolsContext(options: {
   today: string;
   question: string;
   destination: Destination;
   autoRecall?: boolean;
   allowedSources?: readonly LiteSource[];
+  memory?: string;
+  privateRecords?: readonly TaskData[];
+  check?: () => Promise<void>;
+  onSearch?: (state: ChatWebSearch) => void;
+  searchFn?: ToolsContext['searchFn'];
   ledgerRefs?: ToolsContext['ledgerRefs'];
   nextRef?: () => string;
   turnCursor?: number;
@@ -75,6 +101,11 @@ export function createToolsContext(options: {
     destination: options.destination,
     autoRecall: options.autoRecall ?? true,
     ...(options.allowedSources?.length ? { allowedSources: [...options.allowedSources] } : {}),
+    ...(options.memory ? { memory: options.memory } : {}),
+    ...(options.privateRecords?.length ? { privateRecords: [...options.privateRecords] } : {}),
+    ...(options.check ? { check: options.check } : {}),
+    ...(options.onSearch ? { onSearch: options.onSearch } : {}),
+    ...(options.searchFn ? { searchFn: options.searchFn } : {}),
     turnCursor: options.turnCursor ?? 0,
     ledgerRefs: options.ledgerRefs ?? new Map(),
     nextRef: options.nextRef ?? (() => `L${++seq}`),
@@ -804,8 +835,18 @@ export function createLiteTools(ctx: ToolsContext): LiteTool[] {
         }
       });
 
-      const totalFen = nextReview.results[groupIdx].summary.expenseFen;
-      const originalTotalFen = trial.original.results[groupIdx].summary.expenseFen;
+      const planTypes = nextReview.plans[groupIdx]?.types ?? ['expense'];
+      const pickTrialTotalFen = (summary: QueryReview['results'][number]['summary']): number => {
+        if (planTypes.includes('expense')) return summary.expenseFen;
+        if (planTypes.includes('income')) return summary.incomeFen;
+        if (planTypes.includes('transfer')) return summary.transferFen;
+        if (planTypes.includes('loan')) return summary.loanFen ?? 0;
+        if (planTypes.includes('refund')) return summary.refundFen;
+        if (planTypes.includes('reimbursement')) return summary.reimbursementFen ?? summary.incomeFen;
+        return summary.expenseFen;
+      };
+      const totalFen = pickTrialTotalFen(nextReview.results[groupIdx].summary);
+      const originalTotalFen = pickTrialTotalFen(trial.original.results[groupIdx].summary);
 
       ctx.turnTrials.set(key, {
         ref,
@@ -853,6 +894,129 @@ export function createLiteTools(ctx: ToolsContext): LiteTool[] {
     },
   };
 
+  const copiesLitePrivateText = (query: string, records: readonly TaskData[]): boolean => {
+    const norm = (s: string) => s.normalize('NFKC').toLowerCase().replace(/[\s\u200b-\u200f\ufeff]/gu, '');
+    const q = norm(query);
+    if (!q) return false;
+    const userQ = norm(ctx.question);
+    const leaked = (raw: unknown): boolean => {
+      if (typeof raw !== 'string') return false;
+      const frag = norm(raw);
+      return frag.length >= 6 && !userQ.includes(frag) && q.includes(frag);
+    };
+    for (const r of records) {
+      if (r.life?.result?.rows) {
+        for (const row of r.life.result.rows) {
+          if (leaked(row.title) || leaked(row.detail)) return true;
+        }
+      }
+      if (r.ledger?.results) {
+        for (const res of r.ledger.results) {
+          for (const row of res.rows ?? []) {
+            if (leaked(row.clue?.snippet) || leaked(row.label)) return true;
+          }
+        }
+      }
+      if (r.sourceIds?.includes('plans') && r.payload && typeof r.payload === 'object') {
+        const items = (r.payload as { items?: Array<{ title?: unknown; note?: unknown }> }).items;
+        if (Array.isArray(items)) {
+          for (const item of items) {
+            if (leaked(item?.note) || leaked(item?.title)) return true;
+          }
+        }
+      }
+    }
+    return false;
+  };
+
+  const webSearch: LiteTool = {
+    schema: {
+      type: 'function',
+      function: {
+        name: 'web_search',
+        description:
+          '联网检索公开实时信息（如天气、新闻、百科、公开票价/路线等）。仅填写简洁的公开检索词，严禁包含账单、日记、个人记忆或任何本机隐私原文。',
+        parameters: {
+          type: 'object',
+          additionalProperties: false,
+          required: ['query'],
+          properties: {
+            query: {
+              type: 'string',
+              minLength: 1,
+              maxLength: 600,
+              description: '公开检索词（必要时包含城市、日期或主题，不含任何个人隐私内容）',
+            },
+          },
+        },
+      },
+    },
+    sources: () => [],
+    async run(args, signal) {
+      const query = typeof args.query === 'string' ? args.query.trim() : '';
+      if (!query || query.length > 600) {
+        throw new LiteToolError('搜索条件无效，请提供简洁的公开检索词。');
+      }
+      const allPrivate: TaskData[] = [...(ctx.privateRecords ?? []), ...ctx.records];
+      if (copiesPrivateText(query, ctx.memory, allPrivate) || copiesLitePrivateText(query, allPrivate)) {
+        throw new LiteToolError('检索词包含本机私人原文，已阻止联网发送。请改用不含个人隐私的公开检索词。');
+      }
+
+      let state: ChatWebSearch | undefined;
+      const handleSearch = (next: ChatWebSearch) => {
+        state = structuredClone(next);
+        ctx.latestSearch = state;
+        ctx.onSearch?.(state);
+      };
+
+      let text: string;
+      try {
+        text = ctx.searchFn
+          ? await ctx.searchFn(query, signal, handleSearch)
+          : await requestAiChat({
+              expectedDestination: ctx.destination,
+              signal,
+              privateContent: true,
+              requireComplete: true,
+              beforeSend: ctx.check,
+              searchRequired: true,
+              onSearch: handleSearch,
+              messages: [{ role: 'user', content: query }],
+            });
+      } catch (err) {
+        if (signal.aborted || (err instanceof DOMException && err.name === 'AbortError')) throw err;
+        if (err instanceof AiConfigError) throw err;
+        handleSearch({ status: 'failed', sources: [] });
+        throw new LiteToolError(err instanceof Error && err.message ? err.message : '本次联网请求失败，请重试');
+      }
+
+      if (state?.status === 'searched' && text.trim() && !isStructuredReply(text)) {
+        return {
+          source: '联网检索',
+          status: 'searched',
+          content: text.slice(0, 6000),
+          partial: text.length > 6000,
+          sources: state.sources.map((s) => ({ title: s.title, url: s.url })),
+        };
+      }
+      if (state?.status === 'unknown' && text.trim() && !isStructuredReply(text)) {
+        return {
+          source: '联网检索',
+          status: 'unknown',
+          content: text.slice(0, 6000),
+          partial: text.length > 6000,
+          note: '服务端未返回检索计数，请结合返回内容谨慎说明，切勿编造未返回的信息。',
+        };
+      }
+      return {
+        source: '联网检索',
+        status: state?.status ?? 'not-used',
+        searched: false,
+        note: '本次未获得可核对的联网检索结果，请如实告知用户暂时无法核实实时信息，不要编造。',
+      };
+    },
+  };
+
   const tools: LiteTool[] = [];
   if (!allowedSet || allowedSet.has('ledger')) tools.push(queryLedger);
   if (!allowedSet || allowedSet.has('diary') || allowedSet.has('wish') || allowedSet.has('memory')) {
@@ -865,5 +1029,6 @@ export function createLiteTools(ctx: ToolsContext): LiteTool[] {
   }
   if (!allowedSet || allowedSet.has('ledger')) tools.push(ledgerTrial);
   tools.push(draftAction);
+  if (canUseLiteWebSearch(ctx)) tools.push(webSearch);
   return tools;
 }

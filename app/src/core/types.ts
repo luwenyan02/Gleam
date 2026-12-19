@@ -517,8 +517,8 @@ export const SETTING_DEFAULTS = {
   /* ── [M3] 新增设置键 ── */
   /** 上次成功备份时间（毫秒时间戳，0 = 从未备份），用于状态展示 */
   'backup.lastBackupAt': 0,
-  /** 应用锁 PIN（SHA-256(盐+PIN) 十六进制 + 盐），null = 未开启 */
-  'security.pin': null as { hash: string; salt: string } | null,
+  /** 应用锁 PIN（PBKDF2-SHA256 哈希 + 盐，兼容旧版单轮 SHA-256 并在验证后平滑升级），null = 未开启 */
+  'security.pin': null as { hash: string; salt: string; algo?: 'pbkdf2-sha256'; iterations?: number } | null,
   /** WebAuthn 平台认证器凭据（base64url 编码的 credential id），null = 未启用 */
   'security.webauthn': null as { credId: string } | null,
   /** 旧版 IndexedDB 明文凭据已迁移并清空。 */

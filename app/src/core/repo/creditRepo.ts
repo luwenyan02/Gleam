@@ -34,23 +34,27 @@ function overlaps(a: { periodStart: number; periodEnd: number }, b: { periodStar
 export async function addCreditStatement(input: NewCreditStatement): Promise<number> {
   assertFen(input.amountDue, '本期应还');
   if (input.periodEnd < input.periodStart) throw new Error('账单区间结束不能早于开始');
-  const clash = await db.creditStatements.where('accountId').equals(input.accountId).toArray();
-  if (clash.some((row) => overlaps(row, input))) throw new Error('账单区间与已有账单重叠');
-  const id = await db.creditStatements.add(stamp({ ...input }) as CreditStatement);
+  const id = await db.transaction('rw', db.creditStatements, async () => {
+    const clash = await db.creditStatements.where('accountId').equals(input.accountId).toArray();
+    if (clash.some((row) => overlaps(row, input))) throw new Error('账单区间与已有账单重叠');
+    return db.creditStatements.add(stamp({ ...input }) as CreditStatement);
+  });
   emit('credit-changed', { statementId: id });
   return id;
 }
 
 /** 修改账单字段；区间重叠检查排除自身。 */
 export async function updateCreditStatement(id: number, patch: Partial<NewCreditStatement>): Promise<void> {
-  const current = await db.creditStatements.get(id);
-  if (!current) throw new Error('账单不存在');
-  const merged = { ...current, ...patch };
-  if (merged.amountDue !== current.amountDue) assertFen(merged.amountDue, '本期应还');
-  if (merged.periodEnd < merged.periodStart) throw new Error('账单区间结束不能早于开始');
-  const clash = await db.creditStatements.where('accountId').equals(merged.accountId).toArray();
-  if (clash.some((row) => row.id !== id && overlaps(row, merged))) throw new Error('账单区间与已有账单重叠');
-  await db.creditStatements.update(id, { ...merged, updatedAt: now() });
+  await db.transaction('rw', db.creditStatements, async () => {
+    const current = await db.creditStatements.get(id);
+    if (!current) throw new Error('账单不存在');
+    const merged = { ...current, ...patch };
+    if (merged.amountDue !== current.amountDue) assertFen(merged.amountDue, '本期应还');
+    if (merged.periodEnd < merged.periodStart) throw new Error('账单区间结束不能早于开始');
+    const clash = await db.creditStatements.where('accountId').equals(merged.accountId).toArray();
+    if (clash.some((row) => row.id !== id && overlaps(row, merged))) throw new Error('账单区间与已有账单重叠');
+    await db.creditStatements.update(id, { ...merged, updatedAt: now() });
+  });
   emit('credit-changed', { statementId: id });
 }
 
@@ -63,14 +67,14 @@ export async function deleteCreditStatement(id: number): Promise<void> {
   emit('credit-changed', { statementId: id });
 }
 
-async function effectivePayments(statementId: number): Promise<CreditStatementSummary['payments']> {
+async function effectivePayments(statementId: number, cardAccountId: number): Promise<CreditStatementSummary['payments']> {
   const payments = await db.creditPayments.where('statementId').equals(statementId).toArray();
   const entries = await db.entries.bulkGet(payments.map((p) => p.entryId));
   return payments.map((payment, i) => {
     const entry = entries[i];
-    const entryDeleted = !entry || entry.deletedAt !== 0;
+    const invalid = !entry || entry.deletedAt !== 0 || entry.type !== 'transfer' || entry.toAccountId !== cardAccountId;
     const entryAmount = entry?.amount ?? 0;
-    return { ...payment, entryAmount, entryDeleted, effectiveAmount: entryDeleted ? 0 : Math.min(payment.allocatedAmount, entryAmount) };
+    return { ...payment, entryAmount, entryDeleted: invalid, effectiveAmount: invalid ? 0 : Math.min(payment.allocatedAmount, entryAmount) };
   });
 }
 
@@ -78,7 +82,7 @@ async function effectivePayments(statementId: number): Promise<CreditStatementSu
 export async function getCreditStatementSummary(statementId: number): Promise<CreditStatementSummary | undefined> {
   const statement = await db.creditStatements.get(statementId);
   if (!statement) return undefined;
-  const payments = await effectivePayments(statementId);
+  const payments = await effectivePayments(statementId, statement.accountId);
   const paid = payments.reduce((sum, p) => sum + p.effectiveAmount, 0);
   const account = await db.accounts.get(statement.accountId);
   return {
@@ -99,7 +103,7 @@ export async function listCreditStatementSummaries(accountId: number): Promise<C
   const totalDebt = account ? Math.max(0, -account.balance) : 0;
   const out: CreditStatementSummary[] = [];
   for (const statement of statements) {
-    const payments = await effectivePayments(statement.id!);
+    const payments = await effectivePayments(statement.id!, statement.accountId);
     const paid = payments.reduce((sum, p) => sum + p.effectiveAmount, 0);
     out.push({ statement, amountDue: statement.amountDue, paid, remaining: Math.max(0, statement.amountDue - paid), totalDebt, payments });
   }
@@ -116,8 +120,9 @@ export async function linkExistingCreditPayment(input: { statementId: number; en
     if (!entry || entry.deletedAt !== 0) throw new Error('流水不存在或已删除');
     if (entry.type !== 'transfer' || entry.toAccountId !== statement.accountId) throw new Error('仅转入该信用卡的转账可关联为还款');
     assertFen(input.allocatedAmount, '关联金额');
+    if (input.allocatedAmount <= 0) throw new Error('关联金额须大于 0');
     if (input.allocatedAmount > entry.amount) throw new Error('关联金额超出流水金额');
-    const paid = (await effectivePayments(statement.id!)).reduce((sum, p) => sum + p.effectiveAmount, 0);
+    const paid = (await effectivePayments(statement.id!, statement.accountId)).reduce((sum, p) => sum + p.effectiveAmount, 0);
     const remaining = Math.max(0, statement.amountDue - paid);
     if (input.allocatedAmount > remaining) throw new Error('关联金额超出本期剩余应还');
     const id = await db.creditPayments.add(stamp({ statementId: statement.id!, entryId: input.entryId, allocatedAmount: input.allocatedAmount }) as CreditPayment);
@@ -134,7 +139,7 @@ export async function createAndLinkCreditPayment(input: {
   return db.transaction('rw', [db.creditStatements, db.creditPayments, db.entries, db.accounts, db.entryTags], async () => {
     const statement = await db.creditStatements.get(input.statementId);
     if (!statement) throw new Error('账单不存在');
-    const paid = (await effectivePayments(statement.id!)).reduce((sum, p) => sum + p.effectiveAmount, 0);
+    const paid = (await effectivePayments(statement.id!, statement.accountId)).reduce((sum, p) => sum + p.effectiveAmount, 0);
     const remaining = Math.max(0, statement.amountDue - paid);
     const allocated = Math.min(input.amount, remaining);
     const entryId = await addEntry({

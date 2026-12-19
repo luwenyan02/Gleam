@@ -170,7 +170,15 @@ export class RealtimeVoice {
         // enabled=false 仍会发出静音 RTP；Qwen-Audio 要求配置前完全没有音频。
         await sender.replaceTrack(null);
       }
-      const bind = (channel: RTCDataChannel) => { channel.onmessage = event => this.receive(String(event.data), channel); };
+      const bind = (channel: RTCDataChannel) => {
+        channel.onmessage = event => this.receive(String(event.data), channel);
+        channel.onclose = () => {
+          if (!this.closed) {
+            this.options.onStatus('连接已断开，麦克风已关闭');
+            this.close();
+          }
+        };
+      };
       bind(pc.createDataChannel('oai-events'));
       pc.ondatachannel = event => bind(event.channel);
       pc.ontrack = event => {
@@ -196,8 +204,10 @@ export class RealtimeVoice {
         headers: { 'Content-Type': 'application/json', 'X-Gleam-Voice': '1' },
         body: JSON.stringify({ model: this.options.model, region: this.options.region, workspace: this.options.workspace, sdp: pc.localDescription!.sdp }),
       });
-      const result = await response.json();
-      if (!response.ok) throw new Error(typeof result.error === 'string' ? result.error : '语音连接失败');
+      const result = await response.json().catch(() => null) as { error?: unknown; sdp?: unknown } | null;
+      if (!response.ok || !result || typeof result.sdp !== 'string') {
+        throw new Error(typeof result?.error === 'string' ? result.error : '语音连接失败');
+      }
       if (!this.closed) await pc.setRemoteDescription({ type: 'answer', sdp: result.sdp });
     } catch (error) {
       if (!this.closed) { this.options.onStatus(error instanceof DOMException && error.name === 'NotAllowedError' ? '麦克风未获授权，可在浏览器设置中允许后重试' : error instanceof Error ? error.message : '语音连接失败'); this.close(); }

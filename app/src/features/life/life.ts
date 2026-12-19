@@ -7,7 +7,6 @@
  * 视觉结构与原型 index.html #page-life（L611-677）一致；数据一律经 lifeRepo。
  */
 import './life.css';
-import { openLifeReview } from './lifeReview';
 import { iconHtml } from '../../assets/icons';
 import { esc } from '../../core/esc';
 import { on } from '../../core/store';
@@ -27,8 +26,7 @@ import { showToast } from '../shell/toast';
 import { confirmDialog } from '../shell/dialog';
 import type { Habit, LifeNote } from '../../core/types';
 import { openLifeComposer } from './lifeComposer';
-import { initLifeChat, openLifeChat } from './lifeChat';
-import { initLifeEdition, openLifeEdition } from './lifeEdition';
+import { openLifeChat, preloadLifeChat } from './lifeChatLazy';
 import { openLifeLists } from './lifeLists';
 import { groupAssistantPlans } from '../../core/assistantPlanGroups';
 import { listAssistantPlans, observeAssistantPlans, type AssistantPlan } from '../../core/repo/assistantActionRepo';
@@ -103,10 +101,20 @@ function endOfMonth(monthStart: number): number {
   return new Date(d.getFullYear(), d.getMonth() + 1, 1).getTime() - 1;
 }
 
+let editionReady: Promise<typeof import('./lifeEdition')> | undefined;
+function openLazyLifeEdition(): void {
+  editionReady ??= import('./lifeEdition').then((mod) => {
+    mod.initLifeEdition();
+    return mod;
+  }).catch((err) => {
+    editionReady = undefined;
+    throw err;
+  });
+  void editionReady.then((mod) => mod.openLifeEdition());
+}
+
 /** 注册生活一级页（覆盖 page-life 占位），main.ts 调用一次 */
 export function initLife(): void {
-  initLifeEdition();
-  initLifeChat();
   // 底部对话入口（shell 挂载，mountShell 先于本函数）：直接绑定，
   // shell 不感知 life 模块；节点常驻，一次绑定永久有效
   document.getElementById('fab-life')?.addEventListener('click', () => { void openLifeChat(); });
@@ -141,8 +149,8 @@ export function initLife(): void {
         const target = e.target as HTMLElement;
         if (target.closest('[data-life-capture]')) { void openLifeComposer(); return; }
         if (target.closest('[data-life-chat]')) { void openLifeChat(); return; }
-        if (target.closest('[data-life-review]')) { openLifeReview(viewMonth); return; }
-        if (target.closest('[data-life-edition]')) { openLifeEdition(); return; }
+        if (target.closest('[data-life-review]')) { void import('./lifeReview').then((m) => m.openLifeReview(viewMonth)); return; }
+        if (target.closest('[data-life-edition]')) { openLazyLifeEdition(); return; }
         const lists = target.closest('[data-life-lists]');
         if (lists) { openLifeLists(lists.hasAttribute('data-has-plans')); return; }
         if (target.closest('#lf-prev')) { shiftMonth(-1); return; }
@@ -196,14 +204,22 @@ export function initLife(): void {
         error: () => { if (el.isConnected) paintListBadge(el, []); },
       });
     },
-    onShow() { void refresh(); },
+    onShow() { needsRefresh = false; void preloadLifeChat().catch(() => {}); void refresh(); },
+    onReveal() { if (needsRefresh) { needsRefresh = false; void refresh(); } },
   });
 
-  // 记录/账单变化时刷新（一级页常驻，不退订，与 home 同策略）
+  // 记录/账单变化时仅当前页可见才立即刷新，后台仅标脏，避免每记一笔就重建全部生活照片 URL
   for (const ev of ['life-changed', 'entries-changed'] as const) {
-    on(ev, () => { if (root?.isConnected) void refresh(); });
+    on(ev, () => {
+      if (!root?.isConnected) return;
+      if (root.classList.contains('is-active')) void refresh();
+      else needsRefresh = true;
+    });
   }
 }
+
+let needsRefresh = false;
+let pendingFocusNoteId: number | undefined;
 
 function shiftMonth(delta: number): void {
   const d = new Date(viewMonth);
@@ -212,16 +228,13 @@ function shiftMonth(delta: number): void {
   void refresh();
 }
 
-/** 搜索命中生活记录时定位：切到记录所在月份，刷新后滚动到该卡片并短暂高亮。 */
+/** 搜索命中生活记录时定位：切到记录所在月份，若「拾光」页尚未渲染则挂起，待渲染完成后滚动并高亮。 */
 export function focusLifeRecord(noteId: number, occurredAt: number): void {
   viewMonth = startOfMonth(occurredAt);
-  void refresh().then(() => {
-    const card = root?.querySelector<HTMLElement>(`[data-note="${noteId}"]`);
-    if (!card) return;
-    card.scrollIntoView({ block: 'center', behavior: 'smooth' });
-    card.classList.add('lf-focus');
-    setTimeout(() => card.classList.remove('lf-focus'), 1600);
-  });
+  pendingFocusNoteId = noteId;
+  if (root?.isConnected && root.classList.contains('is-active')) {
+    void refresh();
+  }
 }
 
 async function refresh(): Promise<void> {
@@ -350,6 +363,16 @@ async function refresh(): Promise<void> {
     return;
   }
   feed.innerHTML = timeline.map((item) => item.html).join('');
+  if (pendingFocusNoteId != null) {
+    const targetId = pendingFocusNoteId;
+    pendingFocusNoteId = undefined;
+    const card = el.querySelector<HTMLElement>(`[data-note="${targetId}"]`);
+    if (card) {
+      card.scrollIntoView({ block: 'center', behavior: 'smooth' });
+      card.classList.add('lf-focus');
+      setTimeout(() => card.classList.remove('lf-focus'), 1600);
+    }
+  }
 }
 
 /* ── 习惯打卡 ─────────────────── */

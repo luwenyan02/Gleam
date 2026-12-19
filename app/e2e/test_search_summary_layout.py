@@ -83,7 +83,7 @@ def run(browser, width, scale, theme):
         assert row.evaluate('e => e.scrollWidth > e.clientWidth'), 'Long amounts should scroll locally'
         row.hover()
         page.mouse.wheel(1000, 0)
-        page.wait_for_function('document.querySelector(".sr-summary-row").scrollLeft > 0')
+        page.wait_for_function('() => (document.querySelector(".sr-summary-row").scrollLeft > 0)')
     income = row.locator('[data-sf="income"]')
     income.scroll_into_view_if_needed()
     expect(income).to_be_in_viewport()

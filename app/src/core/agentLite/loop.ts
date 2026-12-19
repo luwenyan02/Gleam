@@ -59,10 +59,16 @@ const SOURCE_LABELS: Record<LiteSource, string> = {
   plans: '我的安排',
 };
 
-function normalizeCalls(rawCalls: unknown[]): ParsedCall[] {
+function normalizeCalls(rawCalls: unknown[], step: number, usedIds: Set<string>): ParsedCall[] {
   return rawCalls.map((raw, index) => {
     const fn = isObject(raw) && isObject(raw.function) ? raw.function : undefined;
-    const id = isObject(raw) && typeof raw.id === 'string' && raw.id ? raw.id : `call_${index + 1}`;
+    const rawId = isObject(raw) && typeof raw.id === 'string' && raw.id.trim() ? raw.id.trim() : '';
+    let id = rawId && !usedIds.has(rawId) ? rawId : `step${step + 1}_call_${index + 1}`;
+    let seq = 2;
+    while (usedIds.has(id)) {
+      id = `step${step + 1}_call_${index + 1}_${seq++}`;
+    }
+    usedIds.add(id);
     const name = typeof fn?.name === 'string' ? fn.name : '';
     const rawArguments = typeof fn?.arguments === 'string' ? fn.arguments : '';
     return { id, name, rawArguments };
@@ -94,9 +100,20 @@ export async function runLiteLoop(options: LiteLoopOptions): Promise<LiteLoopRes
     if (controller.signal.aborted) reject(controller.signal.reason);
     else controller.signal.addEventListener('abort', () => reject(controller.signal.reason), { once: true });
   });
+  abortedPromise.catch(() => {});
   const race = <T>(p: Promise<T>): Promise<T> => Promise.race([p, abortedPromise]);
 
   const messages = [...options.messages];
+  const usedCallIds = new Set<string>();
+  for (const msg of messages) {
+    if (!isObject(msg)) continue;
+    if (typeof msg.tool_call_id === 'string' && msg.tool_call_id) usedCallIds.add(msg.tool_call_id);
+    if (Array.isArray(msg.tool_calls)) {
+      for (const tc of msg.tool_calls) {
+        if (isObject(tc) && typeof tc.id === 'string' && tc.id) usedCallIds.add(tc.id);
+      }
+    }
+  }
   const observations: LiteObservation[] = [];
   const registry = new Map(options.tools.map((t) => [t.schema.function.name, t]));
   const toolSchemas = options.tools.map((t) => t.schema);
@@ -132,7 +149,7 @@ export async function runLiteLoop(options: LiteLoopOptions): Promise<LiteLoopRes
         return { status: 'answered', reply, messages, observations };
       }
 
-      const calls = normalizeCalls(rawCalls);
+      const calls = normalizeCalls(rawCalls, step, usedCallIds);
       const assistantCalls = calls.map((c, idx) => {
         const raw = isObject(rawCalls[idx]) ? rawCalls[idx] : {};
         return { ...raw, id: c.id, type: 'function', function: { name: c.name, arguments: c.rawArguments } };

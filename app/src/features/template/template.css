@@ -17,3 +17,5 @@
 .tm-account-field>#tf-account{flex:1;min-width:0;justify-content:flex-start}
 .tm-account-field>#tf-account span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis}
 .tm-account-field>#tf-account svg{flex:none}
+.cm-sheet-head{display:flex;align-items:center;gap:12px;margin-bottom:4px}
+.cm-sheet-head .sheet-title{flex:1}

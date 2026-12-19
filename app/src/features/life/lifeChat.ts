@@ -254,7 +254,15 @@ function renderChat(host: HTMLElement, launch: Launch): void {
   subpage?.addEventListener(SUBPAGE_CLOSE_EVENT, dispose, { once: true });
   const off = on('settings-changed', () => {
     void refreshRecipient();
-    void getSetting('life.aiEnabled').then(enabled => { if (!enabled) { controller?.abort(); voiceLayouts.cancel(); stopVoice?.(); } });
+    void getSetting('life.aiEnabled').then(enabled => {
+      if (!enabled) {
+        controller?.abort();
+        voiceLayouts.cancel();
+        stopVoice?.();
+        resetLiteSession(sessionKey);
+        if (!disposed) paintLiteConsent();
+      }
+    });
   });
   const offSource = on('life-changed', () => { void refreshSource().catch(() => {}); });
 
@@ -449,6 +457,7 @@ function renderChat(host: HTMLElement, launch: Launch): void {
     offSource();
     for (const url of messagePhotoUrls.values()) URL.revokeObjectURL(url);
     messagePhotoUrls.clear();
+    if (!replyTask?.running) resetLiteSession(sessionKey);
     if (!saved) void persist(!!replyTask?.running).catch(() => {});
   }
 

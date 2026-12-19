@@ -155,7 +155,9 @@ export async function runEntryQuickAction(action: EntryQuickAction, entry: Entry
   }
   const remaining = await refundableAmount(entry.id);
   if (remaining <= 0) {
-    showToast('这笔支出已全部退款');
+    showToast(entry.reimburseStatus === 'done' && (entry.reimbursedAmount ?? 0) > 0
+      ? '这笔支出已全额报销或退款，无剩余可退金额'
+      : '这笔支出已全部退款');
     return 'done';
   }
   openRefundPage(entry.id);

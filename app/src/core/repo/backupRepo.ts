@@ -12,7 +12,7 @@
 import Dexie, { type EntityTable } from 'dexie';
 import { db, now } from '../db';
 import { emit, type AppEvent } from '../store';
-import type { BackupRecord, Setting } from '../types';
+import { SETTING_DEFAULTS, type BackupRecord, type Setting } from '../types';
 import { WISH_KEY } from './wishRepo';
 import { PLAN_KEY } from './assistantActionRepo';
 import { PERSONAL_MEMORY_KEY } from './personalMemoryRepo';
@@ -63,7 +63,10 @@ export function countDump(dump: TableDump): Record<string, number> {
  */
 export function sanitizeDumpForBackup(dump: TableDump): TableDump {
   const settings = (dump.settings ?? [])
-    .filter((row) => (row as { key?: string })?.key !== 'life.agentLite')
+    .filter((row) => {
+      const key = (row as { key?: string })?.key;
+      return key !== 'life.agentLite' && key !== 'security.pin' && key !== 'security.webauthn';
+    })
     .map((row) => {
     const r = row as { key: string; value: unknown };
     if (r.key === 'cloud.email.token' || r.key === 'cloud.email.authCode') return { ...r, value: '' };
@@ -106,16 +109,50 @@ export async function restoreAll(dump: Partial<TableDump>, onProgress?: (progres
   await withRestoreOperation(() => applyRestore(dump, onProgress, false, expectedExtensions));
 }
 
+const EXTERNAL_RESTORE_STRIP_KEYS = new Set([
+  'voice.bailian.apiKey',
+  'cloud.email.token',
+  'cloud.email.authCode',
+  'life.agentLite',
+  'security.pin',
+  'security.webauthn',
+]);
+
+type ExternalRestoreResetKey = 'ai.apiKey' | 'cloud.provider' | 'cloud.webdav' | 'cloud.s3' | 'cloud.email';
+const EXTERNAL_RESTORE_RESET_KEYS = new Set<string>([
+  'ai.apiKey',
+  'cloud.provider',
+  'cloud.webdav',
+  'cloud.s3',
+  'cloud.email',
+]);
+
+function safeDefaultValue(key: ExternalRestoreResetKey): unknown {
+  const val = SETTING_DEFAULTS[key];
+  return val && typeof val === 'object' ? { ...val } : val;
+}
+
 async function applyRestore(dump: Partial<TableDump>, onProgress?: (progress: RestoreProgress) => void,
   snapshotIncludesExtensions = false, expectedExtensions?: ExtensionAssets): Promise<void> {
   const incoming = extensionRow(dump.settings ?? []);
   const replaceExtensions = !!incoming || snapshotIncludesExtensions;
   const retired: McpService[] = [];
-  const settings = incoming ? dump.settings!.map(row =>
+  const rawSettings = incoming ? dump.settings!.map(row =>
     (row as {key:string}).key === EXTENSION_KEY
       ? { ...incoming, value: portableExtensions(incoming.value) }
       : row,
   ) : dump.settings;
+  const settings = snapshotIncludesExtensions || !rawSettings
+    ? rawSettings
+    : rawSettings.flatMap(row => {
+      const rec = row as { key?: string; value?: unknown; updatedAt?: number };
+      const key = rec?.key;
+      if (typeof key !== 'string' || EXTERNAL_RESTORE_STRIP_KEYS.has(key)) return [];
+      if (EXTERNAL_RESTORE_RESET_KEYS.has(key)) {
+        return [{ ...rec, value: safeDefaultValue(key as ExternalRestoreResetKey) }];
+      }
+      return [row];
+    });
   const tables = TABLE_NAMES.map((n) => db.table(n));
   const total = TABLE_NAMES.reduce((sum, name) => sum + (dump[name]?.length ?? 0), 0);
   let completed = 0;
@@ -125,8 +162,11 @@ async function applyRestore(dump: Partial<TableDump>, onProgress?: (progress: Re
   };
   report();
   await db.transaction('rw', tables, async () => {
-    // 在写事务内读取，避免确认期间或另一标签页对扩展的修改被旧包清空。
+    // 在写事务内读取，避免确认期间或另一标签页对扩展与设备锁的修改被旧包覆盖。
     const local = await db.settings.get(EXTENSION_KEY);
+    const [localPin, localWebauthn] = snapshotIncludesExtensions
+      ? [undefined, undefined]
+      : await Promise.all([db.settings.get('security.pin'), db.settings.get('security.webauthn')]);
     if (replaceExtensions) {
       const previous = local ? extensionRow([local])!.value : {skills:[], services:[]};
       if (expectedExtensions && JSON.stringify(previous) !== JSON.stringify(storedExtensions(expectedExtensions))) {
@@ -149,10 +189,12 @@ async function applyRestore(dump: Partial<TableDump>, onProgress?: (progress: Re
     // 空清单是包内的覆盖语义，不在未使用扩展的本机额外创建设置行。
     if (incoming && !incoming.value.skills.length && !incoming.value.services.length) await db.settings.delete(EXTENSION_KEY);
     await db.settings.put({ key: 'life.aiEnabled', value: false, updatedAt: now() });
-    // 语音凭据只属于原生安全存储；不采用任何备份中夹带的明文 Key。
-    await db.settings.delete('voice.bailian.apiKey');
-    // 实验智能体开关仅本机有效，不从外部备份包恢复。
-    if (!snapshotIncludesExtensions) await db.settings.delete('life.agentLite');
+    // 外部恢复绝不从备份迁移明文密钥或覆盖本机设备锁，也不沿用未信任的云端连接配置。
+    if (!snapshotIncludesExtensions) {
+      if (localPin) await db.settings.put(localPin);
+      if (localWebauthn) await db.settings.put(localWebauthn);
+      await db.settings.put({ key: 'security.secretsMigrated', value: true, updatedAt: now() });
+    }
   });
   // 调用身份已在主库中解除。仅于事务提交后回收旧密钥，失败不冒充整库恢复失败。
   await Promise.allSettled(retired.map(service => forgetMcpKey(service)));

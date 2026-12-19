@@ -85,15 +85,15 @@ def run(browser, width, theme='light', scale=1):
         bottom.click()
         expect(page.locator('#hm-days [data-entry-row]')).to_have_count(60)
         expect(page.locator('#hm-more')).to_have_text('再上拉加载2026年7月')
-        page.wait_for_function('(()=>{const e=document.querySelector("#page-home");return e.scrollHeight-e.clientHeight-e.scrollTop<3})()')
+        page.wait_for_function('() => ((()=>{const e=document.querySelector("#page-home");return e.scrollHeight-e.clientHeight-e.scrollTop<3})())')
         expect(page.locator('[data-entry-row="41"]')).to_be_in_viewport()
         expect(bottom).to_be_disabled()
-        top.click(); page.wait_for_function('document.querySelector("#page-home").scrollTop<2')
+        top.click(); page.wait_for_function('() => (document.querySelector("#page-home").scrollTop<2)')
         expect(top).to_be_disabled()
         slider.focus(); slider.press('ArrowDown')
         assert home.evaluate('e=>e.scrollTop') > 100
         page.wait_for_timeout(900); expect(controls).to_be_visible()
-        slider.press('Home'); page.wait_for_function('document.querySelector("#page-home").scrollTop<2')
+        slider.press('Home'); page.wait_for_function('() => (document.querySelector("#page-home").scrollTop<2)')
         page.mouse.click(width / 2, 260)
         page.wait_for_timeout(1000); expect(controls).to_be_visible()
         page.wait_for_timeout(650); expect(controls).to_be_hidden()
@@ -198,7 +198,7 @@ def feedback(browser):
         assert slider.locator('svg').evaluate('e=>e.getAnimations().length') == 0
         # Missing/rejected vibration must not affect navigation.
         page.evaluate('()=>{navigator.vibrate=()=>{throw new Error("unavailable")}}'); top.click()
-        page.wait_for_function('document.querySelector("#page-home").scrollTop<2')
+        page.wait_for_function('() => (document.querySelector("#page-home").scrollTop<2)')
         assert page.evaluate('ledgerReads') == 0
         expect(page.locator('#hm-days [data-entry-row]')).to_have_count(60)
         print('PASS idle 1.5s, directional finite animation, haptic ticks/throttle/edges/fallback, zero ledger reads', flush=True)
@@ -226,7 +226,7 @@ def long_history(browser):
         cdp=context.new_cdp_session(page);cdp.send('Emulation.setCPUThrottlingRate',{'rate':4})
         reveal(page); track_reads(page)
         start=time.monotonic();controls.get_by_role('button',name='直达底部').click()
-        page.wait_for_function('(()=>{const e=document.querySelector("#page-home");return e.scrollHeight-e.clientHeight-e.scrollTop<3})()')
+        page.wait_for_function('() => ((()=>{const e=document.querySelector("#page-home");return e.scrollHeight-e.clientHeight-e.scrollTop<3})())')
         elapsed=time.monotonic()-start
         expect(page.locator('#hm-days [data-entry-row]')).to_have_count(750)
         expect(page.locator('[data-entry-row="501"]')).to_be_in_viewport()
@@ -246,9 +246,9 @@ def long_history(browser):
         page.wait_for_timeout(500)
         reveal(page);page.evaluate('ledgerReads=0')
         controls.get_by_role('button',name='直达底部').click()
-        page.wait_for_function('(()=>{const e=document.querySelector("#page-home");return e.scrollHeight-e.clientHeight-e.scrollTop<3})()')
+        page.wait_for_function('() => ((()=>{const e=document.querySelector("#page-home");return e.scrollHeight-e.clientHeight-e.scrollTop<3})())')
         controls.get_by_role('button',name='回到顶部').click()
-        page.wait_for_function('document.querySelector("#page-home").scrollTop<2')
+        page.wait_for_function('() => (document.querySelector("#page-home").scrollTop<2)')
         expect(page.locator('[data-entry-row="250"]')).to_be_visible()
         expect(page.locator('#hm-days [data-entry-row]')).to_have_count(1000)
         assert page.evaluate('ledgerReads')==0

@@ -1,7 +1,7 @@
 {
   "name": "gleam-app",
   "private": true,
-  "version": "2.0.0",
+  "version": "2.1.0",
   "description": "拾光 · 本地优先的记账与生活记录 PWA",
   "type": "module",
   "scripts": {
@@ -15,6 +15,7 @@
     "test:unit": "vitest run",
     "test:unit:watch": "vitest",
     "test:ai-eval": "node scripts/run-ai-eval.mjs",
+    "test:agent-lite": "node scripts/run-agent-lite-eval.mjs",
     "test:e2e": "python3 e2e/run_all.py",
     "check:secrets": "node scripts/check-sensitive-files.mjs"
   },

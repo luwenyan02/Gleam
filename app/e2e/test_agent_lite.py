@@ -149,7 +149,10 @@ def run(browser, width):
         if msg.get('unsupported'):
             return route.fulfill(status=400, headers=headers, json={'error': {'code': 'unsupported_parameter', 'param': 'tools'}})
         reason = 'tool_calls' if 'tool_calls' in msg else 'stop'
-        route.fulfill(headers=headers, json={'choices': [{'message': msg, 'finish_reason': reason}]})
+        body = {'choices': [{'message': {k: v for k, v in msg.items() if k != 'search_count'}, 'finish_reason': reason}]}
+        if 'search_count' in msg:
+            body['tool_usage'] = {'web_search': {'num_requests': msg['search_count']}}
+        route.fulfill(headers=headers, json=body)
 
     ctx.route('**/*', intercept)
     open_life(page)
@@ -165,10 +168,23 @@ def run(browser, width):
         input_box.fill(text)
         send_btn.click()
 
+    captured_consent_modal = False
+
     def approve_once(expected_title_frag):
+        nonlocal captured_consent_modal
         expect(sheet).to_contain_text(expected_title_frag)
         expect(sheet.locator('.task-dest')).to_contain_text('阿里百炼 · qwen4-max')
         expect(sheet.locator('.task-dest')).not_to_contain_text('dashscope.aliyuncs.com')
+        expect(sheet.locator('.task-review.task-review-compact')).to_have_count(1)
+        expect(sheet.locator('.task-review details')).to_have_count(0)
+        expect(sheet.locator('.task-review p')).to_have_text('仅当前对话有效，可随时撤回。')
+        assert sheet.inner_text().count('阿里百炼 · qwen4-max') == 1
+        assert_usable(page, '#sheet.open')
+        if not captured_consent_modal:
+            captured_consent_modal = True
+            OUT.mkdir(parents=True, exist_ok=True)
+            page.wait_for_timeout(200)
+            page.screenshot(path=str(OUT / f'consent-modal-{width}.png'), animations='disabled')
         sheet.locator('[data-task-yes]').click()
         expect(sheet).to_have_count(0)
 
@@ -448,6 +464,38 @@ def run(browser, width):
     push_script([check_multi_scoped_tools])
     send('按限定范围帮我看一下')
     expect(chat.locator('.life-chat-bubble.assistant').last).to_contain_text('仅在账单和心愿范围内')
+
+    # 8e. 公开实时问题（如查天气）无需弹窗直接走独立 web_search，不索要本机授权也不渲染综合任务卡
+    chat.locator('[data-chat-start]').click()
+    expect(chat.locator('[data-lite-revoke-consent]')).to_be_hidden()
+
+    def check_weather_turn1(payload):
+        tool_names = [t['function']['name'] for t in payload.get('tools', [])]
+        assert 'web_search' in tool_names, tool_names
+        assert '不要擅自调用本机' in payload['messages'][0]['content']
+        return {'tool_calls': [tc('ws1', 'web_search', {'query': '2026-11-23 至 2026-11-30 长沙天气'})]}
+
+    def check_weather_search(payload):
+        assert payload.get('enable_search') is True
+        assert payload.get('search_options') == {'forced_search': True}
+        assert len(payload['messages']) == 2 and payload['messages'][1]['content'] == '2026-11-23 至 2026-11-30 长沙天气'
+        return {'content': '2026-11-23 至 2026-11-30 长沙以多云转晴为主，气温 7℃~16℃。', 'search_count': 1}
+
+    def check_weather_turn2(payload):
+        tool_msg = [m for m in payload['messages'] if m.get('role') == 'tool'][-1]['content']
+        assert '多云转晴' in tool_msg
+        return {'content': '最近一周长沙以多云转晴为主，气温约 7℃~16℃。'}
+
+    push_script([check_weather_turn1, check_weather_search, check_weather_turn2])
+    send('最近一周长沙天气怎么样？')
+    expect(chat.locator('.life-chat-bubble.assistant').last).to_contain_text('多云转晴')
+    expect(sheet).to_have_count(0)
+    expect(chat.locator('[data-lite-revoke-consent]')).to_be_hidden()
+    expect(chat.locator('.life-chat-bubble.assistant').last.locator('[data-task-receipt]')).to_have_count(0)
+    drafts = read_rows(page, 'lifeDrafts')
+    weather_draft = next(d for d in drafts if d.get('messages') and d['messages'][-1].get('content', '').startswith('最近一周长沙以多云转晴为主'))
+    assert weather_draft['messages'][-1].get('search', {}).get('status') == 'searched'
+    check_layout('weather-web-search')
 
     # 9. 新模型无需手动核验。明确不支持工具时只重试一次，后续同模型沿用检测结果。
     chat.locator('[data-chat-settings]').click()
