@@ -401,7 +401,7 @@ function formatTime(ts: number): string {
 
 /** 置信度徽标（高 ≥80 / 中 ≥50 / 低） */
 function confBadge(conf: number | undefined): string {
-  const c = conf ?? 0;
+  const c = typeof conf === 'number' && Number.isFinite(conf) ? Math.max(0, Math.min(100, Math.round(conf))) : 0;
   const cls = c >= 80 ? 'hi' : c >= 50 ? 'mid' : 'lo';
   return `<span class="ai-conf ${cls}">置信 ${c}%</span>`;
 }
@@ -409,7 +409,7 @@ function confBadge(conf: number | undefined): string {
 /** 素材摘要（截图缩略图 / 文本片段） */
 function sourceHtml(item: AiPendingItem, imgUrl?: string): string {
   const voice = item.source === 'voice' ? '<p class="tiny">短语音 · 须人工确认</p>' : '';
-  if (imgUrl) return `<img class="ai-thumb" src="${imgUrl}" alt="截图素材">`;
+  if (imgUrl) return `<img class="ai-thumb" src="${esc(imgUrl)}" alt="截图素材">`;
   if (item.rawText) return `${voice}<p class="ai-raw">${esc(item.rawText.slice(0, 80))}${item.rawText.length > 80 ? '…' : ''}</p>`;
   return voice;
 }
@@ -417,22 +417,23 @@ function sourceHtml(item: AiPendingItem, imgUrl?: string): string {
 /* categoryOptions 已删除：分类选择改为 openPickList，数据由模块缓存 expCatItems/incCatItems 提供 */
 
 /** 待确认卡片（chip toggle + pickList 触发器 + 确认/编辑更多/忽略） */
-function readyCardHtml(item: AiPendingItem, imgUrl?: string): string {
+export function readyCardHtml(item: AiPendingItem, imgUrl?: string): string {
   const type = item.type ?? 'expense';
   const dupWarn = dupWarned.has(item.tempId);
+  const tid = esc(item.tempId);
   return `
-    <section class="card ai-card${dupWarn ? ' dup' : ''}" data-temp="${item.tempId}">
+    <section class="card ai-card${dupWarn ? ' dup' : ''}" data-temp="${tid}">
       <div class="ai-card-head">
-        <button class="chip${type === 'expense' ? ' active' : ''}" data-field="type" data-value="expense" data-temp-id="${item.tempId}">支出</button><button class="chip${type === 'income' ? ' active' : ''}" data-field="type" data-value="income" data-temp-id="${item.tempId}">收入</button>
+        <button class="chip${type === 'expense' ? ' active' : ''}" data-field="type" data-value="expense" data-temp-id="${tid}">支出</button><button class="chip${type === 'income' ? ' active' : ''}" data-field="type" data-value="income" data-temp-id="${tid}">收入</button>
         ${confBadge(item.confidence)}
         <label class="ai-merchant-field">商家<input data-field="merchant" type="text" value="${esc(item.merchantName ?? '')}" placeholder="商家（可选）"></label>
       </div>
       ${sourceHtml(item, imgUrl)}
       <div class="ai-fields">
         <label>金额<input data-field="amount" type="text" inputmode="decimal" value="${item.amount != null ? formatFen(item.amount).replace(/,/g, '') : ''}" placeholder="0.00"></label>
-        <label>时间<button class="ai-time-btn" data-field="time" data-temp-id="${item.tempId}">${formatTime(item.occurredAt ?? Date.now())}</button></label>
-        <label>分类<button class="chip ai-pick-btn" data-field="category" data-temp-id="${item.tempId}">${esc(item.categoryName || '选择分类')}</button></label>
-        <label>账户<button class="chip ai-pick-btn" data-field="account" data-temp-id="${item.tempId}">${esc(item.accountName || '选择账户')}</button></label>
+        <label>时间<button class="ai-time-btn" data-field="time" data-temp-id="${tid}">${formatTime(item.occurredAt ?? Date.now())}</button></label>
+        <label>分类<button class="chip ai-pick-btn" data-field="category" data-temp-id="${tid}">${esc(item.categoryName || '选择分类')}</button></label>
+        <label>账户<button class="chip ai-pick-btn" data-field="account" data-temp-id="${tid}">${esc(item.accountName || '选择账户')}</button></label>
         <label class="wide">备注<input data-field="note" type="text" value="${esc(item.note ?? '')}" placeholder="备注（可选）"></label>
       </div>
       ${dupWarn ? '<p class="ai-dup-tip">疑似重复：已有同时间同金额同账户的账单</p>' : ''}
@@ -445,10 +446,10 @@ function readyCardHtml(item: AiPendingItem, imgUrl?: string): string {
 }
 
 /** 识别中 / 待识别 / 失败卡片 */
-function rawCardHtml(item: AiPendingItem, imgUrl?: string): string {
+export function rawCardHtml(item: AiPendingItem, imgUrl?: string): string {
   const busy = item.status === 'recognizing';
   return `
-    <section class="card ai-card raw" data-temp="${item.tempId}">
+    <section class="card ai-card raw" data-temp="${esc(item.tempId)}">
       <div class="ai-card-head">
         ${busy ? '<span class="ai-spin" aria-hidden="true"></span><span class="sub">识别中…</span>'
     : item.status === 'failed'

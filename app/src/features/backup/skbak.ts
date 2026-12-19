@@ -12,7 +12,7 @@ import {assertAgentTurn} from '../../core/agentTurn';
 import type JSZipType from 'jszip';
 import { migrateV1Account } from '../../core/accountMigration';
 import { countDump, TABLE_NAMES, type TableDump } from '../../core/repo/backupRepo';
-import type { Attachment, LifeDraft, LifeEdition } from '../../core/types';
+import { AI_ITEM_SOURCES, AI_ITEM_STATUSES, type Attachment, type LifeDraft, type LifeEdition } from '../../core/types';
 import { validateLifeDraft } from '../../core/repo/lifeDraftRepo';
 import { lifeDraftAttachmentRefs } from '../../core/lifeDraftPhotos';
 import { validateChatChart } from '../../core/chatChart';
@@ -375,6 +375,33 @@ export async function parseSkbak(
         || (edition.coverAttachmentId != null && !attachmentIds.has(edition.coverAttachmentId))) throw new Error('重复或字段无效');
       editionKeys.add(edition.weekKey); editionIds.add(edition.id!);
     } catch { throw new Error('备份包生活周刊损坏'); }
+  }
+  const pendingRows = dump.settings.filter((row): row is Record<string, unknown> => isRecord(row) && row.key === 'ai.pendingItems');
+  if (pendingRows.length > 1) throw new Error('备份包 AI 待确认队列重复');
+  if (pendingRows.length === 1) {
+    const list = pendingRows[0].value;
+    if (!Array.isArray(list)) throw new Error('备份包 AI 待确认队列损坏');
+    const seenIds = new Set<string>();
+    const optStr = (v: unknown) => v === undefined || typeof v === 'string';
+    for (const item of list) {
+      if (
+        !isRecord(item)
+        || typeof item.tempId !== 'string' || !/^[A-Za-z0-9._-]{1,80}$/.test(item.tempId) || seenIds.has(item.tempId)
+        || typeof item.status !== 'string' || !(AI_ITEM_STATUSES as readonly string[]).includes(item.status)
+        || typeof item.source !== 'string' || !(AI_ITEM_SOURCES as readonly string[]).includes(item.source)
+        || (item.type !== undefined && item.type !== 'expense' && item.type !== 'income')
+        || (item.amount !== undefined && (typeof item.amount !== 'number' || !Number.isSafeInteger(item.amount)))
+        || (item.confidence !== undefined && (typeof item.confidence !== 'number' || !Number.isFinite(item.confidence) || item.confidence < 0 || item.confidence > 100))
+        || (item.occurredAt !== undefined && (typeof item.occurredAt !== 'number' || !Number.isFinite(item.occurredAt)))
+        || typeof item.createdAt !== 'number' || !Number.isFinite(item.createdAt)
+        || (item.attachmentId !== undefined && (typeof item.attachmentId !== 'number' || !Number.isSafeInteger(item.attachmentId) || !attachmentIds.has(item.attachmentId)))
+        || !optStr(item.categoryName) || !optStr(item.accountName) || !optStr(item.merchantName)
+        || !optStr(item.note) || !optStr(item.rawText) || !optStr(item.error)
+      ) {
+        throw new Error('备份包 AI 待确认队列损坏');
+      }
+      seenIds.add(item.tempId);
+    }
   }
   return { manifest, dump, memoryCount, extensions };
 }

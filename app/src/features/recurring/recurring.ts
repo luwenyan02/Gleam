@@ -198,6 +198,18 @@ async function checkInitialBackfill(ruleId: number): Promise<void> {
 
 /* ── 新建 / 编辑规则抽屉 ── */
 
+export function recurringFormLabelsHtml(opts: {
+  type: CategoryKind;
+  transferLabel: string;
+  categoryLabel: string;
+  accountLabel: string;
+}): string {
+  return `
+          <div class="field"><span>周期转账到</span><button class="pick-btn rc-control" id="rc-transfer" aria-label="周期转账目标账户">${esc(opts.transferLabel)}</button></div>
+          <div class="field"><span>分类</span><button class="pick-btn rc-control" id="rc-cat" aria-label="${opts.type === 'income' ? '收入' : '支出'}分类">${esc(opts.categoryLabel)}</button></div>
+          <div class="field"><span>入账账户</span><button class="pick-btn rc-control" id="rc-acct" aria-label="入账账户">${esc(opts.accountLabel)}</button></div>`;
+}
+
 async function openRuleForm(rule?: RecurringRule): Promise<void> {
   const [accounts, tree, incomeCategories] = await Promise.all([
     listAccounts(false), listExpenseTree(), listCategories('income'),
@@ -291,9 +303,12 @@ async function openRuleForm(rule?: RecurringRule): Promise<void> {
           <div class="field"><span>每几${freq === 'weekly' ? '周' : freq === 'monthly' ? '月' : freq === 'yearly' ? '年' : '天'}</span><input class="note num rc-control" id="rc-interval" inputmode="numeric" style="max-width:90px;text-align:right" value="${interval}"></div>
           <div class="field"><span>开始日期</span><button class="pick-btn rc-control" id="rc-start" aria-label="生效开始日期">${startDate ? dateLabel(startDate) : '立即生效'}</button></div>
           <div class="field"><span>结束日期</span><button class="pick-btn rc-control" id="rc-end" aria-label="生效结束日期">${endDate ? dateLabel(endDate) : '长期有效'}</button></div>
-          <div class="field"><span>周期转账到</span><button class="pick-btn rc-control" id="rc-transfer" aria-label="周期转账目标账户">${transferToAccountId ? acctBtnLabel(transferToAccountId) : '不转账'}</button></div>
-          <div class="field"><span>分类</span><button class="pick-btn rc-control" id="rc-cat" aria-label="${type === 'income' ? '收入' : '支出'}分类">${catBtnLabel(selectedCatId)}</button></div>
-          <div class="field"><span>入账账户</span><button class="pick-btn rc-control" id="rc-acct" aria-label="入账账户">${acctBtnLabel(selectedAcctId)}</button></div>
+          ${recurringFormLabelsHtml({
+            type,
+            transferLabel: transferToAccountId ? acctBtnLabel(transferToAccountId) : '不转账',
+            categoryLabel: catBtnLabel(selectedCatId),
+            accountLabel: acctBtnLabel(selectedAcctId),
+          })}
           <button class="btn primary" data-act="save" style="margin-top:14px">${rule ? '保存修改' : '创建周期账'}</button>
           ${rule ? '<button class="btn ghost" data-act="del" style="margin-top:10px;color:var(--over)">删除此周期账</button>' : ''}
         </div>`;
