@@ -1,5 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <paths xmlns:android="http://schemas.android.com/apk/res/android">
-    <external-path name="my_images" path="." />
-    <cache-path name="my_cache_images" path="." />
+    <external-path name="gleam_documents" path="Documents/拾光/" />
+    <external-files-path name="camera_pictures" path="Pictures/" />
+    <cache-path name="gleam_update" path="gleam-update/" />
+    <cache-path name="gleam_chat_images" path="chat-images/" />
 </paths>

@@ -19,6 +19,7 @@ import { assertImageModel, chatOptions, jsonDecisionOptions, nativeToolEndpoint,
 import { ConnectionTestError, formatConnectionTestHttpError, readBoundedText } from '../aiConnectionError';
 import { collectUnreferencedAttachments } from './entryAttachmentRepo';
 import { requestWebSearchChat, searchInstructions, webSearchEndpoint } from '../chatWebSearch';
+import { extractSseEvents } from '../sse';
 import { fetchAiStream } from '../aiStreamTransport';
 import { getActiveAiConfig, type AiProviderConfig } from './aiProviderRepo';
 
@@ -355,11 +356,9 @@ async function requestConfiguredChat({ baseUrl, model, apiKey }: { baseUrl: stri
           if (buffer.length > 100_000) throw new Error('AI 返回内容过长');
           // 原生 HTTP 桥可能移除末尾换行；EOF 补分帧，不替代 finish_reason / DONE。
           if (chunk.done && buffer.trim()) buffer += '\n\n';
-          let end: number;
-          while ((end = buffer.indexOf('\n\n')) >= 0) {
-            const event = buffer.slice(0, end); buffer = buffer.slice(end + 2);
-            const data = event.split('\n').filter(line => line.startsWith('data:')).map(line => line.slice(5).trimStart()).join('\n');
-            if (!data) continue;
+          const extracted = extractSseEvents(buffer);
+          buffer = extracted.rest;
+          for (const { data } of extracted.events) {
             if (data === '[DONE]') { finished = true; break; }
             let parsed: { error?: unknown; choices?: Array<{ finish_reason?: unknown; delta?: TextPart & { content?: unknown } }>; usage?: { x_tools?: { search?: { count?: number } } }; tool_usage?: { web_search?: { num_requests?: number } } };
             try {
