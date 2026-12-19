@@ -135,15 +135,16 @@ export async function listRules(): Promise<RecurringRule[]> {
   }));
 }
 
-/** 汇总：启用的 monthly 规则按收支分开简单合计，并返回启用项数。 */
+/** 汇总：启用的未过期 monthly 规则按收支分开简单合计（排除周期转账），并返回启用项数。 */
 export async function ruleSummary(): Promise<{
   monthlyTotal: number;
   monthlyIncomeTotal: number;
   enabledCount: number;
 }> {
+  const nowTs = now();
   const rules = await listRules();
-  const enabled = rules.filter((r) => r.enabled);
-  const monthly = enabled.filter((rule) => rule.freq === 'monthly');
+  const enabled = rules.filter((r) => r.enabled && (r.endDate == null || r.endDate >= nowTs));
+  const monthly = enabled.filter((rule) => rule.freq === 'monthly' && rule.transferToAccountId == null);
   const totalOf = (type: CategoryKind): number => monthly
     .filter((rule) => recurringRuleType(rule) === type)
     .reduce((sum, rule) => sum + rule.amount * Math.max(1, rule.days.length), 0);

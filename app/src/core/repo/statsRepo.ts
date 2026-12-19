@@ -33,13 +33,17 @@ export function monthRange(month: string): { from: number; to: number } {
   return { from: new Date(y, m - 1, 1).getTime(), to: new Date(y, m, 1).getTime() };
 }
 
-/** 取某时间所在自然周（周一起）的范围 [from, to) */
+/** 取某时间所在自然周（周一起）的范围 [from, to)（按本地自然日构造，兼容夏令时） */
 export function weekRange(ts: number): { from: number; to: number } {
   const d = new Date(ts);
-  d.setHours(0, 0, 0, 0);
   const dow = (d.getDay() + 6) % 7; // 周一=0
-  const from = d.getTime() - dow * 86400000;
-  return { from, to: from + 7 * 86400000 };
+  const y = d.getFullYear();
+  const m = d.getMonth();
+  const monday = d.getDate() - dow;
+  return {
+    from: new Date(y, m, monday, 0, 0, 0, 0).getTime(),
+    to: new Date(y, m, monday + 7, 0, 0, 0, 0).getTime(),
+  };
 }
 
 /** 'YYYY' → 全年范围 [from, to) */
@@ -288,12 +292,15 @@ export async function netWorthTrend(months = 6, endingMonth?: string): Promise<{
  */
 export async function budgetUsage(month: string): Promise<{ totalUsed: number; byCategory: Map<number, number> }> {
   const { from, to } = await accountingMonthRange(month);
-  const breakdown = await categoryBreakdown(from, to);
+  const [rows, topMap, asIncome] = await Promise.all([
+    entriesIn(from, to),
+    topLevelMap(),
+    getSetting('reimburse.countAsIncome'),
+  ]);
   const byCategory = new Map<number, number>();
-  let totalUsed = 0;
-  for (const { categoryId, amount } of breakdown) {
+  for (const [categoryId, amount] of expenseRanking(rows, asIncome, 'categoryId', topMap)) {
     byCategory.set(categoryId, amount);
-    totalUsed += amount;
   }
+  const totalUsed = itemSummary(ledgerItems(rows, asIncome), asIncome).expense;
   return { totalUsed, byCategory };
 }

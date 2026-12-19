@@ -243,23 +243,27 @@ export async function restoreEntry(id: number): Promise<void> {
  * 同时清理标签关联。
  */
 export async function purgeEntry(id: number): Promise<void> {
-  await db.transaction('rw', [db.entries, db.entryTags, db.entryAttachments, db.attachments, db.lifeNotes, db.settings, db.lifeDrafts, db.lifeEditions], async () => {
+  await db.transaction('rw', [db.entries, db.entryTags, db.entryAttachments, db.attachments, db.creditPayments, db.lifeNotes, db.settings, db.lifeDrafts, db.lifeEditions], async () => {
     const e = await db.entries.get(id);
     if (!e) return;
     if (e.deletedAt === 0) throw new Error('仅可物理删除回收站中的账单');
+    const allIds = [id];
     if (!e.refundFlag) {
-      const refundIds = (await db.entries.filter((entry) => entry.refundOfEntryId === id).toArray()).map((entry) => entry.id);
+      const refundIds = (await db.entries.where('refundOfEntryId').equals(id).toArray()).map((entry) => entry.id);
       if (refundIds.length) {
+        allIds.push(...refundIds);
         await removeEntryAttachmentLinks(refundIds);
         await db.entryTags.where('entryId').anyOf(refundIds).delete();
         await db.entries.bulkDelete(refundIds);
       }
     }
+    await db.creditPayments.where('entryId').anyOf(allIds).delete();
     await db.entryTags.where('entryId').equals(id).delete();
     await removeEntryAttachmentLinks([id]);
     await db.entries.delete(id);
   });
   emit('entries-changed', { id });
+  emit('credit-changed');
 }
 
 /** 按 id 读取单条账单（含已软删除） */

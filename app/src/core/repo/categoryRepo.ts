@@ -50,11 +50,19 @@ export async function reorderCategories(ids: number[]): Promise<void> {
  * 移动小类到其他大类（targetParentId 传 undefined 即升为大类）。
  */
 export async function moveCategory(id: number, targetParentId: number | undefined): Promise<void> {
-  if (targetParentId != null) {
-    const parent = await db.categories.get(targetParentId);
-    if (!parent || parent.kind !== 'expense' || parent.parentId != null) throw new Error('目标须为支出大类');
-  }
-  await db.categories.update(id, { parentId: targetParentId, updatedAt: now() });
+  await db.transaction('rw', db.categories, async () => {
+    const current = await db.categories.get(id);
+    if (!current) throw new Error('分类不存在');
+    if (targetParentId != null) {
+      if (targetParentId === id) throw new Error('不能移动到分类自身下');
+      if (current.kind !== 'expense') throw new Error('收入分类不支持嵌套层级');
+      const hasChildren = (await db.categories.where('parentId').equals(id).count()) > 0;
+      if (hasChildren) throw new Error('该大类下仍有小类，不能降级为三级分类');
+      const parent = await db.categories.get(targetParentId);
+      if (!parent || parent.kind !== 'expense' || parent.parentId != null) throw new Error('目标须为支出大类');
+    }
+    await db.categories.update(id, { parentId: targetParentId, updatedAt: now() });
+  });
   emit('categories-changed', { id });
 }
 

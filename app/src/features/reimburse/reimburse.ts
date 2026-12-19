@@ -132,7 +132,7 @@ export function initReimburse(): void {
         if (!el.isConnected) return;
         const [pend, done, cats, accounts, countIn] = await Promise.all([
           listEntries({ type: 'expense', reimburseStatus: 'pending' }),
-          listEntries({ type: 'expense', reimburseStatus: 'done', limit: 50 }),
+          listEntries({ type: 'expense', reimburseStatus: 'done' }),
           catNameMap(),
           listAccounts(),
           getSetting('reimburse.countAsIncome'),
@@ -162,8 +162,8 @@ export function initReimburse(): void {
         sw.setAttribute('aria-checked', String(countIn));
         el.querySelector('#rb-mode-summary')!.textContent = countIn ? '到账计入「报销」收入。' : '到账冲抵原支出，不计入收入。';
 
-        // 已报销按报销日期倒序；缺少到账资料的历史状态标记不能展示为到账。
-        const doneSorted = [...done].sort((a, b) => (b.reimbursedAt ?? 0) - (a.reimbursedAt ?? 0));
+        // 已报销先全量按报销日期倒序再取前 50 笔，避免新结清的旧账被 occurredAt 截断隐藏。
+        const doneSorted = [...done].sort((a, b) => (b.reimbursedAt ?? 0) - (a.reimbursedAt ?? 0)).slice(0, 50);
         el.querySelector('#rb-done')!.innerHTML = doneSorted.length ? doneSorted.map((e) => {
           const presentation = reimbursementRecordPresentation(
             e,

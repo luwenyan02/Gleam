@@ -34,23 +34,27 @@ function overlaps(a: { periodStart: number; periodEnd: number }, b: { periodStar
 export async function addCreditStatement(input: NewCreditStatement): Promise<number> {
   assertFen(input.amountDue, '本期应还');
   if (input.periodEnd < input.periodStart) throw new Error('账单区间结束不能早于开始');
-  const clash = await db.creditStatements.where('accountId').equals(input.accountId).toArray();
-  if (clash.some((row) => overlaps(row, input))) throw new Error('账单区间与已有账单重叠');
-  const id = await db.creditStatements.add(stamp({ ...input }) as CreditStatement);
+  const id = await db.transaction('rw', db.creditStatements, async () => {
+    const clash = await db.creditStatements.where('accountId').equals(input.accountId).toArray();
+    if (clash.some((row) => overlaps(row, input))) throw new Error('账单区间与已有账单重叠');
+    return db.creditStatements.add(stamp({ ...input }) as CreditStatement);
+  });
   emit('credit-changed', { statementId: id });
   return id;
 }
 
 /** 修改账单字段；区间重叠检查排除自身。 */
 export async function updateCreditStatement(id: number, patch: Partial<NewCreditStatement>): Promise<void> {
-  const current = await db.creditStatements.get(id);
-  if (!current) throw new Error('账单不存在');
-  const merged = { ...current, ...patch };
-  if (merged.amountDue !== current.amountDue) assertFen(merged.amountDue, '本期应还');
-  if (merged.periodEnd < merged.periodStart) throw new Error('账单区间结束不能早于开始');
-  const clash = await db.creditStatements.where('accountId').equals(merged.accountId).toArray();
-  if (clash.some((row) => row.id !== id && overlaps(row, merged))) throw new Error('账单区间与已有账单重叠');
-  await db.creditStatements.update(id, { ...merged, updatedAt: now() });
+  await db.transaction('rw', db.creditStatements, async () => {
+    const current = await db.creditStatements.get(id);
+    if (!current) throw new Error('账单不存在');
+    const merged = { ...current, ...patch };
+    if (merged.amountDue !== current.amountDue) assertFen(merged.amountDue, '本期应还');
+    if (merged.periodEnd < merged.periodStart) throw new Error('账单区间结束不能早于开始');
+    const clash = await db.creditStatements.where('accountId').equals(merged.accountId).toArray();
+    if (clash.some((row) => row.id !== id && overlaps(row, merged))) throw new Error('账单区间与已有账单重叠');
+    await db.creditStatements.update(id, { ...merged, updatedAt: now() });
+  });
   emit('credit-changed', { statementId: id });
 }
 
