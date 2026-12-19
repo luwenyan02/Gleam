@@ -18,6 +18,7 @@ export type BatchEntryOperation =
 export type BatchEntrySkipCode =
   | 'missing-entry'
   | 'already-deleted'
+  | 'immutable-adjustment'
   | 'unsupported-entry-type'
   | 'category-type-mismatch'
   | 'already-target-category'
@@ -81,6 +82,14 @@ function skipForEntry(
     return { entryId, entryType: entry.type, code: 'already-deleted', reason: '账单已在回收站' };
   }
   if (operation.kind === 'delete') return undefined;
+  if (entry.sourceAdjustment) {
+    return {
+      entryId,
+      entryType: entry.type,
+      code: 'immutable-adjustment',
+      reason: '挖财原始冲回或零额记录仅支持查看、删除和恢复',
+    };
+  }
   if (operation.kind === 'tags') {
     const unchanged = operation.mode === 'add'
       ? tagIds.every((tagId) => entryTagIds.has(tagId))

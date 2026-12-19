@@ -63,18 +63,93 @@ export async function moveCategory(id: number, targetParentId: number | undefine
  * 删除大类要求先处理其下小类（存在小类时抛错）。
  */
 export async function deleteCategory(id: number, transferToId?: number): Promise<void> {
-  await db.transaction('rw', [db.categories, db.entries], async () => {
+  let touchedEntries = false;
+  let touchedBudgets = false;
+  let touchedSettings = false;
+  await db.transaction('rw', [db.categories, db.entries, db.recurringRules, db.quickTemplates, db.categoryBudgets, db.settings], async () => {
+    const current = await db.categories.get(id);
+    if (!current) return;
     const children = await db.categories.where('parentId').equals(id).count();
     if (children > 0) throw new Error('请先移动或删除该大类下的小类');
-    const used = await db.entries.where('categoryId').equals(id).count();
-    if (used > 0) {
-      if (transferToId == null) throw new Error(`该分类有 ${used} 笔账单引用，须指定转移目标分类`);
-      await db.entries.where('categoryId').equals(id).modify({ categoryId: transferToId, updatedAt: now() });
+    if (transferToId != null) {
+      if (transferToId === id) throw new Error('不能转移到待删除分类自身');
+      const target = await db.categories.get(transferToId);
+      if (!target || target.kind !== current.kind) throw new Error('转移目标分类不存在或类型不匹配');
+    }
+    const [usedEntries, usedRules, usedTemplates, usedBudgets] = await Promise.all([
+      db.entries.where('categoryId').equals(id).count(),
+      db.recurringRules.filter((rule) => rule.categoryId === id).count(),
+      db.quickTemplates.filter((template) => template.categoryId === id).count(),
+      db.categoryBudgets.filter((budget) => budget.categoryId === id).toArray(),
+    ]);
+    const totalRefs = usedEntries + usedRules + usedTemplates + usedBudgets.length;
+    if (totalRefs > 0 && transferToId == null) {
+      throw new Error(`该分类仍有 ${totalRefs} 处账单、周期账、模板或子预算引用，须指定转移目标分类`);
+    }
+    const ts = now();
+    if (transferToId != null) {
+      if (usedEntries > 0) {
+        await db.entries.where('categoryId').equals(id).modify({ categoryId: transferToId, updatedAt: ts });
+        touchedEntries = true;
+      }
+      if (usedRules > 0) {
+        await db.recurringRules.filter((rule) => rule.categoryId === id).modify({ categoryId: transferToId, updatedAt: ts });
+      }
+      if (usedTemplates > 0) {
+        await db.quickTemplates.filter((template) => template.categoryId === id).modify({ categoryId: transferToId, updatedAt: ts });
+      }
+      if (usedBudgets.length > 0) {
+        for (const budget of usedBudgets) {
+          const existing = await db.categoryBudgets
+            .where('[month+categoryId]').equals([budget.month, transferToId])
+            .first();
+          if (existing?.id != null) {
+            await db.categoryBudgets.update(existing.id, { limit: existing.limit + budget.limit, updatedAt: ts });
+            if (budget.id != null) await db.categoryBudgets.delete(budget.id);
+          } else if (budget.id != null) {
+            await db.categoryBudgets.update(budget.id, { categoryId: transferToId, updatedAt: ts });
+          }
+        }
+        touchedBudgets = true;
+      }
+    }
+    const lastUsed = await db.settings.get('entry.lastUsed');
+    if (lastUsed?.value && typeof lastUsed.value === 'object') {
+      const record = { ...(lastUsed.value as Record<string, unknown>) };
+      let changed = false;
+      for (const [k, v] of Object.entries(record)) {
+        if (v && typeof v === 'object' && (v as { categoryId?: number }).categoryId === id) {
+          record[k] = transferToId != null
+            ? { ...(v as Record<string, unknown>), categoryId: transferToId }
+            : { ...(v as Record<string, unknown>), categoryId: undefined };
+          changed = true;
+        }
+      }
+      if (changed) {
+        await db.settings.put({ key: 'entry.lastUsed', value: record, updatedAt: ts });
+        touchedSettings = true;
+      }
+    }
+    const pendingRow = await db.settings.get('recurring.pendingConfirms');
+    if (Array.isArray(pendingRow?.value)) {
+      let changed = false;
+      const nextList = (pendingRow.value as Array<Record<string, unknown>>).map((item) => {
+        if (item.categoryId !== id) return item;
+        changed = true;
+        return transferToId != null ? { ...item, categoryId: transferToId } : item;
+      });
+      if (changed) {
+        if (transferToId == null) throw new Error('该分类仍被待确认周期账引用，须指定转移目标分类');
+        await db.settings.put({ key: 'recurring.pendingConfirms', value: nextList, updatedAt: ts });
+        touchedSettings = true;
+      }
     }
     await db.categories.delete(id);
   });
   emit('categories-changed', { id });
-  if (transferToId != null) emit('entries-changed');
+  if (touchedEntries) emit('entries-changed');
+  if (touchedBudgets) emit('budgets-changed');
+  if (touchedSettings) emit('settings-changed');
 }
 
 /** 单个分类 */

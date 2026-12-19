@@ -63,14 +63,14 @@ export async function deleteCreditStatement(id: number): Promise<void> {
   emit('credit-changed', { statementId: id });
 }
 
-async function effectivePayments(statementId: number): Promise<CreditStatementSummary['payments']> {
+async function effectivePayments(statementId: number, cardAccountId: number): Promise<CreditStatementSummary['payments']> {
   const payments = await db.creditPayments.where('statementId').equals(statementId).toArray();
   const entries = await db.entries.bulkGet(payments.map((p) => p.entryId));
   return payments.map((payment, i) => {
     const entry = entries[i];
-    const entryDeleted = !entry || entry.deletedAt !== 0;
+    const invalid = !entry || entry.deletedAt !== 0 || entry.type !== 'transfer' || entry.toAccountId !== cardAccountId;
     const entryAmount = entry?.amount ?? 0;
-    return { ...payment, entryAmount, entryDeleted, effectiveAmount: entryDeleted ? 0 : Math.min(payment.allocatedAmount, entryAmount) };
+    return { ...payment, entryAmount, entryDeleted: invalid, effectiveAmount: invalid ? 0 : Math.min(payment.allocatedAmount, entryAmount) };
   });
 }
 
@@ -78,7 +78,7 @@ async function effectivePayments(statementId: number): Promise<CreditStatementSu
 export async function getCreditStatementSummary(statementId: number): Promise<CreditStatementSummary | undefined> {
   const statement = await db.creditStatements.get(statementId);
   if (!statement) return undefined;
-  const payments = await effectivePayments(statementId);
+  const payments = await effectivePayments(statementId, statement.accountId);
   const paid = payments.reduce((sum, p) => sum + p.effectiveAmount, 0);
   const account = await db.accounts.get(statement.accountId);
   return {
@@ -99,7 +99,7 @@ export async function listCreditStatementSummaries(accountId: number): Promise<C
   const totalDebt = account ? Math.max(0, -account.balance) : 0;
   const out: CreditStatementSummary[] = [];
   for (const statement of statements) {
-    const payments = await effectivePayments(statement.id!);
+    const payments = await effectivePayments(statement.id!, statement.accountId);
     const paid = payments.reduce((sum, p) => sum + p.effectiveAmount, 0);
     out.push({ statement, amountDue: statement.amountDue, paid, remaining: Math.max(0, statement.amountDue - paid), totalDebt, payments });
   }
@@ -116,8 +116,9 @@ export async function linkExistingCreditPayment(input: { statementId: number; en
     if (!entry || entry.deletedAt !== 0) throw new Error('流水不存在或已删除');
     if (entry.type !== 'transfer' || entry.toAccountId !== statement.accountId) throw new Error('仅转入该信用卡的转账可关联为还款');
     assertFen(input.allocatedAmount, '关联金额');
+    if (input.allocatedAmount <= 0) throw new Error('关联金额须大于 0');
     if (input.allocatedAmount > entry.amount) throw new Error('关联金额超出流水金额');
-    const paid = (await effectivePayments(statement.id!)).reduce((sum, p) => sum + p.effectiveAmount, 0);
+    const paid = (await effectivePayments(statement.id!, statement.accountId)).reduce((sum, p) => sum + p.effectiveAmount, 0);
     const remaining = Math.max(0, statement.amountDue - paid);
     if (input.allocatedAmount > remaining) throw new Error('关联金额超出本期剩余应还');
     const id = await db.creditPayments.add(stamp({ statementId: statement.id!, entryId: input.entryId, allocatedAmount: input.allocatedAmount }) as CreditPayment);
@@ -134,7 +135,7 @@ export async function createAndLinkCreditPayment(input: {
   return db.transaction('rw', [db.creditStatements, db.creditPayments, db.entries, db.accounts, db.entryTags], async () => {
     const statement = await db.creditStatements.get(input.statementId);
     if (!statement) throw new Error('账单不存在');
-    const paid = (await effectivePayments(statement.id!)).reduce((sum, p) => sum + p.effectiveAmount, 0);
+    const paid = (await effectivePayments(statement.id!, statement.accountId)).reduce((sum, p) => sum + p.effectiveAmount, 0);
     const remaining = Math.max(0, statement.amountDue - paid);
     const allocated = Math.min(input.amount, remaining);
     const entryId = await addEntry({

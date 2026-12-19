@@ -76,7 +76,7 @@ export async function updateAccount(
  * 删除账户。要求先处理关联账单（存在未删除关联账单时抛错），不进回收站。
  */
 export async function deleteAccount(id: number): Promise<void> {
-  await db.transaction('rw', [db.accounts, db.entries, db.recurringRules, db.creditStatements, db.quickTemplates], async () => {
+  await db.transaction('rw', [db.accounts, db.entries, db.recurringRules, db.creditStatements, db.quickTemplates, db.settings], async () => {
     const account = await db.accounts.get(id);
     if (!account) return;
     if (account.balance !== 0) throw new Error('仅余额为 0 的空账户可以删除');
@@ -84,8 +84,14 @@ export async function deleteAccount(id: number): Promise<void> {
       .filter((entry) => entry.accountId === id || entry.fromAccountId === id || entry.toAccountId === id || entry.reimburseAccountId === id)
       .count();
     if (historicalEntries > 0) throw new Error(`该账户仍有 ${historicalEntries} 笔历史业务引用，不能删除`);
-    const recurring = await db.recurringRules.where('accountId').equals(id).count();
+    const recurring = await db.recurringRules
+      .filter((rule) => rule.accountId === id || rule.transferToAccountId === id)
+      .count();
     if (recurring > 0) throw new Error(`该账户仍被 ${recurring} 条周期账引用，不能删除`);
+    const pendingRow = await db.settings.get('recurring.pendingConfirms');
+    const pendingList = Array.isArray(pendingRow?.value) ? pendingRow.value as Array<{ accountId?: number; transferToAccountId?: number }> : [];
+    const pendingCount = pendingList.filter((item) => item.accountId === id || item.transferToAccountId === id).length;
+    if (pendingCount > 0) throw new Error(`该账户仍有 ${pendingCount} 条待确认周期账引用，不能删除`);
     const templates = await db.quickTemplates.filter(template => template.accountId === id).count();
     if (templates > 0) throw new Error(`该账户仍被 ${templates} 个速记模板引用，请先修改模板账户`);
     const statements = await db.creditStatements.where('accountId').equals(id).count();
@@ -171,16 +177,18 @@ export function creditLimitStatus(account: Account): CreditLimitStatus | undefin
  * @returns 生成的调整账单 id；余额无差异时返回 undefined
  */
 export async function reconcileAccount(id: number, targetBalance: number): Promise<number | undefined> {
-  const preview = await previewReconcileAccount(id, targetBalance);
-  if (preview.difference === 0) return undefined;
-  return addEntry({
-    type: preview.difference > 0 ? 'income' : 'expense',
-    amount: Math.abs(preview.difference),
-    occurredAt: now(),
-    accountId: id,
-    note: '余额对账调整',
-    reconcileBeforeBalance: preview.currentBalance,
-    reconcileTargetBalance: preview.targetBalance,
+  return db.transaction('rw', [db.entries, db.accounts, db.entryTags], async () => {
+    const preview = await previewReconcileAccount(id, targetBalance);
+    if (preview.difference === 0) return undefined;
+    return addEntry({
+      type: preview.difference > 0 ? 'income' : 'expense',
+      amount: Math.abs(preview.difference),
+      occurredAt: now(),
+      accountId: id,
+      note: '余额对账调整',
+      reconcileBeforeBalance: preview.currentBalance,
+      reconcileTargetBalance: preview.targetBalance,
+    });
   });
 }
 

@@ -102,17 +102,18 @@ async function validateAccountReferences(entry: NewEntry | Entry): Promise<void>
   validateLoanAccounts(entry, new Map(present.map(account => [account.id, account])));
 }
 
-/** 通用新增、编辑、恢复和导入都不能绕过原支出/可退额校验。 */
+/** 通用新增、编辑、恢复和导入都不能绕过原支出/可退额校验（须与已报销金额互斥叠加）。 */
 async function validateRefundReference(entry: NewEntry | Entry, id?: number): Promise<void> {
   if (!entry.refundFlag) return;
   const original = entry.refundOfEntryId != null ? await db.entries.get(entry.refundOfEntryId) : undefined;
   if (!original || original.deletedAt !== 0 || original.type !== 'expense' || original.refundFlag) {
     throw new Error('关联的原支出账单不存在');
   }
-  const siblings = await db.entries.filter(row => row.deletedAt === 0 && row.refundFlag === true
-    && row.refundOfEntryId === original.id && row.id !== id).toArray();
-  if (siblings.reduce((sum, row) => sum + row.amount, 0) + entry.amount > original.amount) {
-    throw new Error('退款总额不能超过原支出金额');
+  const siblings = await db.entries.where('refundOfEntryId').equals(original.id)
+    .and(row => row.deletedAt === 0 && row.refundFlag === true && row.id !== id).toArray();
+  const reimbursed = original.reimburseStatus === 'done' ? (original.reimbursedAmount ?? 0) : 0;
+  if (siblings.reduce((sum, row) => sum + row.amount, 0) + reimbursed + entry.amount > original.amount) {
+    throw new Error('退款与报销合计不能超过原支出金额');
   }
 }
 
@@ -155,10 +156,13 @@ export async function updateEntry(id: number, patch: Partial<NewEntry>, tagIds?:
     await validateRefundReference(next, id);
     if (!next.refundFlag) {
       const refunds = await db.entries
-        .filter((entry) => entry.deletedAt === 0 && entry.refundFlag === true && entry.refundOfEntryId === id)
+        .where('refundOfEntryId').equals(id)
+        .and((entry) => entry.deletedAt === 0 && entry.refundFlag === true)
         .toArray();
-      if (refunds.length && (next.type !== 'expense' || refunds.reduce((sum, entry) => sum + entry.amount, 0) > next.amount)) {
-        throw new Error('该账单已有退款，修改后的类型或金额与退款记录冲突');
+      const refundedSum = refunds.reduce((sum, entry) => sum + entry.amount, 0);
+      const reimbursedSum = next.reimburseStatus === 'done' ? (next.reimbursedAmount ?? 0) : 0;
+      if (refunds.length && (next.type !== 'expense' || refundedSum + reimbursedSum > next.amount)) {
+        throw new Error('该账单已有退款，修改后的类型或金额与退款/报销记录冲突');
       }
     }
     if (old.deletedAt === 0) await applyEffects(old, -1);
@@ -276,12 +280,13 @@ export async function listRefunds(originalEntryId: number): Promise<Entry[]> {
   return rows.sort((a, b) => b.occurredAt - a.occurredAt);
 }
 
-/** 原支出尚可退款金额；非有效支出返回 0。 */
+/** 原支出尚可退款金额（扣除已退款与已报销到账）；非有效支出返回 0。 */
 export async function refundableAmount(originalEntryId: number): Promise<number> {
   const original = await db.entries.get(originalEntryId);
   if (!original || original.deletedAt !== 0 || original.type !== 'expense' || original.refundFlag) return 0;
   const refunded = (await listRefunds(originalEntryId)).reduce((sum, entry) => sum + entry.amount, 0);
-  return Math.max(0, original.amount - refunded);
+  const reimbursed = original.reimburseStatus === 'done' ? (original.reimbursedAmount ?? 0) : 0;
+  return Math.max(0, original.amount - refunded - reimbursed);
 }
 
 export interface CreateRefundInput {
@@ -295,7 +300,7 @@ export interface CreateRefundInput {
 }
 
 /**
- * 新建关联退款：退款作为独立支出退款记录，账户余额增加、支出统计冲减，且总额不得超过原支出。
+ * 新建关联退款：退款作为独立支出退款记录，账户余额增加、支出统计冲减，且与已报销合计不得超过原支出。
  */
 export async function createRefund(input: CreateRefundInput): Promise<number> {
   if (!Number.isInteger(input.amount) || input.amount <= 0) throw new Error('退款金额须大于 0');
@@ -305,10 +310,11 @@ export async function createRefund(input: CreateRefundInput): Promise<number> {
       throw new Error('仅支出账单可以发起退款');
     }
     const existing = await db.entries
-      .filter((entry) => entry.deletedAt === 0 && entry.refundFlag === true
-        && entry.refundOfEntryId === input.originalEntryId)
+      .where('refundOfEntryId').equals(input.originalEntryId)
+      .and((entry) => entry.deletedAt === 0 && entry.refundFlag === true)
       .toArray();
-    const remaining = original.amount - existing.reduce((sum, entry) => sum + entry.amount, 0);
+    const reimbursed = original.reimburseStatus === 'done' ? (original.reimbursedAmount ?? 0) : 0;
+    const remaining = Math.max(0, original.amount - existing.reduce((sum, entry) => sum + entry.amount, 0) - reimbursed);
     if (input.amount > remaining) throw new Error(`最多可退款 ${remaining} 分`);
     const entry = stamp({
       type: 'expense' as const,
@@ -525,8 +531,16 @@ export async function settleReimbursement(
       const e = await db.entries.get(id);
       if (!e || e.deletedAt !== 0 || e.type !== 'expense' || e.reimburseStatus !== 'pending') continue;
       if (e.refundFlag || e.sourceAdjustment) throw new Error('退款或冲回记录不能同时报销');
-      const amt = amountById?.get(id) ?? e.amount;
-      if (!Number.isSafeInteger(amt) || amt <= 0 || amt > e.amount) throw new Error('报销到账金额须为正整数（分），且不能超过原支出');
+      const refunds = await db.entries
+        .where('refundOfEntryId').equals(id)
+        .and((row) => row.deletedAt === 0 && row.refundFlag === true)
+        .toArray();
+      const refundedSum = refunds.reduce((sum, row) => sum + row.amount, 0);
+      const maxReimbursable = Math.max(0, e.amount - refundedSum);
+      const amt = amountById?.get(id) ?? maxReimbursable;
+      if (!Number.isSafeInteger(amt) || amt <= 0 || amt > maxReimbursable) {
+        throw new Error('报销到账金额须为正整数（分），且与退款合计不能超过原支出');
+      }
       await db.entries.update(id, {
         reimburseStatus: 'done',
         reimbursedAt: now(),
