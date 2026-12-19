@@ -31,7 +31,7 @@ import {
   removeAiPendingItems, replaceAiPendingItem, resetStuckRecognizing, saveAiAttachment,
   claimAiPendingItem, updateAiPendingItem, type AiParsedBill,
 } from '../../core/repo/aiRepo';
-import { registerSubpage, openSubpage } from '../shell/router';
+import { registerSubpage, openSubpage, SUBPAGE_CLOSE_EVENT } from '../shell/router';
 import { openAiSettings } from '../settings/aiSettings';
 import { showToast } from '../shell/toast';
 import { openEntrySheet } from '../entry/entrySheet';
@@ -480,8 +480,7 @@ async function refresh(): Promise<void> {
     Promise.all(attIds.map(id => getAiAttachment(id))), countAiBatchEntries(batches.map(b => b.id)),
   ]);
   if (token !== refreshToken || !el.isConnected) return;
-  for (const url of previewUrls) URL.revokeObjectURL(url);
-  previewUrls = [];
+  releasePreviewUrls();
   const urlByAtt = new Map<number, string>();
   atts.forEach((att, i) => {
     if (!att) return;
@@ -569,6 +568,11 @@ async function refresh(): Promise<void> {
 
 /* ── 装配 ── */
 
+function releasePreviewUrls(): void {
+  for (const url of previewUrls) URL.revokeObjectURL(url);
+  previewUrls = [];
+}
+
 /**
  * 注册 AI 记账收件箱子页（sp-ai-inbox），main.ts 调用一次。
  * 启动时把遗留 'recognizing' 条目重置为 'pending'（中断恢复），并补打开缓冲的分享。
@@ -578,6 +582,15 @@ export function initAiInbox(): void {
     title: 'AI 记账收件箱',
     render(el) {
       body = el;
+      el.closest('.subpage')?.addEventListener(
+        SUBPAGE_CLOSE_EVENT,
+        () => {
+          refreshToken++;
+          releasePreviewUrls();
+          if (body === el) body = undefined;
+        },
+        { once: true },
+      );
       el.addEventListener('click', (e) => {
         const t = e.target as HTMLElement;
 

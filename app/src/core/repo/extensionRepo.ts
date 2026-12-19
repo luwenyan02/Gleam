@@ -69,7 +69,7 @@ export async function saveService(input: McpService, expected?: McpService | nul
 
 export async function deleteService(id: string, expected?: McpService): Promise<void> {
   const previous = structuredClone(expected);
-  return edit(assets => {
+  await edit(assets => {
     const index = assets.services.findIndex(s => s.id === id);
     if (index < 0) throw new Error(STALE);
     checkCurrent(assets.services[index], previous);

@@ -7,6 +7,7 @@ import { requestToolTurn } from '../repo/aiRepo';
 import { recheck, trialReply } from '../repo/ledgerRecheck';
 import { guard, type Destination } from '../repo/readPlanner';
 import { getSetting } from '../repo/settingsRepo';
+import { listPersonalMemories } from '../repo/personalMemoryRepo';
 import type { AgentOptions, TaskAnswer } from '../repo/taskAgent';
 import { AgentError, type ToolRequest } from '../taskLoop';
 import { createSessionConsent, destinationKey, type SessionConsent } from './consent';
@@ -225,9 +226,18 @@ export async function runLiteTask(opts: LiteTaskOptions): Promise<TaskAnswer> {
       assertModelSend(opts.question);
       await guard(opts.destination, sig, opts.check);
       ctx.autoRecall = opts.autoRecall ?? (await getSetting('life.autoRecall'));
+      let currentMemoryTexts: Set<string> | undefined;
       await session.transcript.revalidate(sig, {
         autoRecall: ctx.autoRecall,
         onInvalidate: (src) => session.consent.revoke(src),
+        verifyMemory: async (memoryText, s) => {
+          s.throwIfAborted();
+          if (!currentMemoryTexts) {
+            const rows = await listPersonalMemories();
+            currentMemoryTexts = new Set(rows.map((m) => m.text));
+          }
+          return currentMemoryTexts.has(memoryText);
+        },
       });
     };
 

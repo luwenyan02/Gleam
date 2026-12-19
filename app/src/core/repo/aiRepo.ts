@@ -332,10 +332,8 @@ async function requestConfiguredChat({ baseUrl, model, apiKey }: { baseUrl: stri
       if (forceSearch) throw new Error(res.status === 401 || res.status === 403 ? '联网搜索配置不可用，请检查 AI 设置' : '本次联网请求失败，请重试');
       // 仅无隐私数据的连接测试使用白名单错误码诊断，不打印、不回显原始响应正文。
       if (connectionTest) throw new ConnectionTestError(await formatConnectionTestHttpError(res));
-      // 记账收件箱保留原诊断行为；生活记录等私密调用绝不读取远端正文。
       if (!privateContent) {
-        const detail = (await res.text().catch(() => '')).slice(0, 200);
-        if (detail) console.warn(`AI 接口 ${res.status} 响应详情：${detail}`);
+        console.warn(`AI 接口返回异常状态码：${res.status}`);
       }
       if (privateContent) {
         throw privateFailure(res.status,'生活 AI 暂时不可用，请稍后重试');
@@ -363,7 +361,15 @@ async function requestConfiguredChat({ baseUrl, model, apiKey }: { baseUrl: stri
             const data = event.split('\n').filter(line => line.startsWith('data:')).map(line => line.slice(5).trimStart()).join('\n');
             if (!data) continue;
             if (data === '[DONE]') { finished = true; break; }
-            const parsed = JSON.parse(data);
+            let parsed: { error?: unknown; choices?: Array<{ finish_reason?: unknown; delta?: TextPart & { content?: unknown } }>; usage?: { x_tools?: { search?: { count?: number } } }; tool_usage?: { web_search?: { num_requests?: number } } };
+            try {
+              parsed = JSON.parse(data);
+            } catch {
+              throw new AiResponseError(
+                privateContent ? '生活 AI 返回格式异常，请稍后重试' : 'AI 接口返回格式异常，请稍后重试',
+                'format',
+              );
+            }
             if (parsed.error) throw new Error('生活 AI 暂时不可用，请重试');
             if (forceSearch) usage(parsed);
             const part=parsed.choices?.[0];

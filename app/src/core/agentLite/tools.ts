@@ -804,8 +804,18 @@ export function createLiteTools(ctx: ToolsContext): LiteTool[] {
         }
       });
 
-      const totalFen = nextReview.results[groupIdx].summary.expenseFen;
-      const originalTotalFen = trial.original.results[groupIdx].summary.expenseFen;
+      const planTypes = nextReview.plans[groupIdx]?.types ?? ['expense'];
+      const pickTrialTotalFen = (summary: QueryReview['results'][number]['summary']): number => {
+        if (planTypes.includes('expense')) return summary.expenseFen;
+        if (planTypes.includes('income')) return summary.incomeFen;
+        if (planTypes.includes('transfer')) return summary.transferFen;
+        if (planTypes.includes('loan')) return summary.loanFen ?? 0;
+        if (planTypes.includes('refund')) return summary.refundFen;
+        if (planTypes.includes('reimbursement')) return summary.reimbursementFen ?? summary.incomeFen;
+        return summary.expenseFen;
+      };
+      const totalFen = pickTrialTotalFen(nextReview.results[groupIdx].summary);
+      const originalTotalFen = pickTrialTotalFen(trial.original.results[groupIdx].summary);
 
       ctx.turnTrials.set(key, {
         ref,

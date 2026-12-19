@@ -16,7 +16,7 @@ interface StoredTurn {
   toolMeta: Record<string, ToolRecordMeta & { stale?: boolean; compressed?: boolean }>;
 }
 
-const MEMORY_PREFIX_RE = /^\[参考个人记忆：[\s\S]*?\]\n\n/;
+const MEMORY_PREFIX_RE = /^\[参考个人记忆：([\s\S]*?)\]\n\n/;
 const SWITCH_MODEL_ASSISTANT_PLACEHOLDER =
   '[该轮已由先前模型完成答复；因已切换模型，涉及本机资料的内容未传递给当前模型。除非用户本轮明确要求重新查询，否则无需重复调用工具重查]';
 
@@ -30,7 +30,11 @@ export interface LiteTranscript {
   truncateFromTurn(turnCursor: number): void;
   revalidate(
     signal: AbortSignal,
-    opts: { autoRecall: boolean; onInvalidate: (source: LiteSource) => void },
+    opts: {
+      autoRecall: boolean;
+      onInvalidate: (source: LiteSource) => void;
+      verifyMemory?: (memoryText: string, signal: AbortSignal) => Promise<boolean>;
+    },
   ): Promise<void>;
   buildRequestMessages(
     systemPrompt: string,
@@ -93,12 +97,16 @@ export function createLiteTranscript(): LiteTranscript {
       for (let turnIdx = 0; turnIdx < turns.length; turnIdx++) {
         const turn = turns[turnIdx];
         signal.throwIfAborted();
-        if (!opts.autoRecall) {
-          for (const msg of turn.messages) {
-            if (msg.role === 'user' && typeof msg.content === 'string' && MEMORY_PREFIX_RE.test(msg.content)) {
-              msg.content = msg.content.replace(MEMORY_PREFIX_RE, '');
-              markInvalidated(turn.destKey, turnIdx, 'memory', ['memory']);
-            }
+        for (const msg of turn.messages) {
+          if (msg.role !== 'user' || typeof msg.content !== 'string') continue;
+          const match = MEMORY_PREFIX_RE.exec(msg.content);
+          if (!match) continue;
+          const memoryValid =
+            opts.autoRecall && (!opts.verifyMemory || (await opts.verifyMemory(match[1], signal)));
+          signal.throwIfAborted();
+          if (!memoryValid) {
+            msg.content = msg.content.replace(MEMORY_PREFIX_RE, '');
+            markInvalidated(turn.destKey, turnIdx, 'memory', ['memory']);
           }
         }
         for (const msg of turn.messages) {
