@@ -18,7 +18,7 @@ export async function captureLifeTurn(
       const source = await db.lifeNotes.get(draft.noteId);
       if (!source || source.deletedAt || source.aiExcluded || source.updatedAt !== draft.sourceUpdatedAt) return '';
     }
-    const added = memories.length ? await rememberAutomatically(memories) : [];
+    const added = memories.length ? await rememberAutomatically(memories, { tagAuto: true, recordUndo: true }) : [];
     const noteId = diary.length ? await saveAutomaticDiary(diary, at) : undefined;
     // 两项写入共用同一个事务。停止时抛错，连同已排队的写入一起回滚。
     if (signal?.aborted) throw new Error('已停止自动保存');

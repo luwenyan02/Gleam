@@ -7,9 +7,10 @@ import {getExtensions} from '../../core/repo/extensionRepo';
 import {isolated,canReviewText,newTurn,waitingForInput} from '../../core/agentTurn';
 import {localOnly} from '../../core/outbound';
 import type {PriorTurn} from '../../core/repo/agentContext';
-import {consumeMemoryTurn,assertTurnFresh} from '../../core/repo/memoryTurn';
-import { automaticMemoryTurn } from '../../core/repo/memoryTurn';
+import {consumeMemoryTurn,assertTurnFresh,formatMemoryTurnText,automaticMemoryTurn} from '../../core/repo/memoryTurn';
 import { captureLifeTurn } from '../../core/repo/lifeCaptureRepo';
+import { getLastAutoMemoryUndo, type AutoMemoryUndoSnapshot } from '../../core/repo/personalMemoryRepo';
+import { recordTurnAndMaybeAutoSync } from '../../core/repo/memoryExtractor';
 import type { LifeDraft, LifeChatMessage } from '../../core/types';
 import type { LifeReview } from '../../core/repo/lifePlanner';
 import type { QueryReview, ReportBase } from '../../core/repo/ledgerPlanner';
@@ -136,6 +137,7 @@ export interface ChatReply {
   error?: unknown;
   saveFailed: boolean;
   captureFeedback?: string;
+  captureUndo?: AutoMemoryUndoSnapshot;
   agentStep?: string;
   agentNotice?: string;
   cancelled?: boolean;
@@ -259,13 +261,14 @@ export function startChatReply(
         const user=draft.messages[messageIndex];
         if(user.unanswered&&!regenerate&&!memory&&!hasMaterial(user)&&!options.ledgerAnalysis&&!options.photos?.length&&
           !localOnly(question)&&!draft.aiExcluded)failedQuestion=user;
+        const memoryText = memory ? formatMemoryTurnText(memory) : undefined;
         // 普通聊天默认走本机智能体。显式综合任务和指定技能仍需完整的扩展目录。
         if (agent.auto !== false && !agent.skillId && nativeToolEndpoint(destination.baseUrl, destination.model)) {
           let requests = 0;
           try {
             return await runLiteTask({
               ...agent, signal, sessionKey:draft.key, turnCursor:messageIndex, regenerate,
-              question, destination, check, memory:memory?.item.text, onStep:input.onAgentStep, onSearch:input.onSearch,
+              question, destination, check, memory:memoryText, onStep:input.onAgentStep, onSearch:input.onSearch,
               autoRecall:!memoryAllowed || options.skipRecall ? false : undefined,
               requestFn:(target,request) => {
                 requests++;
@@ -281,7 +284,7 @@ export function startChatReply(
           }
         }
         const assets=await getExtensions();
-        return runPersonalTask({...agent,question,signal,destination,check,assets,history,memory:memory?.item.text,
+        return runPersonalTask({...agent,question,signal,destination,check,assets,history,memory:memoryText,
           manualMemory:memory?.automatic===false,onDelta:input.onDelta,onStep:input.onAgentStep});
       };
       const task=agent?await runAgent():undefined;
@@ -343,8 +346,19 @@ export function startChatReply(
       draft.chatReply = undefined;
       if (capture && !directQuery && (!task||answered.agent?.state==='chat')) {
         // 附加保存失败也必须保留已收到的正常回复。
+        const beforeUndoId = getLastAutoMemoryUndo()?.id;
         reply.captureFeedback = await captureLifeTurn(draft, question, options.captureAt!, signal)
           .catch(() => signal.aborted ? '已停止自动保存' : '自动保存未完成，原话仍在聊天中');
+        const afterUndo = getLastAutoMemoryUndo();
+        if (afterUndo && afterUndo.id !== beforeUndoId) {
+          reply.captureUndo = afterUndo;
+        } else if (!signal.aborted && !options.photos?.length) {
+          void recordTurnAndMaybeAutoSync({
+            text: question,
+            at: options.captureAt!,
+            destination: options.expectedDestination,
+          }).catch(() => {});
+        }
       }
     } catch (error) {
       reply.error = error;

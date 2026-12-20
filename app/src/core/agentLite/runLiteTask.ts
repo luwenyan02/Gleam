@@ -271,7 +271,8 @@ export async function runLiteTask(opts: LiteTaskOptions): Promise<TaskAnswer> {
             const rows = await listPersonalMemories();
             currentMemoryTexts = new Set(rows.map((m) => m.text));
           }
-          return currentMemoryTexts.has(memoryText);
+          const lines = memoryText.split('\n').map((line) => line.trim()).filter(Boolean);
+          return lines.length > 0 && lines.every((line) => currentMemoryTexts!.has(line));
         },
       });
     };

@@ -1,5 +1,20 @@
 # 拾光项目状态与交接
 
+## 自动个人记忆管理与历史对话整理预览（2026-12-20）
+
+基于 `main`（`1920aad`，v2.1.1）在工作分支 `feat/auto-memory-management` 实现自动个人记忆管理并推送至 `preview/orbstack` 待预览验收；不修改应用版本号、不合入 `main` 且不改动 GitHub Release。
+
+- **本地安全红线（`app/src/core/memoryGuard.ts`）**：所有自动提取与 AI 整理产出的候选记忆在落库前必须经本机确定性校验——严格拦截记账明细、单笔消费、金额数字、收入/工资数额、账户余额、信用卡额度与预算金额，以及密码、验证码、密钥、身份证、银行卡号/尾号、手机号、详细住址、病历诊断、提示词注入与明确拒绝句；同时显式放行不含金额与卡号的「常用账户名称及使用习惯」（如「日常买菜常用微信零钱」「差旅报销常用招商信用卡」），送入 AI 的账户名列表严格脱敏且不包含任何余额/额度/备注。
+- **双轨自动提取与持续迭代（`app/src/core/lifeFragments.ts`、`app/src/core/repo/personalMemoryRepo.ts`、`app/src/core/repo/memoryExtractor.ts`）**：
+  - **L0 即时提取**：扩展自然口语偏好、回复风格、画像与常用账户使用习惯的本地即时捕获（零额外 AI 请求），落库即附带可一键回滚的轻提示撤销按钮；
+  - **L1 后台语义迭代**：对普通文本对话累积达 4 轮且过 5 分钟冷却期后，异步调用已配置 AI 执行结构化 `ADD / UPDATE / MERGE`，绝不覆盖用户手动编写或已「置顶」的记忆，更新后通过轻提示与抽屉内横幅支持一键撤销（并自动跳过已被用户手动编辑过的条目）；
+  - **L2 历史对话冷启动整理（「从近期聊天整理」）**：扫描近期本地草稿与已保存生活记录的普通聊天（跳过已删除、排除 AI、账单分析、带图及敏感/金额轮次），展示带「新增 / 更新（旧→新对照）/ 合并」标记的勾选预览，确认后再写入；未开启或未配置 AI 时自动回退为本机规则提炼。
+- **召回、数据结构与入口升级（`app/src/core/memoryRecall.ts`、`app/src/core/repo/memoryTurn.ts`、`app/src/features/mine/mine.ts`、`app/src/features/life/personalMemorySheet.ts`、`app/src/features/shell/toast.ts`）**：
+  - `PersonalMemory` 保持完全向后兼容，新增白名单可选字段 `category`（画像/偏好/习惯/目标/关系）、`source`（manual/auto）与 `pinned`（置顶），加密 `.skbak` 无损迁移、明文备份继续排除、未知字段（如 `consent`/`authorized`）继续严格拒绝；
+  - 新增饮食/饮品/支付账户习惯/宠物窄域语义主题桥与置顶核心记忆多条召回，删除任意已引用记忆立即在 `agent-lite` 与 `memoryTurn` 中失效脱敏；
+  - 在「我的 → 智能能力与通知」新增「个人记忆」入口（实时展示已记住条数，点击按需懒加载抽屉不膨胀首屏主包），抽屉内支持分类筛选、置顶、撤销上次自动更新与「从近期聊天整理」；`showToast` 扩展支持高对比度一键「撤销」操作按钮。
+- **验证与未验边界**：本地通过敏感信息检查、生产构建、全量单元测试（231 个文件 / 3,227 项，含新增 `memory-auto-management.test.ts`）、`agent-lite` 离线评测（40/40）、Android `cap sync` + `:app:testDebugUnitTest`，以及 9 项 Playwright 浏览器回归（含新增 `test_memory_auto_management.py` 四视口及 360px 浅色 / 390px 深色 1.25x 截图目视核验）。Mac OrbStack 页面实测、真实 AI 线上模型语义提炼效果与 Android 真机验收待用户预览反馈。
+
 ## v2.1.1 全站文案与中文自然换行发布（2026-12-20）
 
 整合已合并主分支且通过完整 CI 的 [PR #23](https://github.com/luwenyan02/Gleam/pull/23)（`29ae320`，全站说明文案精简与窄屏折行/截断修复）与 [PR #24](https://github.com/luwenyan02/Gleam/pull/24)（`18c18e0`，全局正文 `text-wrap: balance` 治理及确认弹框/抽屉文案精简），递增应用版本为 `2.1.1 / 20101` 以便保留既有 [v2.1.0](https://github.com/luwenyan02/Gleam/releases/tag/v2.1.0) 并支持 Android 应用内检测升级。在本机沿用原 F979 证书签名发布，具体提交、远端全量 CI、APK 校验及回环复验结果以 [GitHub Releases](https://github.com/luwenyan02/Gleam/releases/tag/v2.1.1) 与[发布指南](release.md)为准；Android 真机安装升级、冷启动与线上模型/服务联调待实机验收。

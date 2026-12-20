@@ -16,7 +16,8 @@ import { keepsakeComposer, keepsakeWelcome } from './keepsakeChat';
 import { openMomentDiary } from './momentDiary';
 import { grantMemoryTurn, recallTopic } from '../../core/repo/memoryTurn';
 import { lifeFragments } from '../../core/lifeFragments';
-import type { PersonalMemory } from '../../core/repo/personalMemoryRepo';
+import { undoAutoMemoryBatch, type PersonalMemory } from '../../core/repo/personalMemoryRepo';
+import { subscribeAutoMemorySynced } from '../../core/repo/memoryExtractor';
 import { openPersonalMemorySheet } from './personalMemorySheet';
 import { esc } from '../../core/esc';
 import { lifeDraftPhotos } from '../../core/lifeDraftPhotos';
@@ -265,6 +266,19 @@ function renderChat(host: HTMLElement, launch: Launch): void {
     });
   });
   const offSource = on('life-changed', () => { void refreshSource().catch(() => {}); });
+  const offAutoMemory = subscribeAutoMemorySynced(result => {
+    if (disposed || !result.undoSnapshot) return;
+    const snap = result.undoSnapshot;
+    showToast(snap.label, {
+      duration: 4200,
+      actionText: '撤销',
+      onAction: () => {
+        void undoAutoMemoryBatch(snap).then(res => {
+          showToast(res.undone ? '已撤销自动记忆更新' : '记忆已手动调整，无需撤销');
+        });
+      },
+    });
+  });
 
   host.classList.add('life-chat-page');
   const header = host.parentElement!.querySelector('.sub-head')!;
@@ -455,6 +469,7 @@ function renderChat(host: HTMLElement, launch: Launch): void {
     composerResize.disconnect();
     off();
     offSource();
+    offAutoMemory();
     for (const url of messagePhotoUrls.values()) URL.revokeObjectURL(url);
     messagePhotoUrls.clear();
     if (!replyTask?.running) resetLiteSession(sessionKey);
@@ -1066,7 +1081,22 @@ function renderChat(host: HTMLElement, launch: Launch): void {
         scheduleReplyPaint();
       }
       else {
-        if (task.captureFeedback) showToast(task.captureFeedback);
+        if (task.captureFeedback) {
+          const undo = task.captureUndo;
+          if (undo) {
+            showToast(task.captureFeedback, {
+              duration: 4200,
+              actionText: '撤销',
+              onAction: () => {
+                void undoAutoMemoryBatch(undo).then(res => {
+                  showToast(res.undone ? '已撤销刚才的自动记忆' : '记忆已手动调整，无需撤销');
+                });
+              },
+            });
+          } else {
+            showToast(task.captureFeedback);
+          }
+        }
         render(false); // 完成、失败和停止不等待下一帧，保留最后一段文字。
         if (sourceState !== 'ready') void refreshSource().catch(() => {});
       }
