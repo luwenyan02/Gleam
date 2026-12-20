@@ -347,7 +347,7 @@ function openUploadSheet(provider: BackupProvider, hooks: CloudBackupHooks): voi
                 }
                 const go = await confirmDialog({
                   title: '备份包较大',
-                  message: `备份包 ${fmtSize(blob.size)}（超过 50MB），上传可能耗时较长且占用较多内存，建议清理照片附件后再备份。仍要继续上传吗？`,
+                  message: `备份包 ${fmtSize(blob.size)}（超 50MB），上传较慢，建议先清理照片附件。继续上传？`,
                   okText: '继续上传',
                 });
                 if (!go) { btn.disabled = false; btn.textContent = '生成并上传'; return; }
@@ -392,7 +392,7 @@ async function downloadRestore(name: string, hooks: CloudBackupHooks): Promise<v
 async function deleteCloudFile(name: string, host: HTMLElement, hooks: CloudBackupHooks): Promise<void> {
   const ok = await confirmDialog({
     title: '删除云端备份？',
-    message: `将从云端删除「${name}」，此操作不可恢复（本机数据与本地备份不受影响）。`,
+    message: `删除云端「${name}」不可恢复，不影响本机数据。`,
     okText: '删除',
     danger: true,
   });

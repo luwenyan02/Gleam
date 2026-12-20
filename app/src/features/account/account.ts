@@ -479,7 +479,7 @@ async function toggleHidden(acct: Account): Promise<void> {
   if (!acct.hidden) {
     const ok = await confirmDialog({
       title: `隐藏「${acct.name}」？`,
-      message: '隐藏后该账户移入「已隐藏账户」分区，净资产计入范围保持不变，可随时恢复显示。',
+      message: '隐藏后净资产不变，可随时恢复显示。',
       okText: '隐藏',
     });
     if (!ok) return;
@@ -501,10 +501,10 @@ function openManagedAccountSheet(acct: Account): void {
           <button class="icon-btn" data-manage-action="close" aria-label="关闭">${iconHtml('ic-close')}</button>
         </div>
         <div class="sheet-scroll account-manage-sheet">
-          <button class="row" data-manage-action="edit"><span class="e-ic">${iconHtml('ic-pen', 18)}</span><span>编辑账户</span><span class="row-note">名称、备注及信用卡信息</span></button>
+          <button class="row" data-manage-action="edit"><span class="e-ic">${iconHtml('ic-pen', 18)}</span><span>编辑账户</span><span class="row-note">名称、备注等</span></button>
           <button class="row" data-manage-action="networth"><span class="e-ic neutral">${iconHtml('ic-chart', 18)}</span><span>${acct.countInNetWorth === false ? '计入净资产' : '不计入净资产'}</span><span class="row-note">当前${acct.countInNetWorth === false ? '未计入' : '已计入'}</span></button>
           <button class="row" data-manage-action="visibility"><span class="e-ic neutral">${iconHtml('ic-eye', 18)}</span><span>${acct.hidden ? '恢复显示' : '隐藏账户'}</span><span class="row-note">${acct.hidden ? '重新显示在账户页' : '流水仍会保留'}</span></button>
-          <button class="row danger" data-manage-action="delete"><span class="e-ic neutral">${iconHtml('ic-trash', 18)}</span><span>删除空账户</span><span class="row-note">仅无余额、无历史及引用时可删</span></button>
+          <button class="row danger" data-manage-action="delete"><span class="e-ic neutral">${iconHtml('ic-trash', 18)}</span><span>删除空账户</span><span class="row-note">仅空账户可删</span></button>
         </div>`;
       const signal = sheetSignal();
       el.addEventListener('click', (event) => {
@@ -523,7 +523,7 @@ function openManagedAccountSheet(acct: Account): void {
           closeSheet();
           void confirmDialog({
             title: `删除「${acct.name}」？`,
-            message: '仅无余额、无历史流水及业务引用的空账户可以删除。',
+            message: '仅无余额、无流水且无关联的账户可删。',
             okText: '删除',
             danger: true,
           }).then(async (ok) => {

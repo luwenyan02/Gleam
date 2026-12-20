@@ -209,7 +209,7 @@ function openTplForm(tpl: QuickTemplate | undefined, onSaved: () => void): void 
         if (saving) return;
         const ok = await confirmDialog({
           title: `删除模板「${target.name}」？`,
-          message: '模板本身不入账，删除不影响已记的账单',
+          message: '删除模板不影响已记账单。',
           okText: '删除',
           danger: true,
         });

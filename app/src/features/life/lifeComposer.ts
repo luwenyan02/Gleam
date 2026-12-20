@@ -230,7 +230,7 @@ function renderComposer(draft: LifeDraft, existing?: LifeNote): void {
     catch { status('草稿未能丢弃，请重试'); }
   }
   async function remove(): Promise<void> {
-    if (!existing || !await confirmDialog({ title: '移入回收站？', message: '关联账单不会删除，引用这条记录的周刊将停止展示。', danger: true })) return;
+    if (!existing || !await confirmDialog({ title: '移入回收站？', message: '不影响关联账单，相关周刊将不再展示。', danger: true })) return;
     try { await softDeleteLifeNote(existing.id); await deleteLifeDraft(draft.key); unsavedDrafts.delete(draft.key); discarded = true; if (!disposed) { closeSheet(); showToast('已移入回收站'); } }
     catch { status('操作未完成，请重试'); }
   }

@@ -139,8 +139,8 @@ export async function runEntryQuickAction(action: EntryQuickAction, entry: Entry
     const ok = await confirmDialog({
       title: '删除这笔账单？',
       message: linked.length
-        ? `该账单关联 ${linked.length} 笔退款，删除后将一并进入回收站，30 天内可恢复。`
-        : '删除后进入回收站，30 天内可在「我的 → 回收站」恢复。',
+        ? `含 ${linked.length} 笔关联退款，将一并移入回收站（30 天内可恢复）。`
+        : '移入回收站，30 天内可恢复。',
       okText: '删除',
       danger: true,
     });

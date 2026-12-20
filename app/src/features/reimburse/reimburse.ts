@@ -292,7 +292,7 @@ async function openSettleSheet(picked: Entry[], onDone: () => void): Promise<voi
           const difference = shortfalls.reduce((sum, value) => sum + value, 0);
           const confirmed = await confirmDialog({
             title: '确认不足额一次结清',
-            message: `本次实收 ¥${formatFen(sum)}，差额 ¥${formatFen(difference)}。确认后所选账单将结清，差额不再进入待报销。`,
+            message: `实收 ¥${formatFen(sum)}，差额 ¥${formatFen(difference)}。结清后差额不再待报销。`,
             okText: '确认结清',
           });
           if (!confirmed) return;

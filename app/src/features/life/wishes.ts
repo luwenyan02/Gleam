@@ -193,7 +193,7 @@ export function openWish(id: string) {
         if ('wishFinish' in d) { await finishWish(w); showToast('已完成'); }
         if ('wishReverse' in d) { await undoFinish(w); showToast('已撤销，账单关联保留'); }
         if ('wishRepeat' in d) { await updateWish(w,{planned:true}); showToast('已放回想做的，过去的体验仍在'); }
-        if ('wishDelete' in d && await confirmDialog({title:'删除这条心愿？',message:'同时删除这条心愿的体验记录。原始账单和日记保留。',okText:'删除'})) {
+        if ('wishDelete' in d && await confirmDialog({title:'删除这条心愿？',message:'将删除对应体验记录，原账单和日记保留。',okText:'删除'})) {
           await deleteWish(w); if (page.classList.contains('open')) closeSubpage(); showToast('心愿已删除');
         }
       } catch (e) { wishError(e); } finally { busy = false; }

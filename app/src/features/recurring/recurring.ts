@@ -494,7 +494,7 @@ async function openRuleForm(rule?: RecurringRule): Promise<void> {
       async function remove(r: RecurringRule): Promise<void> {
         const ok = await confirmDialog({
           title: `删除「${r.name}」？`,
-          message: '规则删除后不再入账，已入账的账单不受影响。',
+          message: '不再自动入账，已记账单不受影响。',
           okText: '删除',
           danger: true,
         });
@@ -652,7 +652,7 @@ export function initRecurring(): void {
         const skip = target.closest<HTMLElement>('[data-skip]');
         if (skip) {
           void (async () => {
-            const ok = await confirmDialog({ title: '跳过本期？', message: '下一期顺延到再下一期，本期不再生成账单或待确认项。', okText: '跳过' });
+            const ok = await confirmDialog({ title: '跳过本期？', message: '跳过本期，顺延至下个周期。', okText: '跳过' });
             if (!ok) return;
             await skipNextOccurrence(Number(skip.dataset.skip));
             showToast('已跳过本期');

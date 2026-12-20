@@ -365,7 +365,7 @@ async function openCatEdit(cat: Category): Promise<void> {
         if (saving) return;
         const ok = await confirmDialog({
           title: `删除「${cat.name}」？`,
-          message: '删除后不可恢复；若有账单、周期账、模板或预算引用该分类，需要先转移到其他分类。',
+          message: '删除后不可恢复；有引用时需先迁移分类。',
           okText: '删除',
           danger: true,
         });
