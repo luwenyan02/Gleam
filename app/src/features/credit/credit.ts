@@ -71,20 +71,25 @@ async function refresh(): Promise<void> {
   const sections = accounts.map((card, i) => {
     const summaries = perCard[i];
     const debt = Math.max(0, -card.balance);
+    const headMeta = [
+      `<span class="cr-meta-item">总欠款 <b class="num">${formatFenCny(debt)}</b></span>`,
+      card.billingDay ? `<span class="cr-meta-item">账单日 ${card.billingDay} 号</span>` : '',
+      card.repayDay ? `<span class="cr-meta-item">还款日 ${card.repayDay} 号</span>` : '',
+    ].filter(Boolean).join(' · ');
     return `
       <section class="card" aria-label="${esc(card.name)}账单">
         <div class="cr-head">
-          <div><p class="e-title">${esc(card.name)}</p>
-          <p class="tiny">总欠款 <b class="num">${formatFenCny(debt)}</b>${card.billingDay ? ` · 账单日 ${card.billingDay} 号` : ''}${card.repayDay ? ` · 还款日 ${card.repayDay} 号` : ''}</p></div>
-          <button class="btn ghost" data-act="add" data-card="${card.id}">记一期账单</button>
+          <p class="e-title">${esc(card.name)}</p>
+          <button class="btn ghost compact" data-act="add" data-card="${card.id}">记账单</button>
+          <p class="tiny cr-head-meta">${headMeta}</p>
         </div>
-        ${summaries.length ? summaries.map(s => statementHtml(s, now)).join('') : '<p class="sub" style="padding:6px 2px 10px">还没有账单 · 按银行账单记一期，之后可分次还款</p>'}
+        ${summaries.length ? summaries.map(s => statementHtml(s, now)).join('') : '<p class="sub" style="padding:6px 2px 10px">暂无账单</p>'}
       </section>`;
   }).join('');
 
   el.innerHTML = accounts.length
     ? reminderHtml(all, cards, now) + sections
-    : `<section class="card"><p class="sub" style="text-align:center;padding:18px 0">还没有信用卡账户<br>到「账户」页添加信用卡后，在这里管理每期账单</p></section>`;
+    : `<section class="card"><p class="sub" style="text-align:center;padding:18px 0">暂无信用卡，请先在「账户」页添加</p></section>`;
 }
 
 function statementHtml(s: CreditStatementSummary, now: number): string {
@@ -123,11 +128,11 @@ function openPaySheet(summary: CreditStatementSummary, cards: Map<number, Accoun
       el.innerHTML = `
         <div class="sheet-head"><p class="sheet-title">记还款 · ${esc(card?.name ?? '')}</p><button class="icon-btn" data-act="close" aria-label="关闭">${iconHtml('ic-close')}</button></div>
         <div class="sheet-scroll">
-          <p class="sub">剩余应还 <b class="num">${formatFenCny(summary.remaining)}</b> · 超出部分保留为未分配金额</p>
+          <p class="sub">剩余应还 <b class="num">${formatFenCny(summary.remaining)}</b></p>
           <div class="field"><span>付款账户</span><button class="pick-trigger" id="cr-from" type="button" data-act="from-account" aria-haspopup="listbox" disabled>正在读取账户…</button></div>
           <div class="field"><span>还款金额</span><input class="note num" id="cr-amount" inputmode="decimal" value="${formatFen(amount).replace(/,/g, '')}"></div>
           <button class="btn primary" data-act="save">生成转账并关联</button>
-          <p class="tiny" style="margin-top:10px">资金变化记为普通转账，不重复记支出</p>
+          <p class="tiny" style="margin-top:10px">按转账记录，不重复计支出</p>
         </div>`;
       void (async () => {
         paymentAccounts = (await listAccounts()).filter(a => a.group !== 'credit' && a.group !== 'receivable' && !a.hidden);
@@ -199,7 +204,7 @@ function openLinkSheet(summary: CreditStatementSummary, cards: Map<number, Accou
           <div class="sheet-head"><p class="sheet-title">关联转账 · ${esc(card?.name ?? '')}</p><button class="icon-btn" data-act="close" aria-label="关闭">${iconHtml('ic-close')}</button></div>
           <div class="sheet-scroll">
             ${candidates.length ? candidates.map(e => `<div class="field"><span>${dayLabel(e.occurredAt)} · ${formatFenCny(e.amount)}</span><button class="btn ghost" data-act="pick" data-entry="${e.id}" data-amt="${e.amount}">关联</button></div>`).join('') : '<p class="sub">没有可关联的转账 · 先在记账页记一笔转入该卡的转账</p>'}
-            <p class="tiny" style="margin-top:8px">分配金额默认取流水金额与剩余应还的较小值</p>
+            <p class="tiny" style="margin-top:8px">默认取两者较小值分配</p>
           </div>`;
         el.addEventListener('click', (e) => {
           const act = (e.target as HTMLElement).closest<HTMLElement>('[data-act]')?.dataset.act;

@@ -97,7 +97,7 @@ function renderContent(el: HTMLElement): void {
       </button>
       </div>
     </section>
-    <p class="tiny" style="text-align:center;padding:4px 0 10px">账本保存在本机。云备份、AI 识别和检查更新由你发起。</p>`;
+    <p class="tiny" style="text-align:center;padding:4px 0 10px">数据存本机，联网操作仅由你发起</p>`;
 }
 
 /** 内容先显示，摘要分别更新；同一页面只保留一组读取，变化后再刷新。 */

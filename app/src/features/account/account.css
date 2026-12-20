@@ -50,6 +50,10 @@
 .acct-group>.group-head{padding:calc(19px * var(--seed-density)) calc(16px * var(--seed-density));background:color-mix(in srgb,var(--fg) 7%,var(--surface))}
 .acct-group>.g-rows{padding:0 calc(14px * var(--seed-density)) calc(6px * var(--seed-density))}
 
+.account-page-head{display:grid;grid-template-columns:minmax(0,1fr) auto;column-gap:10px;align-items:center}
+.account-page-head .brand{grid-column:1;grid-row:1;align-self:end}
+.account-page-head .account-head-actions{grid-column:2;grid-row:1}
+.account-page-head .sub{grid-column:1 / -1;grid-row:2;margin-top:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .account-head-actions{display:flex;align-items:center;gap:4px}.account-head-actions>[data-account-manage]{min-width:52px;min-height:44px;padding:0 8px;color:var(--primary);font-size:var(--text-meta);font-weight:600}
 .group-head{font-size:var(--text-body);color:var(--muted);letter-spacing:.08em;font-weight:600}
 .group-head .g-count{font-size:var(--text-meta);color:var(--faint);font-weight:400;margin-left:2px}
@@ -170,16 +174,23 @@
 .account-manage-sort{display:flex;flex:none;gap:2px}.account-manage-sort .icon-btn{min-width:44px;min-height:44px;font-size:18px}.account-manage-sort .icon-btn:disabled{opacity:.28}.account-settings-link{flex:none;min-width:44px;min-height:44px;color:var(--primary);font-size:var(--text-small);font-weight:600}
 .account-manage-sheet .row{min-height:54px}.account-manage-sheet .row>span:nth-child(2){flex:none}.account-manage-sheet .row-note{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.account-manage-sheet .danger{color:var(--expense)}
 
+@media (max-width:430px){
+  .account-manage-row>.e-ic{display:none}
+}
 @media (max-width:360px){
   .account-detail-overview,.account-detail-controls{padding-left:15px;padding-right:15px}
   .account-balance-overview.has-limit{grid-template-columns:minmax(0,1fr) minmax(126px,.82fr);gap:9px}.credit-limit-side{padding-left:9px;padding-right:9px}
-  .account-manage-row{gap:6px}.account-manage-row>.e-ic{display:none}.account-manage-sort .icon-btn{min-width:40px;width:40px}.account-settings-link{min-width:42px}
+  .account-manage-row{gap:6px}.account-manage-sort .icon-btn{min-width:40px;width:40px}.account-settings-link{min-width:42px}
   .account-month-head{grid-template-columns:43px 1fr auto auto;padding-left:11px;padding-right:11px;gap:7px}
   .account-month-flow i{font-size:12px}
 }
 
 /* 信用卡账单页 */
-.cr-head { display:flex; justify-content:space-between; align-items:center; gap:8px; padding:4px 2px 8px; }
+.cr-head { display:grid; grid-template-columns:minmax(0,1fr) auto; align-items:center; gap:2px 8px; padding:4px 2px 8px; }
+.cr-head .e-title { min-width:0; }
+.cr-head .btn { flex:none; width:auto; min-height:44px; }
+.cr-head-meta { grid-column:1 / -1; }
+.cr-meta-item { display:inline-block; white-space:nowrap; }
 .cr-stmt { border-top:1px solid var(--line); padding:10px 2px; }
 .cr-top { display:flex; justify-content:space-between; align-items:center; }
 .cr-flag { font-style:normal; font-size:12px; padding:2px 8px; border-radius:999px; }

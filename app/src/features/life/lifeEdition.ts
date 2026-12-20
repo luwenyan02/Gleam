@@ -42,7 +42,7 @@ async function renderEdition(body: HTMLElement): Promise<void> {
   });
   observer.observe(page, { attributes: true, attributeFilter: ['class'] });
   body.innerHTML = `<div class="le-week-nav"><button class="icon-btn" data-le-prev aria-label="上一周">‹</button><strong id="le-week"></strong><button class="icon-btn" data-le-next aria-label="下一周">›</button></div>
-    <p class="le-hint">随手留下的，也值得收藏。素材只在你同意后交给 AI。</p>
+    <p class="le-hint">素材仅在同意后发给 AI</p>
     <div id="le-content"></div><p id="le-status" class="le-hint" role="status"></p>`;
   const content = body.querySelector<HTMLElement>('#le-content')!;
   const status = (text: string) => { if (!closed) body.querySelector('#le-status')!.textContent = text; };
@@ -63,16 +63,16 @@ async function renderEdition(body: HTMLElement): Promise<void> {
       archived = !!saved;
       if (saved?.status === 'blocked') {
         draft = undefined;
-        content.innerHTML = `<div class="card le-empty"><h3>这期暂不展示</h3><p class="le-hint">部分素材已删除或被排除。旧标题、正文和封面已隐藏。</p><button class="btn ghost" data-le-delete>清理这一期</button></div>`;
+        content.innerHTML = `<div class="card le-empty"><h3>这期暂不展示</h3><p class="le-hint">部分素材已删除或被排除，旧内容已隐藏。</p><button class="btn ghost" data-le-delete>清理这一期</button></div>`;
       } else if (saved) {
-        draft = saved.edition; await renderPaper(saved.status === 'stale' ? '原记录有更新。这是收藏时的版本，不会自动覆盖；可清理后重新选择素材。' : '已收藏 · 保留这一周的片段');
+        draft = saved.edition; await renderPaper(saved.status === 'stale' ? '原记录有更新，未覆盖此收藏；可清理后重选。' : '已收藏 · 保留这一周的片段');
       } else { draft = undefined; renderSources(); }
       status('');
     } catch (error) { status(error instanceof Error ? error.message : '周刊暂时无法读取'); }
   }
   function renderSources(): void {
     content.innerHTML = sources.length ? `<section class="card le-source-list" aria-label="选择周刊素材">${sources.map(note => `<label class="le-source"><input type="checkbox" data-le-source="${note.id}" ${selected.has(note.id) ? 'checked' : ''}><span>${esc(note.title || '一个生活片段')}<small>${new Date(note.occurredAt).toLocaleDateString('zh-CN')} · ${esc((note.body ?? '').slice(0,180))}${note.photoRefs?.length ? ` · ${note.photoRefs.length} 张照片` : ''}</small></span></label>`).join('')}</section>
-      <p class="le-hint">仅发送选中记录的文字与日期，不发送照片、账单和账户信息。照片可在本地选作封面。</p>
+      <p class="le-hint">仅发所选文字与日期，不含照片和账单</p>
       <button class="btn primary" data-le-generate>做成这一周的小报</button><button class="btn ghost" data-le-stop hidden>停止生成</button>`
       : '<section class="card le-empty"><h3>这一周，留白也很好</h3><p class="le-hint">有片段时再来，不用补写。</p></section>';
   }

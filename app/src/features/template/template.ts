@@ -35,7 +35,7 @@ export function initTemplateManage(): void {
       let templates: QuickTemplate[] = [];
 
       el.innerHTML = `
-        <p class="sub" style="padding:0 2px 10px">保存常用账单，记账时一键填写</p>
+        <p class="sub" style="padding:0 2px 10px">常用账单，记账一键填入</p>
         <div id="tm-list"></div>
         <button class="btn ghost" id="tm-add">新建模板</button>`;
 
@@ -63,7 +63,7 @@ export function initTemplateManage(): void {
                 </span>
               </div>`).join('')}
           </section>`
-          : '<p class="sub" style="padding:12px 2px">点「新建模板」添加常用账单。</p>';
+          : '<p class="sub" style="padding:12px 2px">暂无模板</p>';
       }
 
       /** 上下移：把既有 sortOrder 值按交换后的顺序重新分配（与分类管理同法） */

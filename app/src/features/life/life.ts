@@ -558,7 +558,7 @@ function openHabitForm(): void {
         </div>
         <div class="sheet-scroll">
           <div class="field"><span>名称</span><input class="note" id="lf-hname" maxlength="12" placeholder="如 晨跑打卡" style="margin-bottom:0;flex:1"></div>
-          <p class="tiny" style="padding:6px 0 0">每天在生活页打卡 · 连续天数与近 7 天完成情况会显示在习惯卡上</p>
+          <p class="tiny" style="padding:6px 0 0">打卡进度显示在习惯卡上</p>
           <button class="btn primary" data-act="save" style="margin-top:14px">创建</button>
         </div>`;
       el.addEventListener('click', (e) => {
@@ -589,7 +589,7 @@ function openHabitEdit(habit: Habit): void {
           <div class="field"><span>名称</span><input class="note" id="lf-hname" maxlength="12" value="${esc(habit.name)}" style="margin-bottom:0;flex:1"></div>
           <button class="btn primary" data-act="save" style="margin-top:14px">保存修改</button>
           <button class="btn ghost" data-act="del" style="margin-top:10px;color:var(--over)">删除习惯</button>
-          <p class="tiny" style="text-align:center;margin-top:10px">删除习惯会一并清除它的全部打卡记录</p>
+          <p class="tiny" style="text-align:center;margin-top:10px">删除将同时清空打卡记录</p>
         </div>`;
       el.addEventListener('click', (e) => {
         const act = (e.target as HTMLElement).closest<HTMLElement>('[data-act]')?.dataset.act;

@@ -2,7 +2,7 @@
  * 列表行 .row/.e-ic/.switch、表单 .field/.chip-group 均在 base.css，
  * 此处补汇总卡的标签与大数（原型 index.html L279-280）及本页专用控件。 */
 .cycle-sum .label{font-size:10.5px;letter-spacing:.16em;color:var(--faint)}
-.cycle-sum .big{font-size:calc(23px * var(--seed-type));font-weight:700;margin:4px 0 6px;overflow-wrap:anywhere}
+.cycle-sum .big{font-size:clamp(18px,5.2vw,calc(23px * var(--seed-type)));font-weight:700;margin:4px 0 6px;overflow-wrap:anywhere}
 .cycle-sum .big.expense{color:var(--expense)}
 .cycle-sum .big.income{color:var(--income)}
 .rc-sum-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
@@ -27,3 +27,12 @@
 .pick-btn{min-height:44px;padding:8px 12px;border:1.5px solid var(--border);border-radius:calc(var(--r) - 4px);background:var(--bg);color:var(--fg);font:inherit;font-size:12.5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 /* 待确认抽屉：字段行里的到期说明 */
 .rc-due{display:block;font-size:10.5px;color:var(--faint);margin-top:2px;font-style:normal}
+.rc-meta-item{display:inline-block;white-space:nowrap}
+/* 窄屏周期账行：将「跳过本期」移至第二行右端，释放标题与副行宽度 */
+@media (max-width:430px){
+  #sp-recurring .card.list .row{display:grid;grid-template-columns:38px minmax(0,1fr) auto;align-items:center;column-gap:10px;row-gap:6px}
+  #sp-recurring .card.list .row .e-ic{grid-column:1;grid-row:1}
+  #sp-recurring .card.list .row .e-main{grid-column:2;grid-row:1}
+  #sp-recurring .card.list .row [data-toggle]{grid-column:3;grid-row:1;justify-self:end}
+  #sp-recurring .card.list .row [data-skip]{grid-column:2 / 4;grid-row:2;justify-self:end;padding:6px 12px}
+}

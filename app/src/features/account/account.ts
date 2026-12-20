@@ -157,7 +157,7 @@ async function refresh(): Promise<void> {
 
   const all = ACCOUNT_GROUPS.flatMap((g) => groups[g]);
   const hidden = all.filter((a) => a.hidden);
-  const subHead = `${all.length} 个账户${hidden.length ? ` · ${hidden.length} 个已隐藏` : ''} · 数据仅保存在本机`;
+  const subHead = `${all.length} 个账户${hidden.length ? ` · ${hidden.length} 个已隐藏` : ''}`;
 
   const groupCards = ACCOUNT_GROUPS.map((g) => {
     const rows = groups[g].filter((a) => !a.hidden);
@@ -194,9 +194,8 @@ async function refresh(): Promise<void> {
 
     ${groupCards || `
       <section class="card">
-        <p class="sub" style="text-align:center;padding:18px 0">还没有可展示的账户<br>点右上角 <b>＋</b> 添加现金、储蓄卡、网络账户或信用卡</p>
-      </section>`}
-    <p class="tiny" style="text-align:center;padding:4px 0 10px">点账户看流水，更多设置见「管理」</p>`);
+        <p class="sub" style="text-align:center;padding:18px 0">暂无账户，点右上角 <b>＋</b> 添加</p>
+      </section>`}`);
 
   // 账户列表可立即操作，不等待尚未展开的历史走势。
   const el = root;
@@ -565,7 +564,7 @@ function renderAccountManager(body: HTMLElement): void {
         </div>`).join('')}
       </section>`;
     }).join('');
-    body.innerHTML = `<p class="sub account-manage-tip">账户按类型分组。上下箭头调整组内顺序；设置中可编辑、隐藏或调整净资产范围。</p>${cards || '<section class="card"><p class="sub" style="text-align:center;padding:18px 0">还没有账户</p></section>'}`;
+    body.innerHTML = `<p class="sub account-manage-tip">上下排序 · 点「设置」管理</p>${cards || '<section class="card"><p class="sub" style="text-align:center;padding:18px 0">还没有账户</p></section>'}`;
   }
 
   body.addEventListener('click', (event) => {
@@ -617,7 +616,7 @@ export async function openAccountForm(acct?: Account, presetGroup: AccountGroup 
           <div class="field" id="af-bill-field"${group === 'credit' ? '' : ' hidden'}><span>账单日</span><input class="note num" id="af-bill" inputmode="numeric" placeholder="每月几号（1-31），选填" value="${acct?.billingDay ?? ''}"></div>
           <div class="field" id="af-repay-field"${group === 'credit' ? '' : ' hidden'}><span>还款日</span><input class="note num" id="af-repay" inputmode="numeric" placeholder="每月几号（1-31），选填" value="${acct?.repayDay ?? ''}"></div>
           <button class="btn primary" data-act="save" style="margin-top:10px">${acct ? '保存修改' : '添加账户'}</button>
-          ${acct ? '<p class="tiny" style="text-align:center;margin-top:10px">余额由账单驱动，不能直接修改 · 需要校准请使用「对账」</p>' : ''}
+          ${acct ? '<p class="tiny" style="text-align:center;margin-top:10px">校准余额请使用「对账」</p>' : ''}
         </div>`;
       el.addEventListener('click', (e) => {
         const target = e.target as HTMLElement;
@@ -716,7 +715,7 @@ function openReconcileSheet(acct: Account): void {
           <div class="field"><span>实际余额</span><div class="signed-amount"><button class="sign-toggle" type="button" data-act="sign" aria-label="切换余额正负" aria-pressed="${negative}">${negative ? '− 欠款' : '+ 余额'}</button><input class="note num" id="rc-target" aria-label="实际余额金额" inputmode="decimal" placeholder="0.00" value="${formatFen(Math.abs(acct.balance)).replace(/,/g, '')}"></div></div>
           <p class="tiny" id="rc-preview" style="padding:2px 0 6px"></p>
           <button class="btn primary" data-act="save" style="margin-top:10px">生成对账调整</button>
-          <p class="tiny" style="text-align:center;margin-top:10px">差额增加记为收入，减少记为支出</p>
+          <p class="tiny" style="text-align:center;margin-top:10px">多出记收入，缺少记支出</p>
         </div>`;
       const signal = sheetSignal();
       el.addEventListener('click', (e) => {
@@ -779,12 +778,10 @@ function render(el: HTMLElement): void {
   root = el;
   // 本机查询期间即可管理或新增账户。保留页头节点，数据返回时不打断键盘焦点。
   el.innerHTML = `
-    <header class="page-head">
-      <div>
-        <h1 class="brand sm">账户</h1>
-        <p class="sub" role="status">正在读取本机账户…</p>
-      </div>
+    <header class="page-head account-page-head">
+      <h1 class="brand sm">账户</h1>
       <div class="account-head-actions"><button class="chip" data-account-manage>管理</button><button class="icon-btn" data-add aria-label="添加账户">${iconHtml('ic-plus')}</button></div>
+      <p class="sub" role="status">读取中…</p>
     </header>`;
   bindTrendControls(el, netTrendState, refresh);
 

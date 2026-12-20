@@ -114,7 +114,7 @@ async function refresh(): Promise<void> {
         <div><p class="label">每月固定支出</p><p class="big num expense">${formatFenCny(summary.monthlyTotal)}</p></div>
         <div><p class="label">每月固定收入</p><p class="big num income">${formatFenCny(summary.monthlyIncomeTotal)}</p></div>
       </div>
-      <p class="sub">${summary.enabledCount} 项启用 · 到期入账或提醒</p>
+      <p class="sub">已启用 ${summary.enabledCount} 项</p>
     </section>`;
 
   /* 规则列表 */
@@ -128,7 +128,7 @@ async function refresh(): Promise<void> {
       (r.interval ?? 1) > 1 ? `每${r.interval}${r.freq === 'weekly' ? '周' : r.freq === 'monthly' ? '月' : r.freq === 'yearly' ? '年' : '天'}` : '',
       r.endDate ? `${dateLabel(r.endDate)} 止` : '',
       r.transferToAccountId ? `转账到 ${esc(acctName.get(r.transferToAccountId) ?? '账户已删除')}` : '',
-    ].filter(Boolean).join(' · ');
+    ].filter(Boolean).map((part) => `<span class="rc-meta-item">${part}</span>`).join(' · ');
     return `
       <div class="row" data-id="${r.id}" role="button" tabindex="0">
         <span class="e-ic${r.enabled ? '' : ' neutral'}">${iconHtml(categories.get(r.categoryId)?.icon ?? 'ic-repeat')}</span>
@@ -142,10 +142,10 @@ async function refresh(): Promise<void> {
   }).join('');
   const listHtml = rules.length ? `
     <section class="card list" aria-label="周期账列表">${rowsHtml}</section>
-    <p class="tiny" style="text-align:center">点记录可编辑，入账后同步到首页和报表。</p>` : `
+    <p class="tiny" style="text-align:center">点记录可编辑</p>` : `
     <section class="card" aria-label="周期账列表">
       <div class="rc-empty">
-        <p class="sub">工资、房租可按期入账。</p>
+        <p class="sub">工资、房租可按期入账</p>
         <button class="btn primary" data-act="new">新建周期账</button>
       </div>
     </section>`;
@@ -153,7 +153,7 @@ async function refresh(): Promise<void> {
   const legacy = rules.filter(rule => hasInitialCatchUp(rule));
   const backfillHtml = legacy.length ? `<section class="card" aria-label="旧周期账补记">
     <h3 class="card-title">检查漏记</h3>
-    <p class="tiny">核对旧规则的漏记项，确认后补记。</p>
+    <p class="tiny">核对并补记漏记期次</p>
     ${legacy.map(rule => `<div class="field"><span>${esc(rule.name)}</span><button class="chip" data-backfill="${rule.id}" ${checkingBackfill.has(rule.id) ? 'disabled' : ''}>检查补记</button></div>`).join('')}
   </section>` : '';
   el.innerHTML = pendingHtml + backfillHtml + sumHtml + listHtml;
@@ -531,7 +531,7 @@ async function openPendingSheet(): Promise<void> {
             <button class="icon-btn" data-act="close" aria-label="关闭">${iconHtml('ic-close')}</button>
           </div>
           <div class="sheet-scroll">
-            <p class="tiny" style="padding:0 0 6px">核对后入账，也可稍后处理。</p>
+            <p class="tiny" style="padding:0 0 6px">核对金额后入账</p>
             ${snapshot.map((p, i) => {
               const key = rowKey(p.ruleId, p.dueAt);
               return `

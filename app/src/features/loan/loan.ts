@@ -31,7 +31,7 @@ async function refresh(): Promise<void> {
       </button>`).join('') || '<p class="sub" style="padding:18px">暂无应收应付账户。</p>'}
     </section>
     <button class="btn ghost" data-new-loan-account>新建应收应付账户</button>
-    <p class="tiny" style="margin-top:12px">借贷本金不计收支，余额与账户页同步</p>`;
+    <p class="tiny" style="margin-top:12px">本金不计收支，与账户页同步</p>`;
 }
 
 export function initLoan(): void {
