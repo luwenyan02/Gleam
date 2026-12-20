@@ -535,7 +535,7 @@ function openNoteForm(kind: 'diary' | 'photo', edit?: LifeNote): void {
 async function remove(note: LifeNote): Promise<void> {
   const ok = await confirmDialog({
     title: `删除「${note.title || (note.kind === 'photo' ? '照片记录' : '日记')}」？`,
-    message: '删除后可在回收站找回，保留 30 天。',
+    message: '移入回收站，30 天内可恢复。',
     okText: '删除',
     danger: true,
   });
@@ -601,7 +601,7 @@ function openHabitEdit(habit: Habit): void {
         } else if (act === 'del') {
           void confirmDialog({
             title: `删除习惯「${habit.name}」？`,
-            message: '会一并清除它的全部打卡记录，不可恢复。',
+            message: '同时清空打卡记录，不可恢复。',
             okText: '删除',
             danger: true,
           }).then(async (ok) => {

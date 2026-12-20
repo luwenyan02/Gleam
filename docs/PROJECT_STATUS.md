@@ -1,5 +1,13 @@
 # 拾光项目状态与交接
 
+## v2.1.0 全局中文自然换行与弹框/抽屉文案精简预览（2026-12-20）
+
+基于 `main` / `preview/orbstack`（`29ae320`）在短分支 `style/dialog-sheet-wrap-and-copy` 修复确认弹框（`confirmDialog`）与抽屉（`#sheet`）中文半行断词折行问题并精简全站弹框提示文案，推送至 `preview/orbstack` 供本机与真机核验；不改动任何业务逻辑、版本号或 Release。
+
+- **全局排版根因治理（`app/src/styles/base.css`）**：将 `text-wrap: balance` 收窄为仅用于 `.chart-cap`，全站 `p.sub` / `p.tiny` 统一改为 `text-wrap: wrap; overflow-wrap: anywhere`，消除 Chromium 在 `.dialog`、`#sheet` 等中文正文半行处断词换行；同时将 `.dialog-scrim` 外边距收紧至 `20px`、`.dialog` 最大宽度放宽至 `340px`。
+- **全站弹框与抽屉文案精简**：精简账户删除/隐藏确认弹框与账户管理动作抽屉（[account.ts](app/src/features/account/account.ts)），以及分类删除、滑动删账单、周期账删除/跳过、标签商家删除/编辑、速记模板删除、云端备份大包/删除、报销差额结清、生活记录/习惯/心愿/回忆隐藏等确认弹框提示文案（改动前全库检索测试断言，保留受测试约束的快照撤销与 AI 授权提示）。
+- **验证与未验边界**：本地通过敏感文件扫描、全量单元测试（230 文件 / 3,219 项）、`agent-lite` 离线评测（40/40）、生产构建、Android `cap sync` + `:app:testDebugUnitTest`，以及 8 项重点 Playwright E2E 回归（含 `test_ui_consistency`、`test_account_management_ui`、`test_snapshot_undo`、`test_keepsakes`、`test_wishes`、`test_life_ai`、`test_recurring_safety`、`test_text_clarity`）与 4 视口（360 / 390 深色 1.2x / 430 / 1280px）弹框/抽屉截图实测；Mac OrbStack 与 Android 真机显示效果待用户验收，远端 CI 以对应 `Preview checks` 实际结果为准。
+
 ## v2.1.0 全站文案精简与窄屏折行优化（2026-12-20）
 
 基于 `main` / `preview/orbstack`（`d4903bc`）在短分支 `style/copy-and-wrapping-polish` 完成全站说明文案精简与手机端窄屏小字折行/截断修复，经预览分支验收通过并获用户明确授权合入 `main`；不改动任何业务逻辑、版本号或数据库结构，未修改 GitHub Release。

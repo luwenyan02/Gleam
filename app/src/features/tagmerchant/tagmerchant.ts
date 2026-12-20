@@ -353,7 +353,7 @@ function openTagEdit(tag: Tag): void {
         } else if (act === 'del' && !saving) {
           void confirmDialog({
             title: `删除标签「#${tag.name}」？`,
-            message: '删除后将从所有关联账单移除该标签，账单本身不受影响。',
+            message: '仅移除账单上的标签，原账单不受影响。',
             okText: '删除',
             danger: true,
           }).then(async (ok) => {
@@ -387,7 +387,7 @@ function openShopEdit(m: Merchant): void {
         </div>
         <div class="sheet-scroll">
           <div class="field"><span>名称</span><input class="note" id="tm-name" maxlength="12" value="${esc(m.name)}" style="margin-bottom:0;flex:1"></div>
-          <p class="tiny" style="padding:4px 0 0">已使用 ${m.useCount} 次 · 常用商家优先显示</p>
+          <p class="tiny" style="padding:4px 0 0">已使用 ${m.useCount} 次</p>
           <button class="btn primary" data-act="save" style="margin-top:14px">保存修改</button>
           <button class="btn ghost" data-act="del" style="margin-top:10px;color:var(--over)">删除商家</button>
           <p class="tiny" style="text-align:center;margin-top:10px">仅清除商家信息，保留关联账单。</p>
@@ -411,7 +411,7 @@ function openShopEdit(m: Merchant): void {
         } else if (act === 'del' && !saving) {
           void confirmDialog({
             title: `删除商家「${m.name}」？`,
-            message: '删除后引用它的账单会清除商家信息，账单本身不受影响。',
+            message: '仅清除账单上的商家，原账单不受影响。',
             okText: '删除',
             danger: true,
           }).then(async (ok) => {

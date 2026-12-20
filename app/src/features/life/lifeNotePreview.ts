@@ -11,7 +11,7 @@ import { openLifeChat, openKeepsakeChat } from './lifeChatLazy';
 import './lifeNotePreview.css';
 
 export const confirmHideKeepsake = () => confirmDialog({
-  title:'隐藏这段回忆？', message:'生活回顾和聊天里的生活检索都将跳过这段回忆。原记录会保留，可在生活回顾的「已隐藏」中恢复。', okText:'隐藏',
+  title:'隐藏这段回忆？', message:'回顾与检索将跳过，可在「已隐藏」恢复。', okText:'隐藏',
 });
 
 const KIND_LABEL: Record<LifeNote['kind'], string> = { diary: '日记', photo: '照片记录', habit: '习惯打卡' };
