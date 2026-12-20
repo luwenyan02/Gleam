@@ -1,5 +1,12 @@
 # 构建与 GitHub 发布指南
 
+## v2.1.1 全站文案精简与中文自然换行（2026-12-20）
+
+版本为 `2.1.1`，Android 版本码 `20101`。整合 `main` 最新合并的 [PR #23](https://github.com/luwenyan02/Gleam/pull/23)（`29ae320`，全站说明文案精简与窄屏折行/截断修复）与 [PR #24](https://github.com/luwenyan02/Gleam/pull/24)（`18c18e0`，移除全局正文 `text-wrap: balance` 并精简弹框抽屉文案），保持既有 `v2.1.0` Release 不变并按标准补丁版本递增后在本机沿用原 F979 证书签名打包、核验 `verify:apk`、上传 `Gleam-v2.1.1.apk` 和 `Gleam-v2.1.1.apk.sha256` 并设为 `latest`。
+
+1. **升级前**　请先导出可读的加密 `.skbak` 备份另存到应用外并妥善保管口令；换机统一通过加密 `.skbak` 迁移，云端签名的 v1.8.0／v1.8.1 仍无法直接覆盖安装。
+2. **验证边界**　发布前确认最终版本提交在 `main` 触发的完整 `CI`（含 4 分片浏览器 E2E、`upgrade_cache`、`web`、`android` 与 `history_secrets`）及 `Preview checks` 全绿；Android 真机应用内检测升级、覆盖安装、冷启动与线上服务联调待实机验收。
+
 ## v2.1.0 安全加固、性能拆包与联网检索（2026-12-19）
 
 版本为 `2.1.0`，Android 版本码 `20100`。预览分支已完成用户验收并授权合入 `main` 及正式发布；云端负责合并 `main`、跑通最终 `main` 提交的完整 CI 并准备 Release 草稿，最终安装包须在保存原 F979 证书的受控本机签名并运行 `npm run verify:apk` 核验后，再上传 `Gleam-v2.1.0.apk` 和 `Gleam-v2.1.0.apk.sha256` 至 Release 草稿、复核下载摘要并正式发布为 `latest`。真机与真实服务尚未验证的项目须在发布说明中列明。

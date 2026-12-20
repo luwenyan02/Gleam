@@ -1,5 +1,9 @@
 # 拾光项目状态与交接
 
+## v2.1.1 全站文案与中文自然换行发布（2026-12-20）
+
+整合已合并主分支且通过完整 CI 的 [PR #23](https://github.com/luwenyan02/Gleam/pull/23)（`29ae320`，全站说明文案精简与窄屏折行/截断修复）与 [PR #24](https://github.com/luwenyan02/Gleam/pull/24)（`18c18e0`，全局正文 `text-wrap: balance` 治理及确认弹框/抽屉文案精简），递增应用版本为 `2.1.1 / 20101` 以便保留既有 [v2.1.0](https://github.com/luwenyan02/Gleam/releases/tag/v2.1.0) 并支持 Android 应用内检测升级。在本机沿用原 F979 证书签名发布，具体提交、远端全量 CI、APK 校验及回环复验结果以 [GitHub Releases](https://github.com/luwenyan02/Gleam/releases/tag/v2.1.1) 与[发布指南](release.md)为准；Android 真机安装升级、冷启动与线上模型/服务联调待实机验收。
+
 ## v2.1.0 全局中文自然换行与弹框/抽屉文案精简（2026-12-20）
 
 基于 `main` / `preview/orbstack`（`29ae320`）在短分支 `style/dialog-sheet-wrap-and-copy` 修复确认弹框（`confirmDialog`）与抽屉（`#sheet`）中文半行断词折行问题并精简全站弹框提示文案，经预览分支 `Preview checks`（Run `50601088077`）通过并获用户明确授权直接合入 `main`；不改动任何业务逻辑、版本号或 Release。
