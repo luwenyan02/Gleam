@@ -29,7 +29,7 @@ function buildSystemPrompt(today: string, allowedSources?: readonly LiteSource[]
     ? `用户本次已限定仅允许读取以下本机资料：${allowedSources.map((s) => SOURCE_NAMES[s]).join('、')}。不要尝试读取未选中的资料来源；若问题依赖未选中的来源，请直接提示用户放宽本次范围。`
     : '';
   const webSearchLine = webSearchAvailable
-    ? '公开的实时信息或外部常识（如天气、新闻、百科、公开票价/路线等）请直接调用 web_search 检索，不要擅自调用本机账单、日记、打卡、心愿或活动记录工具去翻查用户的本地记录；调用 web_search 时 query 只填简洁公开检索词，严禁包含个人记忆或任何本机隐私原文。仅当用户询问自己的记账、消费、日记、打卡、心愿、安排或明确要求“在拾光里查”时，才调用本机工具。'
+    ? '公开的实时信息或外部常识（如天气、新闻、百科、公开票价/路线等）请直接调用 web_search 检索，不要擅自调用本机账单、日记、打卡、心愿或活动记录工具去翻查用户的本地记录；调用 web_search 时 query 只填简洁公开检索词（可合理使用对话或参考记忆中的公开城市/主题，严禁包含账单明细、日记原文或私密个人描述）。仅当用户询问自己的记账、消费、日记、打卡、心愿、安排或明确要求“在拾光里查”时，才调用本机工具。'
     : '当前未开启联网搜索（可能因模型不支持联网、用户禁止联网或限定了本机资料范围）。遇到天气、新闻、实时行情等需要联网的公开问题时，请直接如实说明当前无法联网查询，切勿擅自调用本机账单、日记、打卡或活动记录工具去搜索公开问题。';
   return [
     '你是拾光，本地优先的个人记账与生活记录助手。本机提供查账、生活记录、安排、打卡、试算和代办草稿工具。',
@@ -77,6 +77,7 @@ interface LiteSessionState {
 }
 
 const sessions = new Map<string, LiteSessionState>();
+const revokedFloors = new Map<string, number>();
 
 function currentSession(sessionKey: string, destination: Destination): LiteSessionState | undefined {
   const state = sessions.get(sessionKey);
@@ -106,8 +107,9 @@ export function getGrantedLiteSources(sessionKey: string, destination: Destinati
   return state ? state.consent.grantedList(destination) : [];
 }
 
-export function revokeLiteSessionConsent(sessionKey: string): void {
-  // 模型上下文和试算引用都可能含已撤回的原文。仅丢弃发送缓存，保留本机聊天记录。
+export function revokeLiteSessionConsent(sessionKey: string, turnFloor = Number.POSITIVE_INFINITY): void {
+  // 模型上下文和试算引用都可能含已撤回的原文。记录撤回边界，禁止再回填撤回前的任何轮次。
+  revokedFloors.set(sessionKey, Math.max(revokedFloors.get(sessionKey) ?? 0, turnFloor));
   resetLiteSession(sessionKey);
 }
 
@@ -115,6 +117,12 @@ export function resetLiteSession(sessionKey: string): void {
   const state = sessions.get(sessionKey);
   sessions.delete(sessionKey);
   state?.lifetime.abort();
+}
+
+export interface LitePriorChatTurn {
+  turnCursor: number;
+  user: string;
+  assistant: string;
 }
 
 export interface LiteTaskOptions extends Pick<
@@ -126,6 +134,8 @@ export interface LiteTaskOptions extends Pick<
   regenerate?: boolean;
   autoRecall?: boolean;
   allowedSources?: readonly LiteSource[];
+  /** 仅当内存会话被清空重建时回填同会话内的安全纯文字普通对话（不含任何工具观察、账单、日记或记忆原文）。 */
+  initialTurns?: readonly LitePriorChatTurn[];
   maxSteps?: number;
   timeoutMs?: number;
   onSearch?: (state: ChatWebSearch) => void;
@@ -183,6 +193,22 @@ export async function runLiteTask(opts: LiteTaskOptions): Promise<TaskAnswer> {
 
   const session = getOrCreateSession(opts.sessionKey, opts.destination);
   const turnCursor = opts.turnCursor ?? 0;
+  const floor = revokedFloors.get(opts.sessionKey) ?? 0;
+  if (!session.transcript.hasTurns() && opts.initialTurns?.length) {
+    for (const prior of opts.initialTurns) {
+      if (prior.turnCursor < floor || prior.turnCursor >= turnCursor) continue;
+      if (!prior.user.trim() || !prior.assistant.trim()) continue;
+      session.transcript.appendTurn(
+        prior.turnCursor,
+        opts.destination,
+        [
+          { role: 'user', content: prior.user },
+          { role: 'assistant', content: prior.assistant },
+        ],
+        {},
+      );
+    }
+  }
   if (opts.regenerate) {
     session.transcript.truncateFromTurn(turnCursor);
     for (const [ref, entry] of session.ledgerRefs.entries()) {
@@ -409,6 +435,7 @@ export async function runLiteTask(opts: LiteTaskOptions): Promise<TaskAnswer> {
     session.transcript.appendTurn(turnCursor, opts.destination, turnMsgs, turnToolMeta);
     for (const record of ctx.records) session.privateRecords.push({ turnCursor, record });
 
+    const usedSessionLocalData = session.consent.grantedList(opts.destination).length > 0 || session.privateRecords.length > 0;
     return {
       reply: checked.reply,
       steps,
@@ -416,6 +443,7 @@ export async function runLiteTask(opts: LiteTaskOptions): Promise<TaskAnswer> {
       records: ctx.records,
       partial: loopRes.status === 'budget',
       proposal,
+      ...(usedSessionLocalData ? { usedSessionLocalData: true } : {}),
       ...(ctx.latestSearch ? { search: structuredClone(ctx.latestSearch) } : {}),
       ...(trials.length ? { liteTrials: trials } : {}),
     };

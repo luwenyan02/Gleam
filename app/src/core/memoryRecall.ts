@@ -11,6 +11,7 @@ const TOPIC_BRIDGES: ReadonlyArray<{ id: string; re: RegExp }> = [
   { id: 'drink', re: /咖啡|拿铁|美式|冷萃|手冲|摩卡|卡布奇诺|奶茶|绿茶|红茶|白茶|乌龙|普洱|喝茶|饮品/ },
   { id: 'account_pay', re: /付款|支付|刷卡|结账|买单|微信零钱|微信支付|支付宝|花呗|信用卡|储蓄卡|工资卡|借记卡|云闪付|白条|哪张卡|什么卡|用什么付/ },
   { id: 'pet', re: /小猫|猫咪|橘猫|布偶猫?|猫粮|小狗|狗狗|狗粮|宠物|遛狗|铲屎/ },
+  { id: 'location_weather', re: /天气|气温|温度|下雨|下雪|刮风|雾霾|空气质量|穿衣|带伞|居住地?|常住|住在|定居|现居|所在城市|坐标|老家/ },
 ];
 
 function normalize(text: string) {

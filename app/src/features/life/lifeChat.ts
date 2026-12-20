@@ -337,7 +337,7 @@ function renderChat(host: HTMLElement, launch: Launch): void {
     }
   }
   liteRevokeBtn.onclick=()=>{
-    revokeLiteSessionConsent(sessionKey);
+    revokeLiteSessionConsent(sessionKey, draft.messages.length);
     paintLiteConsent();
     showToast('已撤回本会话资料授权');
   };

@@ -27,8 +27,8 @@ import {
 import { getSetting } from './settingsRepo';
 
 export const MEMORY_SYNC_STORAGE_KEY = 'gleam.memorySyncState.v1';
-export const AUTO_SYNC_MIN_TURNS = 4;
-export const AUTO_SYNC_COOLDOWN_MS = 5 * 60 * 1000;
+export const AUTO_SYNC_MIN_TURNS = 2;
+export const AUTO_SYNC_COOLDOWN_MS = 2 * 60 * 1000;
 
 const MAX_PENDING_TURNS = 20;
 const MAX_HISTORY_TURNS = 40;
@@ -37,6 +37,7 @@ const MAX_OPS_PER_BATCH = 15;
 
 const EXCLUDED_AGENT_SCOPES = new Set(['ledger', 'report', 'records', 'lookup', 'trial', 'local']);
 const PURE_QUESTION_RE = /[?？]$|(?:吗|么|呢|吧|如何|怎么|为什么|多少|哪些|什么|是不是|能不能|有没有|要不要|好不好|可不可以)[?？。！!]*$/;
+const HIGH_SIGNAL_MEMORY_RE = /居住地?|常住|现居|定居|所在城市|老家|家乡|默认(?:就是|查|按|用)|以后(?:你|都|请|尽量|帮我|回复|问)|平时(?:都|一般|主要|比较|通勤|作息|上班|下班|运动|跑步|健身|喝|吃|看)|通勤|作息|习惯|偏好|喜好|忌口|过敏|职业|工作|称呼|叫我/;
 
 export interface OrganizedMemoryCandidate {
   id: string;
@@ -481,6 +482,10 @@ export async function organizeMemoriesFromHistory(options: {
   }
 }
 
+export function getPendingMemoryTurnCount(): number {
+  return readSyncState().pending.length;
+}
+
 /** 判断一条普通聊天用户原话是否适合进入后台 L1 语义记忆队列。 */
 export function isEligibleBackgroundTurn(text: string): boolean {
   const clean = text.trim();
@@ -493,8 +498,9 @@ export function isEligibleBackgroundTurn(text: string): boolean {
 }
 
 /**
- * 在普通聊天回合结束后记录候选句；累积达阈值且过冷却期后，异步调用 AI 自动更新记忆并支持一键撤销。
- * 绝不阻塞主聊天回复，且对单轮测试、日记、查账、疑问句零额外请求。
+ * 在普通聊天回合结束后记录候选句；
+ * - 明确提及居住地/默认规则/长期偏好等高信号陈述时，立即触发 1 次语义提炼；
+ * - 其余普通陈述累积达阈值（默认 2 轮）且过冷却期后异步更新，全部支持一键撤销。
  */
 export async function recordTurnAndMaybeAutoSync(params: {
   text: string;
@@ -505,11 +511,12 @@ export async function recordTurnAndMaybeAutoSync(params: {
   signal?: AbortSignal;
 }): Promise<AutoMemoryBatchResult | undefined> {
   if (!isEligibleBackgroundTurn(params.text)) return undefined;
-  const minTurns = params.minTurns ?? AUTO_SYNC_MIN_TURNS;
-  const cooldownMs = params.cooldownMs ?? AUTO_SYNC_COOLDOWN_MS;
+  const clean = params.text.trim();
+  const highSignal = HIGH_SIGNAL_MEMORY_RE.test(clean);
+  const minTurns = params.minTurns ?? (highSignal ? 1 : AUTO_SYNC_MIN_TURNS);
+  const cooldownMs = params.cooldownMs ?? (highSignal ? 0 : AUTO_SYNC_COOLDOWN_MS);
 
   const state = readSyncState();
-  const clean = params.text.trim();
   const norm = normalizedText(clean);
   if (!state.pending.some(item => normalizedText(item.text) === norm)) {
     state.pending.push({ text: clean, at: params.at });
@@ -517,7 +524,7 @@ export async function recordTurnAndMaybeAutoSync(params: {
   writeSyncState(state);
 
   if (syncInFlight || state.pending.length < minTurns) return undefined;
-  if (state.lastSyncAt > 0 && Date.now() - state.lastSyncAt < cooldownMs) return undefined;
+  if (cooldownMs > 0 && state.lastSyncAt > 0 && Date.now() - state.lastSyncAt < cooldownMs) return undefined;
 
   const [aiEnabled, autoRemember, config] = await Promise.all([
     getSetting('life.aiEnabled'),

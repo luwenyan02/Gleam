@@ -8,6 +8,7 @@ import {
 } from '../../core/memoryGuard';
 import {
   candidatesToAutoOps,
+  getPendingMemoryTurnCount,
   organizeMemoriesFromHistory,
   type OrganizedMemoryCandidate,
 } from '../../core/repo/memoryExtractor';
@@ -130,7 +131,7 @@ export function openPersonalMemorySheet(options: MemorySheetOptions = {}): void 
           <div class="memory-organize-bar">
             <div>
               <strong>历史对话整理</strong>
-              <span class="sub">自动过滤账单金额与隐私，确认后写入</span>
+              <span class="sub" data-memory-organize-hint>偏好与居住地聊完即记，历史对话可一键整理</span>
             </div>
             <button type="button" class="btn compact ghost" data-memory-organize>从近期聊天整理</button>
           </div>
@@ -349,6 +350,13 @@ export function openPersonalMemorySheet(options: MemorySheetOptions = {}): void 
           : [...rows].sort((a, b) => Number(!!b.pinned) - Number(!!a.pinned) || b.updatedAt - a.updatedAt);
         count.textContent = allItems.length ? `已记住 ${allItems.length} 条` : '还没有记忆';
         clear.hidden = !allItems.length;
+        const pendingCount = getPendingMemoryTurnCount();
+        const organizeHint = panel.querySelector<HTMLElement>('[data-memory-organize-hint]');
+        if (organizeHint) {
+          organizeHint.textContent = pendingCount
+            ? `有 ${pendingCount} 轮新对话待提炼，可点此立即整理`
+            : '偏好与居住地聊完即记，历史对话可一键整理';
+        }
         paintUndoBar();
         paintTabs();
         paintList();

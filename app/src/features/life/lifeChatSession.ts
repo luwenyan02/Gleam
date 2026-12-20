@@ -1,6 +1,6 @@
 import {getLifeNote} from '../../core/repo/lifeRepo';
 import {requestToolTurn,ToolSupportError} from '../../core/repo/aiRepo';
-import {runLiteTask,resetLiteSession} from '../../core/agentLite/runLiteTask';
+import {runLiteTask,resetLiteSession,type LitePriorChatTurn} from '../../core/agentLite/runLiteTask';
 import {nativeToolEndpoint,restoreToolMode} from '../../core/aiChatOptions';
 import {runPersonalTask,type AgentOptions,type TaskAnswer} from '../../core/repo/taskAgent';
 import {getExtensions} from '../../core/repo/extensionRepo';
@@ -59,6 +59,32 @@ function agentHistory(messages:LifeChatMessage[],owner:string) {
     history.unshift({question:user.content,answer,private:sensitive,historical:sensitive&&!saved});
   }
   return history;
+}
+
+/**
+ * 仅提取当前会话中纯文字普通聊天轮次，用于在离开聊天页或刷新后重建 agent-lite 上下文。
+ * 严格排除任何含账单、日记、个人记忆、图片或限定任务范围的敏感轮次，绝不绕过撤回与隐私边界。
+ */
+function litePlainChatHistory(messages: LifeChatMessage[]): LitePriorChatTurn[] {
+  const turns: LitePriorChatTurn[] = [];
+  let chars = 0;
+  for (let i = messages.length - 1; i >= 1 && turns.length < 12; ) {
+    const assistant = messages[i];
+    const user = messages[i - 1];
+    if (assistant.role !== 'assistant' || user.role !== 'user') {
+      i -= 1;
+      continue;
+    }
+    i -= 2;
+    if (user.unanswered || !assistant.content.trim() || localOnly(user.content)) continue;
+    if (hasMaterial(user) || hasMaterial(assistant) || isolated(user) || isolated(assistant)) continue;
+    if (user.agent?.id && assistant.agent?.id && user.agent.id !== assistant.agent.id) continue;
+    const size = user.content.length + assistant.content.length;
+    if (chars + size > 8_000 && turns.length > 0) break;
+    chars += size;
+    turns.unshift({ turnCursor: i + 1, user: user.content, assistant: assistant.content });
+  }
+  return turns;
 }
 
 export const lifeEvidence = new WeakMap<LifeChatMessage,LifeReview>();
@@ -268,7 +294,8 @@ export function startChatReply(
           try {
             return await runLiteTask({
               ...agent, signal, sessionKey:draft.key, turnCursor:messageIndex, regenerate,
-              question, destination, check, memory:memoryText, onStep:input.onAgentStep, onSearch:input.onSearch,
+              question, destination, check, memory:memoryText, initialTurns:litePlainChatHistory(before),
+              onStep:input.onAgentStep, onSearch:input.onSearch,
               autoRecall:!memoryAllowed || options.skipRecall ? false : undefined,
               requestFn:(target,request) => {
                 requests++;
@@ -311,7 +338,7 @@ export function startChatReply(
       if(task){
         const phase=task.state?.phase;
         const sensitive=!!(task.steps.length||task.sources.length||task.catalog||task.skill||task.place||
-          task.localAppendix||task.references?.length||task.usedOrigin||task.state?.pending);
+          task.localAppendix||task.references?.length||task.usedOrigin||task.usedSessionLocalData||task.state?.pending);
         const state=phase==='waiting'||!phase&&task.clarify?'clarify':
           phase==='partial'||!phase&&task.partial?'partial':task.proposal||task.skillDraft?'proposal':
           task.sources.length||task.bindings?.length?'task':task.catalog?'catalog':sensitive?'task':'chat';

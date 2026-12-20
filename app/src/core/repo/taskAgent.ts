@@ -48,6 +48,8 @@ export interface AgentOptions {
 }
 export interface TaskAnswer {
   reply:string; steps:string[]; sources:{label:string;text:string}[]; records:TaskData[];
+  /** 本轮虽未新增工具读取，但会话已携带本机私密资料，需按隔离轮次处理且撤回/刷新后不可回填。 */
+  usedSessionLocalData?:boolean;
   state?:TaskState;
   usedOrigin?:boolean;
   summaryMemoryUsed?:boolean;

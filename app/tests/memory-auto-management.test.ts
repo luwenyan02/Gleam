@@ -295,12 +295,37 @@ it('历史对话冷启动整理自动过滤账单、隐私、已删除与排除 
   expect(applied.updated).toHaveLength(1);
 });
 
-it('后台持续迭代：单轮与疑问句零调用，累积达阈值后自动更新并通知撤销', async () => {
+it('居住地与默认天气规则可即时记住，跨会话询问「明天天气怎么样」可自动召回', async () => {
+  const exact = '我的居住地是北京，但我问最近天气怎么样时，默认就是问北京的天气。';
+  expect(classifyExperience(exact).memories).toEqual([exact]);
+  expect(classifyExperience('我住在北京，如果我问天气，默认查北京。').memories).toEqual(['我住在北京，如果我问天气，默认查北京。']);
+
+  const feedback = await captureLifeTurn({}, exact, Date.now());
+  expect(feedback).toBe('已记住偏好');
+  const saved = await listPersonalMemories();
+  expect(saved).toHaveLength(1);
+  expect(saved[0]).toMatchObject({ text: exact, category: 'profile', source: 'auto' });
+
+  // 新会话问「明天天气怎么样」应自动召回居住地记忆
+  const grant = await automaticMemoryTurn('明天天气怎么样', DEST);
+  expect(grant).toBeDefined();
+  const selected = await consumeMemoryTurn(grant!, '明天天气怎么样', DEST);
+  expect(selected.item.text).toBe(exact);
+
+  // 即使记忆仅为简短城市画像（不含“天气”二字），问天气也应通过 location_weather 主题桥召回
+  await db.settings.clear();
+  await savePersonalMemory('我的居住地是北京', undefined, { category: 'profile', source: 'auto' });
+  const shortGrant = await automaticMemoryTurn('明天天气怎么样', DEST);
+  expect(shortGrant).toBeDefined();
+  expect((await consumeMemoryTurn(shortGrant!, '明天天气怎么样', DEST)).item.text).toBe('我的居住地是北京');
+});
+
+it('后台持续迭代：普通陈述 2 轮触发，高信号个人陈述 1 轮立即提炼，单轮泛泛感叹与疑问句零调用', async () => {
   await setAiBaseUrl(DEST.baseUrl);
   await setSetting('ai.model', DEST.model);
   await setActiveAiKey('synthetic-key');
   const fetchSpy = mockAiJson({
-    ops: [{ op: 'add', category: 'profile', text: '周末常加班，平时很少自己做饭' }],
+    ops: [{ op: 'add', category: 'profile', text: '平时很少自己做饭，周末常去书店' }],
   });
   const notified: string[] = [];
   const off = subscribeAutoMemorySynced(res => {
@@ -308,21 +333,68 @@ it('后台持续迭代：单轮与疑问句零调用，累积达阈值后自动�
   });
 
   try {
-    // 疑问句和不足阈值的轮次不触发 AI
+    // 疑问句和单轮普通陈述不触发 AI
     await recordTurnAndMaybeAutoSync({ text: '明天天气怎么样？', at: 100, destination: DEST });
-    await recordTurnAndMaybeAutoSync({ text: '最近工作比较忙，晚上经常九点才回家。', at: 200, destination: DEST });
-    await recordTurnAndMaybeAutoSync({ text: '回家以后基本懒得开火做饭。', at: 300, destination: DEST });
-    await recordTurnAndMaybeAutoSync({ text: '周末偶尔会去书店待一个下午。', at: 400, destination: DEST });
+    await recordTurnAndMaybeAutoSync({ text: '回家以后基本懒得开火做饭。', at: 200, destination: DEST });
     expect(fetchSpy).not.toHaveBeenCalled();
 
-    // 第 4 轮安全陈述到达阈值 -> 触发 1 次语义提炼并自动落库
-    await recordTurnAndMaybeAutoSync({ text: '平时看书更倾向于纸质书而不是电子书。', at: 500, destination: DEST });
+    // 第 2 轮普通陈述到达阈值 -> 触发 1 次语义提炼并自动落库
+    await recordTurnAndMaybeAutoSync({ text: '周末偶尔会去书店待一个下午。', at: 300, destination: DEST });
     expect(fetchSpy).toHaveBeenCalledTimes(1);
     expect(notified).toHaveLength(1);
-    expect((await listPersonalMemories()).map(m => m.text)).toContain('周末常加班，平时很少自己做饭');
+    expect((await listPersonalMemories()).map(m => m.text)).toContain('平时很少自己做饭，周末常去书店');
+
+    // 高信号个人事实陈述（非 L0 句式）-> 1 轮直通立即提炼（不受普通冷却阻挡）
+    fetchSpy.mockResolvedValueOnce(
+      new Response(JSON.stringify({
+        choices: [{ message: { content: JSON.stringify({ ops: [{ op: 'add', category: 'habit', text: '通勤坐地铁常听播客' }] }) }, finish_reason: 'stop' }],
+      }), { status: 200, headers: { 'Content-Type': 'application/json' } }),
+    );
+    await recordTurnAndMaybeAutoSync({ text: '平时通勤坐地铁四十分钟，路上顺便听播客。', at: 400, destination: DEST });
+    expect(fetchSpy).toHaveBeenCalledTimes(2);
+    expect((await listPersonalMemories()).map(m => m.text)).toContain('通勤坐地铁常听播客');
   } finally {
     off();
   }
+});
+
+it('离开聊天页重建 agent-lite 会话后，同会话安全纯文字历史轮次仍能连续带入下一轮请求', async () => {
+  const { resetLiteSession, runLiteTask } = await import('../src/core/agentLite/runLiteTask');
+  const { setNativeTools } = await import('../src/core/aiChatOptions');
+  const sessionKey = 'chat:same-session-recover';
+  resetLiteSession(sessionKey);
+  setNativeTools(DEST, true);
+  await setAiBaseUrl(DEST.baseUrl);
+  await setSetting('ai.model', DEST.model);
+  await setActiveAiKey('synthetic-key');
+
+  const seen: unknown[][] = [];
+  await runLiteTask({
+    sessionKey,
+    turnCursor: 2,
+    today: '2026-12-21',
+    question: '明天天气怎么样',
+    destination: DEST,
+    initialTurns: [
+      {
+        turnCursor: 0,
+        user: '我的居住地是北京，但我问最近天气怎么样时，默认就是问北京的天气。',
+        assistant: '好的，我记下了：以后问天气默认查北京。',
+      },
+    ],
+    signal: new AbortController().signal,
+    confirm: async () => 'yes',
+    requestFn: async (_d, req) => {
+      seen.push(structuredClone(req.messages));
+      return { content: '北京明天多云转晴。' };
+    },
+  });
+
+  const serialized = JSON.stringify(seen[0]);
+  expect(serialized).toContain('我的居住地是北京');
+  expect(serialized).toContain('默认查北京');
+  expect(serialized).toContain('明天天气怎么样');
+  resetLiteSession(sessionKey);
 });
 
 it('语义主题桥与置顶核心记忆召回生效，且删除任意已引用记忆立即使凭据失效', async () => {

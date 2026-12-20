@@ -171,6 +171,28 @@ def run(page, width):
     mem_row = next(r for r in rows if r['key'] == 'life.personalMemories')
     assert len(mem_row['value']) == 2
     assert all('简洁直接' not in item['text'] for item in mem_row['value'])
+
+    # 5. 复现用户场景：发送居住地与天气默认规则 → 即时记入个人记忆；离开聊天再回同一会话与新建会话问「明天天气怎么样」均可带上北京
+    city_msg = '我的居住地是北京，但我问最近天气怎么样时，默认就是问北京的天气。'
+    page.locator('#toast.show').wait_for(state='hidden')
+    page.locator('#life-chat-input').fill(city_msg)
+    page.locator('[data-life-chat-send]').click()
+    expect(page.locator('#toast.show.has-action [data-toast-action]')).to_be_visible()
+
+    # 退出聊天页去「我的」确认记忆数已增长到 3 条，再回到同一会话问「明天天气怎么样」
+    page.locator('#sp-life-chat .sub-head [data-act="back"]').click()
+    page.locator('.tab[data-page="page-mine"]').click()
+    expect(mine_mem.locator('[data-mine-memory-note]')).to_have_text('已记住 3 条')
+
+    page.locator('.tab[data-page="page-life"]').click()
+    page.locator('[data-life-chat]').click()
+    expect(page.locator('#life-chat-messages')).to_contain_text(city_msg)
+    before_count = len(payloads)
+    page.locator('#life-chat-input').fill('明天天气怎么样')
+    page.locator('[data-life-chat-send]').click()
+    expect(page.locator('#life-chat-messages [data-chat-regenerate]')).to_be_enabled()
+    assert len(payloads) > before_count
+    assert '我的居住地是北京' in json.dumps(payloads[-1], ensure_ascii=False)
     assert not errors, errors
 
 

@@ -43,6 +43,7 @@ export interface LiteTranscript {
     maxChars?: number,
   ): Array<Record<string, unknown>>;
   getValidToolValues(destination: Destination): Array<{ tool: string; args: unknown; value: unknown }>;
+  hasTurns(): boolean;
   clear(): void;
 }
 
@@ -50,6 +51,9 @@ export function createLiteTranscript(): LiteTranscript {
   const turns: StoredTurn[] = [];
 
   return {
+    hasTurns() {
+      return turns.length > 0;
+    },
     appendTurn(turnCursor, destination, turnMessages, toolMeta) {
       const copiedMeta: StoredTurn['toolMeta'] = {};
       for (const [id, meta] of Object.entries(toolMeta)) {
