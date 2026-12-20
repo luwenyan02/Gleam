@@ -118,7 +118,7 @@ async function refresh(): Promise<void> {
       </div>
       ${summary ? `<p class="sub" data-extension-summary>${esc(summary)}</p>` : ''}
       <button class="btn primary" data-act="backup">立即备份（下载 .skbak）</button>
-      <p class="tiny" style="margin-top:8px">仅加密备份包含记忆和能力扩展。</p>
+      <p class="tiny" style="margin-top:8px">仅加密备份含记忆和能力扩展</p>
     </section>
 
     <h3 class="bk-group-title">云端配置</h3>
@@ -155,7 +155,7 @@ async function refresh(): Promise<void> {
         <button class="chip" id="bk-month" data-act="month-pick">${fmtMonth(exMonth)}</button>
         <button class="btn ghost" data-act="excel">导出 Excel</button>
       </div>
-      <p class="tiny" style="margin-top:8px">Excel 可能丢失退款关联。<span class="bk-phrase">迁移请用加密备份。</span></p>
+      <p class="tiny" style="margin-top:8px">Excel 不含退款关联，<span class="bk-phrase">迁移请用加密备份</span></p>
     </section>
 
     <section class="card" id="migrate-block" aria-label="账单导入">

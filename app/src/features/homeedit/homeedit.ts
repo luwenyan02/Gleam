@@ -31,7 +31,7 @@ export function initHomeEdit(): void {
               const item = HOME_SERVICES.find(s => s.key === key)!; const index = layout.quick.indexOf(key); const enabled = index >= 0;
               return `<div class="row"><span class="e-ic sm">${iconHtml(item.icon, 17)}</span><span class="e-main">${item.name}</span>${enabled ? arrows(key, item.name, index, layout.quick.length, 'quick') : ''}<button class="switch${enabled ? ' on' : ''}" data-quick="${key}" role="switch" aria-checked="${enabled}" aria-label="快捷${item.name}"></button></div>`;
             }).join('')}
-          </section><p class="tiny">其余功能从首页「全部」访问。</p>`;
+          </section><p class="tiny">其余入口见首页「全部」</p>`;
       }
       el.addEventListener('click', event => {
         const target = (event.target as HTMLElement).closest<HTMLElement>('[data-sw], [data-quick], [data-move]');

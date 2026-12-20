@@ -409,7 +409,7 @@ async function openTransferSheet(cat: Category): Promise<void> {
           <button class="icon-btn" data-act="close" aria-label="关闭">${iconHtml('ic-close')}</button>
         </div>
         <div class="sheet-scroll">
-          <p class="sub" style="padding:0 2px 8px">该分类仍有引用 · 选择目标分类后，账单、周期账、模板与子预算将一并转移并删除原分类</p>
+          <p class="sub" style="padding:0 2px 8px">选择目标分类，原引用将一并迁移后删除</p>
           <div class="card list">
             ${candidates.map((c) => `
               <button class="row" data-to="${c.id}">

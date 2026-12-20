@@ -40,7 +40,7 @@ function showSettings(opener: HTMLElement, revisit: () => void) {
   openSheet({ ariaLabel:'生活洞察', opener, render(el) {
     el.innerHTML = `<div class="sheet-head"><h3>生活洞察</h3><button class="icon-btn" data-li-close aria-label="关闭">${iconHtml('ic-close',18)}</button></div>
       <div class="sheet-scroll li-settings">
-        <p class="sub">在本机回看最近 90 天。每周最多提醒一次，只在生活回顾里出现。</p>
+        <p class="sub">仅在本机回看近 90 天，每周最多提示一次</p>
         <button data-li-revisit hidden>再看本周发现 ${iconHtml('ic-right',16)}</button>
         ${insightKinds.map(k=>`<div class="li-row"><span>${insightLabels[k]}</span>
           <button class="switch" role="switch" disabled aria-label="${insightLabels[k]}" data-li-kind="${k}"></button></div>`).join('')}

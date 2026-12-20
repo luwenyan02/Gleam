@@ -64,7 +64,7 @@ export function initTagMerchant(): void {
       let merchants: Merchant[] = [];
 
       el.innerHTML = `
-        <p class="sub" style="padding:0 2px 10px">标签归类账单，常用商家优先。</p>
+        <p class="sub" style="padding:0 2px 10px">标签归类，常用商家靠前</p>
         <section class="card list" aria-label="标签管理">
           <div class="card-heading" style="padding:10px 2px 0">
             <h3 class="card-title" style="padding:0">标签</h3>
@@ -93,7 +93,7 @@ export function initTagMerchant(): void {
             </button>
             <button class="icon-btn tm-edit" data-edit-tag="${t.id}" aria-label="编辑标签 ${esc(t.name)}">${iconHtml('ic-pen', 16)}</button>
           </div>`).join('')
-          : '<p class="sub" style="padding:12px 2px">暂无标签，记账时也可添加。</p>';
+          : '<p class="sub" style="padding:12px 2px">暂无标签</p>';
 
         el.querySelector('#tm-shops')!.innerHTML = merchants.length ? merchants.map((m) => `
           <div class="tm-manage-row">
@@ -105,7 +105,7 @@ export function initTagMerchant(): void {
             </button>
             <button class="icon-btn tm-edit" data-edit-shop="${m.id}" aria-label="编辑商家 ${esc(m.name)}">${iconHtml('ic-pen', 16)}</button>
           </div>`).join('')
-          : '<p class="sub" style="padding:12px 2px">点「新建商家」添加。</p>';
+          : '<p class="sub" style="padding:12px 2px">暂无商家</p>';
       }
 
       el.addEventListener('click', (e) => {

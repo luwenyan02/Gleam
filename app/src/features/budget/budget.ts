@@ -120,7 +120,7 @@ async function refresh(): Promise<void> {
       <section class="card budget-overview" aria-label="本期总预算">
         <p class="label">${month} 总预算</p>
         <div class="bd-empty">
-          <p class="sub">设置后可在首页查看进度。</p>
+          <p class="sub">设置后首页显示进度</p>
           <button class="btn primary" data-act="setup">设置预算</button>
         </div>
       </section>`;
@@ -148,10 +148,10 @@ async function refresh(): Promise<void> {
     ${overviewHtml}
     <section class="card" aria-label="分类子预算">
       <h3 class="card-title">分类子预算</h3>
-      ${rowsHtml || '<p class="sub" style="padding:8px 0 12px">点右上角设置分类预算。</p>'}
+      ${rowsHtml || '<p class="sub" style="padding:8px 0 12px">暂无分类预算</p>'}
       <p class="bd-legend"><span><i style="background:var(--income)"></i>进度良好</span><span><i style="background:var(--primary)"></i>消费偏快</span><span><i style="background:var(--over)"></i>已超支</span></p>
     </section>
-    <p class="tiny" style="text-align:center">剩余预算不结转 · ${budget?.autoRenew !== false ? '下期沿用本期额度' : '下期需重新设置'}</p>`;
+    <p class="tiny" style="text-align:center">余量不结转 · ${budget?.autoRenew !== false ? '下期自动沿用' : '下期需重设'}</p>`;
   for (const button of el.querySelectorAll<HTMLButtonElement>('[data-bd-category]')) {
     const category = rows.find(row => row.cat.id === Number(button.dataset.bdCategory))!.cat;
     button.addEventListener('click', () => openLedgerSearch({
@@ -185,12 +185,12 @@ async function openBudgetSheet(): Promise<void> {
         <div class="sheet-scroll">
           <div class="field"><span>总额度</span><input class="note num" id="bd-total" inputmode="decimal" style="max-width:160px;margin-bottom:0;text-align:right" placeholder="元，留空则不设" value="${budget && budget.totalLimit > 0 ? formatFen(budget.totalLimit).replace(/,/g, '') : ''}"></div>
           <div class="field"><span>下月自动延续</span><button class="switch${autoRenew ? ' on' : ''}" id="bd-renew" role="switch" aria-checked="${autoRenew}" aria-label="下月自动按本月额度延续"></button></div>
-          <p class="tiny" style="padding:2px 0 8px">开启后沿用总额和子预算，余额不结转。</p>
+          <p class="tiny" style="padding:2px 0 8px">沿用本月额度，余量不结转</p>
           <h3 class="card-title" style="margin:6px 0 2px">分类子预算（按支出大类）</h3>
           ${parents.map((p) => `
             <div class="field"><span>${esc(p.name)}</span><input class="note num" data-cat="${p.id}" inputmode="decimal" style="max-width:140px;margin-bottom:0;text-align:right" placeholder="不设" value="${(limitMap.get(p.id) ?? 0) > 0 ? formatFen(limitMap.get(p.id)!).replace(/,/g, '') : ''}"></div>`).join('')}
           <button class="btn primary" data-act="save" style="margin-top:14px">保存预算</button>
-          <p class="tiny" style="text-align:center;margin-top:10px">子预算留空或填 0 即不限额。</p>
+          <p class="tiny" style="text-align:center;margin-top:10px">留空或 0 为不限额</p>
         </div>`;
       el.addEventListener('click', (e) => {
         const target = e.target as HTMLElement;

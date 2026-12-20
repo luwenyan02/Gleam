@@ -153,7 +153,7 @@ async function refresh(): Promise<void> {
 
   /* 选中日汇总 + 明细列表 */
   const dayEntries = selKey ? matched.filter(item => keyOf(new Date(item.occurredAt).getFullYear(), new Date(item.occurredAt).getMonth(), new Date(item.occurredAt).getDate()) === selKey) : [];
-  let detailHtml = '<p class="sub" style="margin-top:6px">点选上方日期，查看当日明细</p>';
+  let detailHtml = '<p class="sub" style="margin-top:6px">点日期查看当日明细</p>';
   if (selKey) {
     const [, , dStr] = selKey.split('-');
     const d = Number(dStr);

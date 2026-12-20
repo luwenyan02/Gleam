@@ -459,7 +459,7 @@ async function doSearch(kw: string): Promise<void> {
         </button>
         ${extras.map(card => `<button class="sr-summary-card${summaryFilter === card.filter ? ' active' : ''}" data-sf="${card.filter}" aria-pressed="${summaryFilter === card.filter}"><div class="sc-label">${card.label}(${card.count})</div><div class="sc-amount">${formatFen(card.amount)}</div></button>`).join('')}
       </div>
-      ${!hitEntries.length && !hitNotes.length ? `<p class="sr-empty">当前${SUMMARY_LABELS[summaryFilter]}筛选下没有记录，可切换上方类型或清除筛选条件</p>` : ''}
+      ${!hitEntries.length && !hitNotes.length ? `<p class="sr-empty">当前${SUMMARY_LABELS[summaryFilter]}筛选下暂无记录</p>` : ''}
       <div id="sr-ledger-list"${windowed ? ' class="sr-window-list"' : ''} data-shown="${hitEntries.length}">${rowsHtml}</div>
       ${displayEntries.length > shown ? `<div class="sr-pagination"><div class="btn-row" role="group" aria-label="加载搜索结果"><button class="btn ghost" id="sr-load-more">加载更多（${hitEntries.length}/${displayEntries.length}笔）</button><button class="btn ghost" id="sr-load-all">加载全部</button></div></div>` : displayEntries.length ? '<p class="tiny sr-list-end">已展示全部流水</p>' : ''}
       ${hitNotes.length ? `

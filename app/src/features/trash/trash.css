@@ -1,4 +1,10 @@
 /**
  * 拾光 · 回收站样式（features/trash，PRD 4.12）
- * 行与操作复用 base.css 的 .card.list/.row/.e-ic/.restore-link。
+ * 窄屏收紧行距与图标占比，避免标题截断或元信息折成多行。
  */
+#sp-trash .tr-row{gap:8px}
+#sp-trash .tr-row .e-amt,#sp-trash .tr-row .restore-link,#sp-trash .tr-left{flex:none;white-space:nowrap}
+@media (max-width:412px){
+  #sp-trash .tr-row .e-ic{display:none}
+  #sp-trash .tr-row .restore-link{padding-inline:10px}
+}

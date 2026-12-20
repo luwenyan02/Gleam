@@ -23,7 +23,7 @@ import { confirmDialog } from '../shell/dialog';
 
 function md(ts: number): string {
   const d = new Date(ts);
-  return `${d.getMonth() + 1}月${d.getDate()}日`;
+  return `${d.getMonth() + 1}/${d.getDate()}`;
 }
 
 /** 分类 id → 名称（支出树 + 收入平铺） */
@@ -61,14 +61,14 @@ export function trashEntryAmountText(e: Pick<Entry, 'type' | 'amount' | 'refundF
 /** 回收站单行 HTML（导出供单测验证孤儿退款与负向金额渲染） */
 export function trashItemRowHtml(item: TrashItem, i: number, cats: Map<number, string>, days: number, nowTs = Date.now()): string {
   const left = Math.max(0, days - Math.floor((nowTs - item.deletedAt) / 86400000));
-  const leftTxt = left > 0 ? `${left} 天后自动清除` : '即将自动清除';
+  const leftHtml = `<span class="tr-left">${left > 0 ? `剩${left}天` : '即将清除'}</span>`;
   if (item.kind === 'entry') {
     const e = item.entry;
     const isOrphanRefund = item.requiresOriginalRestore === true;
     return `
-            <div class="row" data-i="${i}">
+            <div class="row tr-row" data-i="${i}">
               <span class="e-ic neutral">${iconHtml('ic-trash', 18)}</span>
-              <div class="e-main"><p class="e-title">${esc(itemName(item, cats))}</p><p class="e-meta">${md(e.occurredAt)} · ${esc(cats.get(e.categoryId ?? -1) ?? (e.type === 'transfer' ? '转账' : '未分类'))} · ${md(item.deletedAt)}删除，${leftTxt}</p></div>
+              <div class="e-main"><p class="e-title">${esc(itemName(item, cats))}</p><p class="e-meta">${md(e.occurredAt)} · ${esc(cats.get(e.categoryId ?? -1) ?? (e.type === 'transfer' ? '转账' : '未分类'))} · ${leftHtml}</p></div>
               <p class="e-amt num">${trashEntryAmountText(e)}</p>
               ${isOrphanRefund
                 ? '<span class="restore-link" style="color:var(--muted);font-size:12px;cursor:default">需先恢复原消费</span>'
@@ -76,9 +76,9 @@ export function trashItemRowHtml(item: TrashItem, i: number, cats: Map<number, s
             </div>`;
   }
   return `
-            <div class="row" data-i="${i}">
+            <div class="row tr-row" data-i="${i}">
               <span class="e-ic neutral">${iconHtml('ic-trash', 18)}</span>
-              <div class="e-main"><p class="e-title">${esc(itemName(item, cats))}</p><p class="e-meta">${LIFE_LABEL[item.note.kind] ?? '生活记录'} · ${md(item.deletedAt)}删除，${leftTxt}</p></div>
+              <div class="e-main"><p class="e-title">${esc(itemName(item, cats))}</p><p class="e-meta">${LIFE_LABEL[item.note.kind] ?? '生活记录'} · ${leftHtml}</p></div>
               <button class="restore-link" data-restore="${i}">恢复</button>
             </div>`;
 }
@@ -94,11 +94,11 @@ export function initTrash(): void {
 
       el.innerHTML = `
         <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;padding:0 2px 10px">
-          <p class="sub" id="tr-tip" style="padding:0;flex:1">账单和记录 30 天后清除。</p>
+          <p class="sub" id="tr-tip" style="padding:0;flex:1">保留 30 天后自动清除</p>
           <button class="chip danger" id="tr-empty" style="flex:none">清空</button>
         </div>
         <section class="card list" aria-label="回收站条目"><div id="tr-list"></div></section>
-        <p class="tiny" style="text-align:center;margin-top:12px">账单按原日期计入报表和预算。</p>`;
+        <p class="tiny" style="text-align:center;margin-top:12px">恢复后按原日期计入统计</p>`;
 
       async function refresh(): Promise<void> {
         if (!el.isConnected) return;
@@ -106,7 +106,7 @@ export function initTrash(): void {
         if (!el.isConnected) return;
         items = list;
         el.querySelector('#tr-tip')!.textContent =
-          `账单和记录 ${days} 天后清除。`;
+          `保留 ${days} 天后自动清除`;
 
         const nowTs = Date.now();
         el.querySelector('#tr-list')!.innerHTML = items.length
