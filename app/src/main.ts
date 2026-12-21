@@ -69,6 +69,7 @@ async function bootstrap(): Promise<void> {
   registerLazySubpage('sp-import', '导入账单', () => import('./features/import/import').then((m) => m.initImport()));
   registerLazySubpage('sp-settings', '设置', () => import('./features/settings/settings').then((m) => m.initSettings()));
   registerLazySubpage('sp-ai-settings', 'AI 配置', () => import('./features/settings/aiSettings').then((m) => m.initAiSettings()));
+  registerLazySubpage('sp-memory', '个人记忆', () => import('./features/life/personalMemoryPage').then((m) => m.initPersonalMemoryPage()));
   registerLazySubpage('sp-template-manage', '速记模板', () => import('./features/template/template').then((m) => m.initTemplateManage()));
   // 解锁与界面就绪后消费原生插件缓冲的分享，直接进入 AI 记账识别。
   initShareListener();

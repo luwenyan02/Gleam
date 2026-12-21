@@ -1,6 +1,6 @@
 import {assertModelSend} from '../outbound';
 import { searchBlocked } from '../outbound';
-import { consumeMemoryTurn, assertTurnFresh, type MemoryTurn } from './memoryTurn';
+import { consumeMemoryTurn, assertTurnFresh, formatMemoryTurnText, type MemoryTurn } from './memoryTurn';
 import { getSetting } from './settingsRepo';
 import { requestAiChat } from './aiRepo';
 import { getLifeWeekSources, type LifeEditionInput } from './lifeEditionRepo';
@@ -224,7 +224,7 @@ export async function continueLifeChat(input: LifeAiInput): Promise<LifeChatTurn
     const direct=!memory&&!ledgerReview&&!input.body&&!input.photos?.length&&current?.role==='user'&&current.agent?.scope==='search';
     const recent: LifeChatMessage[] = ledgerReview || memory || direct ? [current!] : recentChatContext(input.messages);
     if (input.messages.length && !recent.length) throw new Error('这条消息过长，请缩短后再发送');
-    const source = memory ? JSON.stringify({ 相关记忆: memory.item.text, 当前消息: memory.question })
+    const source = memory ? JSON.stringify({ 相关记忆: formatMemoryTurnText(memory), 当前消息: memory.question })
       : ledgerReview ? JSON.stringify(ledgerReview) : JSON.stringify({ 原话: input.body, 对话: textMessages(recent) });
     if (source.length > MAX_INPUT) throw new Error('本次内容过长，请减少文字后重试');
     const photos = input.photos ?? [];

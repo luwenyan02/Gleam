@@ -87,7 +87,7 @@ def main() -> None:
 
             for subpage in (
                 'sp-reimburse', 'sp-budget', 'sp-loan', 'sp-recurring', 'sp-categories',
-                'sp-template-manage', 'sp-tags', 'sp-backup', 'sp-trash', 'sp-ai-inbox', 'sp-settings',
+                'sp-template-manage', 'sp-tags', 'sp-backup', 'sp-trash', 'sp-ai-inbox', 'sp-memory', 'sp-settings',
             ):
                 page.click(f'#page-mine [data-sub="{subpage}"]')
                 page.wait_for_selector(f'#{subpage}.open')

@@ -1,5 +1,24 @@
 # 拾光项目状态与交接
 
+## v2.1.1 自动个人记忆管理、全屏维护页与去重瘦身（2026-12-21）
+
+基于 `main`（`1920aad`，v2.1.1）在工作分支 `feat/auto-memory-management` 实现自动个人记忆管理、同会话上下文连贯、全屏管理页（`sp-memory`）与存储收敛/去重瘦身；经 `preview/orbstack` 预览（`Preview checks` Run `50820974359`）与用户本机预览校验通过，获用户明确授权通过 PR 完整 CI 合入 `main`；本次不修改应用版本号或 GitHub Release。
+
+- **本地安全红线（`app/src/core/memoryGuard.ts`）**：所有自动提取、AI 整理与去重瘦身产出的候选记忆在落库前必须经本机确定性校验——严格拦截记账明细、单笔消费、金额数字、收入/工资数额、账户余额、信用卡额度与预算金额，以及密码、验证码、密钥、身份证、银行卡号/尾号、手机号、详细住址、病历诊断、提示词注入与明确拒绝句；同时显式放行不含金额与卡号的「常用账户名称及使用习惯」（如「日常买菜常用微信零钱」「差旅报销常用招商信用卡」），送入 AI 的账户名列表严格脱敏且不包含任何余额/额度/备注。
+- **双轨自动提取、按主题收敛与去重瘦身（`app/src/core/lifeFragments.ts`、`app/src/core/repo/personalMemoryRepo.ts`、`app/src/core/repo/memoryExtractor.ts`）**：
+  - **L0 即时提取**：扩展自然口语偏好、居住地/常住城市与默认规则（如「我的居住地是北京，但我问最近天气怎么样时，默认就是问北京的天气。」）、回复风格与常用账户使用习惯的本地即时捕获（零额外 AI 请求，且陈述句中「问…时」条件从句不再被误判为疑问句），落库即附带可一键回滚的轻提示撤销按钮；
+  - **L1 后台语义迭代与按主题收敛**：高信号个人事实陈述 1 轮直通立即提炼，普通文本对话累积达 2 轮（冷却 2 分钟）异步调用已配置 AI 执行结构化 `ADD / UPDATE / MERGE`（提示词明确按主题收敛、宁精勿碎，禁止附带「已将其加入心愿清单/已写入日记」等一次性模块动作状态），绝不覆盖用户手动编写或已「置顶」的记忆且严禁后台 `delete`，更新后通过轻提示与横幅支持一键撤销；
+  - **L2 历史对话冷启动整理（「整理聊天」）**：扫描近期本地草稿与已保存生活记录的普通聊天（跳过已删除、排除 AI、账单分析、带图及敏感/金额轮次），展示带「新增 / 更新（旧→新对照）/ 合并」标记的勾选预览，确认后再写入；未开启或未配置 AI 时自动回退为本机规则提炼；
+  - **存量「去重瘦身」（`consolidateExistingMemories`）**：合并同主题碎片、剥离「已将其加入心愿清单」等一次性动作尾巴、清理明显重复或被替代的旧偏好（仅在用户手动勾选确认时允许 `delete` 未置顶条目，置顶项始终受保护），支持 AI 语义瘦身与离线本机规则兜底，全部应用均支持一键撤销。
+- **全屏管理页与精简聊天抽屉（`app/src/features/life/personalMemoryPage.ts`、`app/src/features/life/personalMemorySheet.ts`、`app/src/features/mine/mine.ts`、`app/src/main.ts`）**：
+  - **「我的 → 个人记忆」升级为按需懒加载全屏子页（`sp-memory`）**：顶部低频「自动设置」默认折叠（显示 `已开 N/3`），首屏优先展示记忆内容；提供关键词搜索、分类横滑筛选、「整理聊天」+「去重瘦身」双维护入口，以及紧凑可展开列表行（每行默认收起操作按钮，单屏可浏览 6～8 条，点击展开「置顶 / 编辑 / 删除」），支持 30～100 条长期轻松维护；
+  - **聊天工具栏「记忆」瘦身为轻量快捷抽屉**：顶部 3 个开关压缩为 44px 单行三开关条（直接可见可点），移除重型历史整理卡片，保留相关性排序、「用于下一条」快捷点选、超过 6 条按需搜索与超过 8 条折叠跳转，并在标题栏提供「管理全部 ›」一键进入 `sp-memory`。
+- **同会话连贯、召回与数据结构（`app/src/core/agentLite/runLiteTask.ts`、`app/src/core/agentLite/transcript.ts`、`app/src/features/life/lifeChatSession.ts`、`app/src/core/memoryRecall.ts`、`app/src/core/repo/memoryTurn.ts`、`app/src/features/shell/toast.ts`）**：
+  - 修复离开聊天页（如切去「我的 → 个人记忆」）或刷新后再回同一会话时 `agent-lite` 丢失前序普通聊天上下文的问题：重建会话时从当前草稿仅回填不含私密资料的纯文字普通对话，并为曾读取本机私密资料的会话内续问轮次标记隔离态及撤回边界 `revokedFloor`，严守撤回授权与隐私边界；
+  - `PersonalMemory` 保持完全向后兼容，新增白名单可选字段 `category`（画像/偏好/习惯/目标/关系）、`source`（manual/auto）与 `pinned`（置顶），加密 `.skbak` 无损迁移、明文备份继续排除、未知字段（如 `consent`/`authorized`）继续严格拒绝；
+  - 新增饮食/饮品/支付账户习惯/宠物及**天气↔居住地**窄域语义主题桥与置顶核心记忆多条召回，允许 `web_search` 检索词合理使用对话或参考记忆中的公开城市名（仍严禁携带账单/日记/私密原文），删除任意已引用记忆立即在 `agent-lite` 与 `memoryTurn` 中失效脱敏；`showToast` 支持高对比度一键「撤销」按钮。
+- **验证与未验边界**：本地通过敏感信息检查、生产构建、全量单元测试（231 个文件 / 3,231 项，含 `memory-auto-management.test.ts` 12 项）、`agent-lite` 离线评测（40/40）、Android `cap sync` + `:app:testDebugUnitTest`，以及 9 项核心 Playwright 浏览器回归（含 `test_memory_auto_management.py`、`test_browser_usability.py`、`test_life_companion.py`、`test_chat_diary.py`、`test_agent_lite.py`、`test_ux_m3.py` 等全视口触控与无溢出验收，并完成 360px 浅色 / 390px 深色 1.25x 截图目视核验）；用户已完成本机网页预览验收，主分支全量回归以对应 PR 及 `main` 完整 `CI` 结果为准。Android 真机打包安装与实机验收待后续发版时执行。
+
 ## v2.1.1 全站文案与中文自然换行发布（2026-12-20）
 
 整合已合并主分支且通过完整 CI 的 [PR #23](https://github.com/luwenyan02/Gleam/pull/23)（`29ae320`，全站说明文案精简与窄屏折行/截断修复）与 [PR #24](https://github.com/luwenyan02/Gleam/pull/24)（`18c18e0`，全局正文 `text-wrap: balance` 治理及确认弹框/抽屉文案精简），递增应用版本为 `2.1.1 / 20101` 以便保留既有 [v2.1.0](https://github.com/luwenyan02/Gleam/releases/tag/v2.1.0) 并支持 Android 应用内检测升级。在本机沿用原 F979 证书签名发布，具体提交、远端全量 CI、APK 校验及回环复验结果以 [GitHub Releases](https://github.com/luwenyan02/Gleam/releases/tag/v2.1.1) 与[发布指南](release.md)为准；Android 真机安装升级、冷启动与线上模型/服务联调待实机验收。

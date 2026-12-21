@@ -18,6 +18,7 @@ import { ensureMonthBudget } from '../../core/repo/budgetRepo';
 import { getAccountingMonth } from '../../core/repo/periodRepo';
 import { budgetUsage } from '../../core/repo/statsRepo';
 import { listLoanAccounts } from '../../core/repo/loanRepo';
+import { listPersonalMemories } from '../../core/repo/personalMemoryRepo';
 import { registerPage, openSubpage, currentPage } from '../shell/router';
 import { showToast } from '../shell/toast';
 import { openAbout } from '../settings/about';
@@ -79,6 +80,11 @@ function renderContent(el: HTMLElement): void {
     ${groupHtml('智能能力与通知', `
       ${rowHtml('sp-ai-settings', 'ic-set', 'AI 配置', '记账与语音')}
       ${rowHtml('sp-ai-inbox', 'ic-ai', 'AI 记账收件箱', '截图与文字')}
+      <button class="row" data-sub="sp-memory" data-open-memory>
+        <span class="e-ic">${iconHtml('ic-user', 18)}</span>个人记忆
+        <span class="row-note num" data-mine-memory-note>读取中</span>
+        <span class="chev">${iconHtml('ic-right', 15)}</span>
+      </button>
     `, '智能能力与通知')}
     ${groupHtml('外观与安全', `
       ${rowHtml('sp-settings', 'ic-set', '设置中心', '偏好与安全')}
@@ -148,7 +154,10 @@ function refresh(): Promise<void> {
       if (reminder) reminder.hidden = !shouldRemindBackup(lastAt, summary.count > 0 || lifeCount > 0);
     }
   }).catch(() => text('[data-sub="sp-backup"] .row-note', '暂未读取'));
-  const task = Promise.all([stats, budget, loans, version, backup]).then(() => undefined);
+  const memories = listPersonalMemories().then(rows => {
+    text('[data-mine-memory-note]', rows.length ? `已记住 ${rows.length} 条` : '暂未记录');
+  }).catch(() => text('[data-mine-memory-note]', '暂未读取'));
+  const task = Promise.all([stats, budget, loans, version, backup, memories]).then(() => undefined);
   pendingBody = el;
   pendingRefresh = task;
   void task.finally(() => {
