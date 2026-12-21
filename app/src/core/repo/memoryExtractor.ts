@@ -39,6 +39,8 @@ const MAX_OPS_PER_BATCH = 15;
 const EXCLUDED_AGENT_SCOPES = new Set(['ledger', 'report', 'records', 'lookup', 'trial', 'local']);
 const PURE_QUESTION_RE = /[?？]$|(?:吗|么|呢|吧|如何|怎么|为什么|多少|哪些|什么|是不是|能不能|有没有|要不要|好不好|可不可以)[?？。！!]*$/;
 const HIGH_SIGNAL_MEMORY_RE = /居住地?|常住|现居|定居|所在城市|老家|家乡|默认(?:就是|查|按|用)|以后(?:你|都|请|尽量|帮我|回复|问)|平时(?:都|一般|主要|比较|通勤|作息|上班|下班|运动|跑步|健身|喝|吃|看)|通勤|作息|习惯|偏好|喜好|忌口|过敏|职业|工作|称呼|叫我/;
+const ASSISTANT_COMMAND_RE = /^(?:请|麻烦|能不能|可以)?(?:给我|帮我|替我|为我|再|继续|换个|换一|展开|详细|简短|精简|缩短|总结|概括|翻译|解释|重写|改写|润色|列一下|列出|推荐|介绍|讲讲|说说|查一下|看看|写一|生成|整理)/;
+const PERSONAL_CUE_RE = /(?:^|[^给帮替为对向跟和])(?:我(?:的|是|在|会|要|不|平|常|喜|爱|讨|住|家|爸|妈|老|猫|狗|养|做|用|吃|喝|看|听|买|去|每|周末|最近|一般|基本|通常|一直)|自己)|平时|一般|通常|习惯|偏好|喜好|忌口|过敏|居住|常住|定居|老家|家乡|通勤|上班|下班|工作|职业|学习|目标|计划|周末|家里|家人|爸妈|父母|伴侣|老公|老婆|孩子|宠物|常用|默认|作息|做饭|外卖|买菜|书店|跑步|健身|运动|咖啡|喝茶|播客|看书/;
 const ONE_OFF_ACTION_TAIL_RE = /[，,；;。]?\s*(?:已将其?|已经?|帮我)?(?:加入|添加到?|放进|写入|存进|记入|整理到?)(?:了)?(?:心愿清单|待办|安排|日程|日记|随记|账本)[^，,。；;]*$/u;
 
 export interface OrganizedMemoryCandidate {
@@ -716,6 +718,10 @@ export function isEligibleBackgroundTurn(text: string): boolean {
   const clean = text.trim();
   if (clean.length < 6 || PURE_QUESTION_RE.test(clean)) return false;
   if (!isSafeChatTurnForMemory(clean)) return false;
+  if (!HIGH_SIGNAL_MEMORY_RE.test(clean)) {
+    if (ASSISTANT_COMMAND_RE.test(clean)) return false;
+    if (!PERSONAL_CUE_RE.test(clean)) return false;
+  }
   // 已被 L0 立即记住或属于单次日记经历的句子不重复排队，避免额外调用。
   const { memories, diary } = classifyExperience(clean);
   if (memories.length > 0 || diary.length > 0) return false;

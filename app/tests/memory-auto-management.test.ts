@@ -335,8 +335,11 @@ it('后台持续迭代：普通陈述 2 轮触发，高信号个人陈述 1 轮�
   });
 
   try {
-    // 疑问句和单轮普通陈述不触发 AI
+    // 疑问句、指令型追问和单轮普通陈述不触发 AI
     await recordTurnAndMaybeAutoSync({ text: '明天天气怎么样？', at: 100, destination: DEST });
+    await recordTurnAndMaybeAutoSync({ text: '给我一个简短建议。', at: 120, destination: DEST });
+    await recordTurnAndMaybeAutoSync({ text: '再简短一点。', at: 150, destination: DEST });
+    await recordTurnAndMaybeAutoSync({ text: '今天天气真不错啊。', at: 180, destination: DEST });
     await recordTurnAndMaybeAutoSync({ text: '回家以后基本懒得开火做饭。', at: 200, destination: DEST });
     expect(fetchSpy).not.toHaveBeenCalled();
 
