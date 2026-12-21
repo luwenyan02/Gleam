@@ -80,7 +80,7 @@ function renderContent(el: HTMLElement): void {
     ${groupHtml('智能能力与通知', `
       ${rowHtml('sp-ai-settings', 'ic-set', 'AI 配置', '记账与语音')}
       ${rowHtml('sp-ai-inbox', 'ic-ai', 'AI 记账收件箱', '截图与文字')}
-      <button class="row" data-open-memory>
+      <button class="row" data-sub="sp-memory" data-open-memory>
         <span class="e-ic">${iconHtml('ic-user', 18)}</span>个人记忆
         <span class="row-note num" data-mine-memory-note>读取中</span>
         <span class="chev">${iconHtml('ic-right', 15)}</span>
@@ -193,12 +193,6 @@ export function initMine(): void {
           return;
         }
         if (target.closest('[data-backup-now]')) { openSubpage('sp-backup'); return; }
-        if (target.closest('[data-open-memory]')) {
-          void import('../life/personalMemorySheet')
-            .then(({ openPersonalMemorySheet }) => openPersonalMemorySheet({ onChanged: invalidate }))
-            .catch(() => showToast('个人记忆暂时打不开，请稍后重试'));
-          return;
-        }
         const sub = target.closest<HTMLElement>('[data-sub]');
         if (sub) {
           // sp-tags 等待并行模块注册期间可能尚未就绪，兜底提示而非抛错

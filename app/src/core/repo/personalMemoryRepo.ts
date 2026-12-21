@@ -33,7 +33,8 @@ export interface SaveMemoryOptions {
 export type AutoMemoryOp =
   | { op: 'add'; text: string; category?: MemoryCategory }
   | { op: 'update'; targetId: string; text: string; category?: MemoryCategory }
-  | { op: 'merge'; mergeIds: string[]; text: string; category?: MemoryCategory };
+  | { op: 'merge'; mergeIds: string[]; text: string; category?: MemoryCategory }
+  | { op: 'delete'; targetId: string; reason?: string };
 
 export interface AutoMemoryUndoSnapshot {
   id: string;
@@ -48,13 +49,14 @@ export interface AutoMemoryBatchResult {
   added: PersonalMemory[];
   updated: Array<{ before: PersonalMemory; after: PersonalMemory }>;
   merged: Array<{ before: PersonalMemory[]; after: PersonalMemory }>;
+  deleted: PersonalMemory[];
   rejected: Array<{ text: string; reason: string }>;
   undoSnapshot?: AutoMemoryUndoSnapshot;
 }
 
 export const PERSONAL_MEMORY_KEY = 'life.personalMemories';
 export const MEMORY_TEXT_LIMIT = 240;
-const MEMORY_LIMIT = 100;
+export const MEMORY_LIMIT = 100;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 const STALE = '个人记忆已变化，请重新选择';
 const INVALID = '个人记忆数据无效，请检查备份';
@@ -278,26 +280,27 @@ export async function rememberAutomatically(
   return changed;
 }
 
-function formatBatchLabel(added: number, updated: number, merged: number): string {
+function formatBatchLabel(added: number, updated: number, merged: number, deleted = 0): string {
   const parts: string[] = [];
   if (added) parts.push(`新增 ${added}`);
   if (updated) parts.push(`更新 ${updated}`);
   if (merged) parts.push(`合并 ${merged}`);
+  if (deleted) parts.push(`清理 ${deleted}`);
   return parts.length ? `记忆已更新（${parts.join(' / ')}）` : '记忆无变化';
 }
 
 /**
- * 原子应用结构化记忆更新（新增 / 更新 / 合并）。
+ * 原子应用结构化记忆更新（新增 / 更新 / 合并 / 手动确认清理）。
  * 硬保护：
  * - 所有文本必须通过 validateMemoryCandidate 本地红线校验（拦截金额/账单/敏感信息）；
- * - 置顶条目绝不被自动更新或合并；
- * - mode === 'auto' 时需 life.autoRemember === true，且绝不覆盖用户手动条目。
+ * - 置顶条目绝不被自动更新、合并或清理；
+ * - mode === 'auto' 时需 life.autoRemember === true，绝不覆盖用户手动条目，且严禁执行 delete。
  */
 export async function applyAutoMemoryOps(
   ops: readonly AutoMemoryOp[],
   options: { mode: 'auto' | 'manual-confirm'; recordUndo?: boolean } = { mode: 'auto', recordUndo: true },
 ): Promise<AutoMemoryBatchResult> {
-  const result: AutoMemoryBatchResult = { added: [], updated: [], merged: [], rejected: [] };
+  const result: AutoMemoryBatchResult = { added: [], updated: [], merged: [], deleted: [], rejected: [] };
   if (!ops.length) return result;
   let undoSnapshot: AutoMemoryUndoSnapshot | undefined;
 
@@ -318,6 +321,17 @@ export async function applyAutoMemoryOps(
     };
 
     for (const op of ops) {
+      if (op.op === 'delete') {
+        if (options.mode !== 'manual-confirm') continue;
+        const target = byId.get(op.targetId);
+        if (!target || target.pinned) continue;
+        snapshotOriginal(target);
+        byText.delete(normalized(target.text));
+        byId.delete(target.id);
+        result.deleted.push({ ...target });
+        continue;
+      }
+
       const check = validateMemoryCandidate(op.text, op.category);
       if (!check.ok) {
         result.rejected.push({ text: typeof op.text === 'string' ? op.text : '', reason: check.reason ?? '未通过安全校验' });
@@ -396,7 +410,7 @@ export async function applyAutoMemoryOps(
       }
     }
 
-    const changedCount = result.added.length + result.updated.length + result.merged.length;
+    const changedCount = result.added.length + result.updated.length + result.merged.length + result.deleted.length;
     if (changedCount > 0) {
       await write([...byId.values()]);
       const shouldRecordUndo = options.recordUndo ?? options.mode === 'auto';
@@ -408,7 +422,7 @@ export async function applyAutoMemoryOps(
         undoSnapshot = {
           id: crypto.randomUUID(),
           createdAt: now(),
-          label: formatBatchLabel(result.added.length, result.updated.length, result.merged.length),
+          label: formatBatchLabel(result.added.length, result.updated.length, result.merged.length, result.deleted.length),
           restored: [...restoredMap.values()],
           createdIds: [...createdIds],
           afterStamps,

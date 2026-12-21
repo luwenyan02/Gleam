@@ -1,9 +1,10 @@
-"""自动个人记忆管理端到端验收：覆盖我的页入口、历史对话冷启动整理、红线拦截、分类/置顶与轻提示一键撤销。"""
+"""自动个人记忆管理端到端验收：覆盖全屏管理页（sp-memory）、折叠自动设置、搜索筛选、历史整理、去重瘦身、精简聊天抽屉与一键撤销。"""
 import json
 from pathlib import Path
 from urllib.parse import urlsplit
 
 from playwright.sync_api import expect, sync_playwright
+from test_browser_usability import assert_usable
 from test_life_ai import URL, configure, read_rows
 
 OUT = Path(__file__).parents[2] / '.tmp/tests/e2e/memory-auto-management'
@@ -63,7 +64,21 @@ def run(page, width):
             body = request.post_data_json
             payloads.append(body)
             system_text = body['messages'][0]['content'] if body.get('messages') else ''
-            if '个人长期记忆整理器' in system_text:
+            if '个人记忆瘦身与去重整理器' in system_text:
+                # 定位含心愿清单尾巴的条目并返回瘦身更新
+                user_payload = json.loads(body['messages'][1]['content'])
+                items = user_payload.get('现有记忆', [])
+                noisy = next((m for m in items if '心愿清单' in m['text']), None)
+                ops = []
+                if noisy:
+                    ops.append({
+                        'op': 'update',
+                        'targetId': noisy['id'],
+                        'category': 'preference',
+                        'text': '对手工银饰制作课程感兴趣',
+                    })
+                route.fulfill(json={'choices': [{'message': {'content': json.dumps({'ops': ops}, ensure_ascii=False)}, 'finish_reason': 'stop'}]})
+            elif '个人长期记忆整理器' in system_text:
                 # 模拟返回 2 条安全候选 + 2 条应被本机红线硬拦截的金额/隐私候选
                 ops = {
                     'ops': [
@@ -90,27 +105,34 @@ def run(page, width):
         page.evaluate("document.documentElement.style.setProperty('--seed-type', '1.25')")
         expect(page.locator('html')).to_have_attribute('data-theme', 'dark')
 
-    # 1. 我的页入口：展示「个人记忆」且初始状态为「暂未记录」
+    # 1. 我的页入口 -> 进入全屏个人记忆页（#sp-memory）
     page.locator('.tab[data-page="page-mine"]').click()
-    mine_mem = page.locator('#page-mine [data-open-memory]')
+    mine_mem = page.locator('#page-mine [data-sub="sp-memory"]')
     expect(mine_mem).to_be_visible()
     expect(mine_mem.locator('[data-mine-memory-note]')).to_have_text('暂未记录')
     mine_mem.click()
 
-    sheet = page.locator('#sheet.open .personal-memory')
-    expect(sheet).to_be_visible()
-    expect(sheet.locator('[data-memory-count]')).to_have_text('还没有记忆')
-    expect(sheet.locator('[data-memory-organize]')).to_be_visible()
-    assert sheet.evaluate('el => el.scrollWidth <= el.clientWidth + 1')
+    sp = page.locator('#sp-memory.open')
+    expect(sp).to_be_visible()
+    expect(sp.locator('[data-memory-count]')).to_have_text('还没有记忆')
+    # 顶部自动设置默认折叠，展开可见 3 个开关
+    fold = sp.locator('[data-memory-settings-fold]')
+    expect(fold).not_to_have_attribute('open', '')
+    expect(sp.locator('[data-memory-settings-summary]')).to_have_text('已开 3/3')
+    assert_usable(page, '#sp-memory')
+
+    fold.locator('summary').click()
+    expect(sp.locator('[data-memory-toggle][aria-checked="true"]')).to_have_count(3)
+    assert_usable(page, '#sp-memory')
+    fold.locator('summary').click()
 
     # 2. 历史对话冷启动整理：扫描普通对话，跳过账单/敏感词，拦截 AI 幻觉出的金额与手机号
-    sheet.locator('[data-memory-organize]').click()
-    candidates = sheet.locator('.memory-candidate')
+    sp.locator('[data-memory-organize]').click()
+    candidates = sp.locator('.mp-candidate')
     expect(candidates).to_have_count(2)
-    expect(sheet.locator('[data-memory-organize-status]')).to_contain_text('已拦截 2 条含金额或敏感内容')
-    assert sheet.evaluate('el => el.scrollWidth <= el.clientWidth + 1')
+    expect(sp.locator('[data-memory-review-status]')).to_contain_text('已拦截 2 条含金额或敏感内容')
+    assert sp.evaluate('el => el.scrollWidth <= el.clientWidth + 1')
 
-    # 校验出站请求只含安全账户名与普通对话，不含余额/额度/密码/金额
     sent_raw = json.dumps(payloads[-1], ensure_ascii=False)
     assert '微信零钱' in sent_raw and '招商信用卡' in sent_raw
     assert '567800' not in sent_raw and '5000000' not in sent_raw
@@ -121,40 +143,84 @@ def run(page, width):
         page.screenshot(path=str(OUT / f'organize-{width}.png'), animations='disabled')
 
     # 勾选取消再恢复，验证按钮计数动态更新
-    first_check = sheet.locator('[data-candidate-check="0"]')
+    first_check = sp.locator('[data-candidate-check="0"]')
     first_check.uncheck()
-    expect(sheet.locator('[data-memory-organize-apply]')).to_have_text('保存已选 (1)')
+    expect(sp.locator('[data-memory-review-apply]')).to_have_text('保存已选 (1)')
     first_check.check()
-    expect(sheet.locator('[data-memory-organize-apply]')).to_have_text('保存已选 (2)')
-    sheet.locator('[data-memory-organize-apply]').click()
+    expect(sp.locator('[data-memory-review-apply]')).to_have_text('保存已选 (2)')
+    sp.locator('[data-memory-review-apply]').click()
 
-    expect(sheet.locator('[data-memory-count]')).to_have_text('已记住 2 条')
-    expect(sheet.locator('[data-memory-item] p')).to_have_count(2)
+    expect(sp.locator('[data-memory-count]')).to_have_text('已记住 2 / 100 条')
+    expect(sp.locator('[data-memory-item] p')).to_have_count(2)
+    assert_usable(page, '#sp-memory')
 
-    # 3. 置顶 + 分类筛选
-    sheet.locator('[data-memory-item="0"] [data-memory-pin]').click()
-    expect(sheet.locator('[data-memory-item="0"] .memory-chip.pin')).to_have_text('置顶')
-    sheet.locator('[data-memory-filter="habit"]').click()
-    expect(sheet.locator('[data-memory-item] p')).to_have_text(['日常买菜常用微信零钱'])
-    sheet.locator('[data-memory-filter="all"]').click()
-    expect(sheet.locator('[data-memory-item] p')).to_have_count(2)
-    assert sheet.evaluate('el => el.scrollWidth <= el.clientWidth + 1')
+    # 3. 紧凑行点击展开操作区 -> 置顶 + 分类筛选 + 关键词搜索
+    sp.locator('[data-memory-item="0"] [data-memory-expand]').click()
+    expect(sp.locator('[data-memory-item="0"] [data-memory-pin]')).to_be_visible()
+    assert_usable(page, '#sp-memory')
+    sp.locator('[data-memory-item="0"] [data-memory-pin]').click()
+    expect(sp.locator('[data-memory-item="0"] .mp-chip.pin')).to_have_text('置顶')
+
+    sp.locator('[data-memory-filter="habit"]').click()
+    expect(sp.locator('[data-memory-item] p')).to_have_text(['日常买菜常用微信零钱'])
+    sp.locator('[data-memory-filter="all"]').click()
+    expect(sp.locator('[data-memory-item] p')).to_have_count(2)
+
+    sp.locator('[data-memory-search]').fill('香菜')
+    expect(sp.locator('[data-memory-item] p')).to_have_text(['不吃香菜，口味偏清淡'])
+    sp.locator('[data-memory-search-clear]').click()
+    expect(sp.locator('[data-memory-item] p')).to_have_count(2)
+
+    # 4. 手动新增一条含一次性动作尾巴的冗余记忆，再用「去重瘦身」自动清理并支持一键撤销
+    sp.locator('[data-memory-new]').click()
+    sp.locator('[data-memory-text]').fill('对手工银饰制作课程感兴趣，已将其加入心愿清单')
+    sp.locator('[data-memory-save]').click()
+    expect(sp.locator('[data-memory-count]')).to_have_text('已记住 3 / 100 条')
 
     if width in (360, 390):
         page.locator('#toast.show').wait_for(state='hidden')
         page.wait_for_timeout(200)
-        page.screenshot(path=str(OUT / f'sheet-{width}.png'), animations='disabled')
+        page.screenshot(path=str(OUT / f'page-{width}.png'), animations='disabled')
 
-    page.locator('#sheet.open [data-memory-close]').click()
-    expect(mine_mem.locator('[data-mine-memory-note]')).to_have_text('已记住 2 条')
+    sp.locator('[data-memory-consolidate]').click()
+    expect(sp.locator('.mp-candidate')).to_have_count(1)
+    expect(sp.locator('.mp-diff-old')).to_contain_text('已将其加入心愿清单')
+    expect(sp.locator('.mp-candidate-text')).to_have_text('对手工银饰制作课程感兴趣')
     if width in (360, 390):
         page.wait_for_timeout(200)
-        page.screenshot(path=str(OUT / f'mine-{width}.png'), animations='disabled')
+        page.screenshot(path=str(OUT / f'consolidate-{width}.png'), animations='disabled')
+    sp.locator('[data-memory-review-apply]').click()
+    expect(sp.locator('[data-memory-item] p')).to_contain_text(['对手工银饰制作课程感兴趣'])
+    expect(sp.locator('[data-memory-undo-bar]')).to_be_visible()
 
-    # 4. 聊天自动捕获 + 轻提示一键撤销
+    # 退出全屏记忆页回到「我的」，核验计数同步为 3 条
+    sp.locator('.sub-head [data-act="back"]').click()
+    sp.wait_for(state='detached')
+    expect(mine_mem.locator('[data-mine-memory-note]')).to_have_text('已记住 3 条')
+
+    # 5. 聊天精简快捷抽屉：顶部单行三开关 + 「管理全部」跳转全屏页
     page.locator('.tab[data-page="page-life"]').click()
     page.locator('[data-life-chat]').click()
     expect(page.locator('#life-chat-messages .chat-welcome')).to_be_visible()
+
+    page.locator('[data-chat-memory]').click()
+    chat_sheet = page.locator('#sheet.open .personal-memory')
+    expect(chat_sheet).to_be_visible()
+    expect(chat_sheet.locator('[data-memory-toggle][aria-checked="true"]')).to_have_count(3)
+    expect(chat_sheet.locator('[data-memory-item] p')).to_have_count(3)
+    assert chat_sheet.evaluate('el => el.scrollWidth <= el.clientWidth + 1')
+    assert_usable(page, '#sheet.open')
+    if width in (360, 390):
+        page.wait_for_timeout(200)
+        page.screenshot(path=str(OUT / f'chat-sheet-{width}.png'), animations='disabled')
+
+    # 从聊天抽屉点「管理全部」应关闭抽屉并进入 #sp-memory，再返回聊天
+    page.locator('#sheet.open [data-memory-manage]').click()
+    expect(page.locator('#sp-memory.open')).to_be_visible()
+    page.locator('#sp-memory.open .sub-head [data-act="back"]').click()
+    page.locator('#sp-memory').wait_for(state='detached')
+
+    # 6. 聊天自动捕获 + 轻提示一键撤销
     page.locator('#life-chat-input').fill('帮我记住，以后回复我尽量简洁直接。')
     page.locator('[data-life-chat-send]').click()
 
@@ -166,23 +232,21 @@ def run(page, width):
     undo_btn.click()
     expect(page.locator('#toast')).to_contain_text('已撤销')
 
-    # 核验撤销后本机记忆仍保持原先的 2 条，新增条目已被精准回滚
     rows = read_rows(page, 'settings')
     mem_row = next(r for r in rows if r['key'] == 'life.personalMemories')
-    assert len(mem_row['value']) == 2
+    assert len(mem_row['value']) == 3
     assert all('简洁直接' not in item['text'] for item in mem_row['value'])
 
-    # 5. 复现用户场景：发送居住地与天气默认规则 → 即时记入个人记忆；离开聊天再回同一会话与新建会话问「明天天气怎么样」均可带上北京
+    # 7. 复现用户场景：发送居住地与天气默认规则 → 即时记入个人记忆；离开聊天再回同一会话问「明天天气怎么样」可带上北京
     city_msg = '我的居住地是北京，但我问最近天气怎么样时，默认就是问北京的天气。'
     page.locator('#toast.show').wait_for(state='hidden')
     page.locator('#life-chat-input').fill(city_msg)
     page.locator('[data-life-chat-send]').click()
     expect(page.locator('#toast.show.has-action [data-toast-action]')).to_be_visible()
 
-    # 退出聊天页去「我的」确认记忆数已增长到 3 条，再回到同一会话问「明天天气怎么样」
     page.locator('#sp-life-chat .sub-head [data-act="back"]').click()
     page.locator('.tab[data-page="page-mine"]').click()
-    expect(mine_mem.locator('[data-mine-memory-note]')).to_have_text('已记住 3 条')
+    expect(mine_mem.locator('[data-mine-memory-note]')).to_have_text('已记住 4 条')
 
     page.locator('.tab[data-page="page-life"]').click()
     page.locator('[data-life-chat]').click()

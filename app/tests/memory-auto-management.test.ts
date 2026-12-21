@@ -15,6 +15,8 @@ import { putLifeDraft } from '../src/core/repo/lifeDraftRepo';
 import {
   candidatesToAutoOps,
   collectRecentChatSnippets,
+  consolidateExistingMemories,
+  consolidateLocalFallback,
   listSafeAccountNames,
   organizeMemoriesFromHistory,
   recordTurnAndMaybeAutoSync,
@@ -449,3 +451,111 @@ it('含分类/来源/置顶的记忆可无损进出加密备份，明文备份�
   expect(() => validatePersonalMemories([{ ...m, consent: true }])).toThrow(/记忆/);
   expect(() => validatePersonalMemories([{ ...m, category: 'ledger' }])).toThrow(/记忆/);
 });
+
+it('去重瘦身：auto 模式严禁删除，manual-confirm 可清理未置顶冗余并支持一键撤销，置顶条目始终受保护', async () => {
+  const pinned = await savePersonalMemory('我的居住地是北京', undefined, {
+    category: 'profile',
+    source: 'manual',
+    pinned: true,
+  });
+  const noisy = (await applyAutoMemoryOps(
+    [{ op: 'add', category: 'preference', text: '对手工银饰制作课程感兴趣，已将其加入心愿清单' }],
+    { mode: 'auto', recordUndo: false },
+  )).added[0];
+  const oldPref = (await applyAutoMemoryOps(
+    [{ op: 'add', category: 'preference', text: '我喜欢喝咖啡' }],
+    { mode: 'auto', recordUndo: false },
+  )).added[0];
+  const newPref = (await applyAutoMemoryOps(
+    [{ op: 'add', category: 'preference', text: '我不喜欢喝咖啡' }],
+    { mode: 'auto', recordUndo: false },
+  )).added[0];
+
+  // auto 模式下严禁执行 delete
+  const autoBlocked = await applyAutoMemoryOps(
+    [{ op: 'delete', targetId: noisy.id, reason: '不应生效' }],
+    { mode: 'auto', recordUndo: true },
+  );
+  expect(autoBlocked.deleted).toHaveLength(0);
+  expect((await listPersonalMemories()).map(m => m.id)).toContain(noisy.id);
+
+  // 未配置 AI 时，去重瘦身使用离线本机规则：清理相反旧偏好 + 精简“已将其加入心愿清单”尾巴，不触碰置顶项
+  const noFetch = vi.spyOn(globalThis, 'fetch');
+  const localRes = await consolidateExistingMemories();
+  expect(noFetch).not.toHaveBeenCalled();
+  expect(localRes.mode).toBe('local');
+  expect(localRes.candidates).toEqual(expect.arrayContaining([
+    expect.objectContaining({ op: 'delete', targetId: oldPref.id }),
+    expect.objectContaining({ op: 'update', targetId: noisy.id, text: '对手工银饰制作课程感兴趣' }),
+  ]));
+  expect(localRes.candidates.every(c => c.targetId !== pinned.id)).toBe(true);
+  noFetch.mockRestore();
+
+  // 应用瘦身更新后可一键撤销恢复原状
+  const applied = await applyAutoMemoryOps(candidatesToAutoOps(localRes.candidates), {
+    mode: 'manual-confirm',
+    recordUndo: true,
+  });
+  expect(applied.deleted).toHaveLength(1);
+  expect(applied.updated).toHaveLength(1);
+  expect((await listPersonalMemories()).map(m => m.text)).toEqual(expect.arrayContaining([
+    '我的居住地是北京',
+    '对手工银饰制作课程感兴趣',
+    '我不喜欢喝咖啡',
+  ]));
+  expect((await listPersonalMemories()).map(m => m.id)).not.toContain(oldPref.id);
+
+  const undone = await undoAutoMemoryBatch();
+  expect(undone.undone).toBe(true);
+  const restoredTexts = (await listPersonalMemories()).map(m => m.text);
+  expect(restoredTexts).toContain('对手工银饰制作课程感兴趣，已将其加入心愿清单');
+  expect(restoredTexts).toContain('我喜欢喝咖啡');
+  expect(restoredTexts).toContain(newPref.text);
+
+  // 即使手动确认传参试图删除置顶条目，仓库层也必须拦截
+  const pinDelete = await applyAutoMemoryOps(
+    [{ op: 'delete', targetId: pinned.id, reason: '越权测试' }],
+    { mode: 'manual-confirm', recordUndo: true },
+  );
+  expect(pinDelete.deleted).toHaveLength(0);
+  expect((await listPersonalMemories()).map(m => m.id)).toContain(pinned.id);
+});
+
+it('去重瘦身：AI 模式支持同主题合并与冗余清理，同时本地拦截红线违规建议，并可合并包含重复项', async () => {
+  const dupA = await savePersonalMemory('我的居住地是北京', undefined, { category: 'profile', source: 'auto' });
+  const dupB = await savePersonalMemory('我的居住地是北京，默认查北京天气', undefined, { category: 'profile', source: 'auto' });
+  const localMerged = consolidateLocalFallback([dupA, dupB]);
+  expect(localMerged).toHaveLength(1);
+  expect(localMerged[0]).toMatchObject({
+    op: 'merge',
+    text: '我的居住地是北京，默认查北京天气',
+  });
+
+  await setAiBaseUrl(DEST.baseUrl);
+  await setSetting('ai.model', DEST.model);
+  await setActiveAiKey('synthetic-key');
+  mockAiJson({
+    ops: [
+      { op: 'merge', mergeIds: ['M1', 'M2'], category: 'profile', text: '居住在北京，问天气默认查北京' },
+      { op: 'add', category: 'habit', text: '微信余额 5000 元' },
+    ],
+  });
+
+  const aiRes = await consolidateExistingMemories();
+  expect(aiRes.mode).toBe('ai');
+  expect(aiRes.filteredCount).toBe(1);
+  expect(aiRes.candidates).toHaveLength(1);
+  expect(aiRes.candidates[0]).toMatchObject({
+    op: 'merge',
+    text: '居住在北京，问天气默认查北京',
+  });
+
+  const applied = await applyAutoMemoryOps(candidatesToAutoOps(aiRes.candidates), {
+    mode: 'manual-confirm',
+    recordUndo: true,
+  });
+  expect(applied.merged).toHaveLength(1);
+  expect((await listPersonalMemories()).map(m => m.text)).toEqual(['居住在北京，问天气默认查北京']);
+  expect(getLastAutoMemoryUndo()?.label).toContain('合并 1');
+});
+
