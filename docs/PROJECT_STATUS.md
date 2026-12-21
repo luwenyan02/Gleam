@@ -1,8 +1,8 @@
 # 拾光项目状态与交接
 
-## 自动个人记忆管理、全屏维护页与去重瘦身预览（2026-12-21）
+## v2.1.1 自动个人记忆管理、全屏维护页与去重瘦身（2026-12-21）
 
-基于 `main`（`1920aad`，v2.1.1）在工作分支 `feat/auto-memory-management` 实现自动个人记忆管理、全屏管理页与存储收敛/去重瘦身并推送至 `preview/orbstack` 待预览验收；不修改应用版本号、不合入 `main` 且不改动 GitHub Release。
+基于 `main`（`1920aad`，v2.1.1）在工作分支 `feat/auto-memory-management` 实现自动个人记忆管理、同会话上下文连贯、全屏管理页（`sp-memory`）与存储收敛/去重瘦身；经 `preview/orbstack` 预览（`Preview checks` Run `50820974359`）与用户本机预览校验通过，获用户明确授权通过 PR 完整 CI 合入 `main`；本次不修改应用版本号或 GitHub Release。
 
 - **本地安全红线（`app/src/core/memoryGuard.ts`）**：所有自动提取、AI 整理与去重瘦身产出的候选记忆在落库前必须经本机确定性校验——严格拦截记账明细、单笔消费、金额数字、收入/工资数额、账户余额、信用卡额度与预算金额，以及密码、验证码、密钥、身份证、银行卡号/尾号、手机号、详细住址、病历诊断、提示词注入与明确拒绝句；同时显式放行不含金额与卡号的「常用账户名称及使用习惯」（如「日常买菜常用微信零钱」「差旅报销常用招商信用卡」），送入 AI 的账户名列表严格脱敏且不包含任何余额/额度/备注。
 - **双轨自动提取、按主题收敛与去重瘦身（`app/src/core/lifeFragments.ts`、`app/src/core/repo/personalMemoryRepo.ts`、`app/src/core/repo/memoryExtractor.ts`）**：
@@ -17,7 +17,7 @@
   - 修复离开聊天页（如切去「我的 → 个人记忆」）或刷新后再回同一会话时 `agent-lite` 丢失前序普通聊天上下文的问题：重建会话时从当前草稿仅回填不含私密资料的纯文字普通对话，并为曾读取本机私密资料的会话内续问轮次标记隔离态及撤回边界 `revokedFloor`，严守撤回授权与隐私边界；
   - `PersonalMemory` 保持完全向后兼容，新增白名单可选字段 `category`（画像/偏好/习惯/目标/关系）、`source`（manual/auto）与 `pinned`（置顶），加密 `.skbak` 无损迁移、明文备份继续排除、未知字段（如 `consent`/`authorized`）继续严格拒绝；
   - 新增饮食/饮品/支付账户习惯/宠物及**天气↔居住地**窄域语义主题桥与置顶核心记忆多条召回，允许 `web_search` 检索词合理使用对话或参考记忆中的公开城市名（仍严禁携带账单/日记/私密原文），删除任意已引用记忆立即在 `agent-lite` 与 `memoryTurn` 中失效脱敏；`showToast` 支持高对比度一键「撤销」按钮。
-- **验证与未验边界**：本地通过敏感信息检查、生产构建、全量单元测试（231 个文件 / 3,231 项，含 `memory-auto-management.test.ts` 12 项）、`agent-lite` 离线评测（40/40）、Android `cap sync` + `:app:testDebugUnitTest`，以及 9 项核心 Playwright 浏览器回归（含 `test_memory_auto_management.py`、`test_browser_usability.py`、`test_life_companion.py`、`test_chat_diary.py`、`test_agent_lite.py`、`test_ux_m3.py` 等全视口触控与无溢出验收，并完成 360px 浅色 / 390px 深色 1.25x 全屏页、瘦身预览与聊天抽屉截图目视核验）。Mac OrbStack 页面实测、真实 AI 线上模型语义提炼与瘦身效果及 Android 真机验收待用户预览反馈。
+- **验证与未验边界**：本地通过敏感信息检查、生产构建、全量单元测试（231 个文件 / 3,231 项，含 `memory-auto-management.test.ts` 12 项）、`agent-lite` 离线评测（40/40）、Android `cap sync` + `:app:testDebugUnitTest`，以及 9 项核心 Playwright 浏览器回归（含 `test_memory_auto_management.py`、`test_browser_usability.py`、`test_life_companion.py`、`test_chat_diary.py`、`test_agent_lite.py`、`test_ux_m3.py` 等全视口触控与无溢出验收，并完成 360px 浅色 / 390px 深色 1.25x 截图目视核验）；用户已完成本机网页预览验收，主分支全量回归以对应 PR 及 `main` 完整 `CI` 结果为准。Android 真机打包安装与实机验收待后续发版时执行。
 
 ## v2.1.1 全站文案与中文自然换行发布（2026-12-20）
 
