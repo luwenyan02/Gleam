@@ -1,5 +1,9 @@
 # 拾光项目状态与交接
 
+## v2.2.0 个人记忆管理与连续对话（2026-12-22）
+
+基于 `main` 的 `f867686`（[PR #25](https://github.com/luwenyan02/Gleam/pull/25)），版本升至 `2.2.0`（Android 版本码 `20200`）。功能包括自动记忆、全屏管理、历史聊天整理、去重与同会话上下文恢复。此版本提交只更新版本元数据和发布文档。正式附件与验证范围见 [GitHub Releases](https://github.com/luwenyan02/Gleam/releases)。
+
 ## v2.1.1 自动个人记忆管理、全屏维护页与去重瘦身（2026-12-21）
 
 基于 `main`（`1920aad`，v2.1.1）在工作分支 `feat/auto-memory-management` 实现自动个人记忆管理、同会话上下文连贯、全屏管理页（`sp-memory`）与存储收敛/去重瘦身；经 `preview/orbstack` 预览（`Preview checks` Run `50820974359`）与用户本机预览校验通过，获用户明确授权通过 PR 完整 CI 合入 `main`；本次不修改应用版本号或 GitHub Release。
