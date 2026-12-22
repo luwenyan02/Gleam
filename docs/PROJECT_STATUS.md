@@ -1,5 +1,24 @@
 # 拾光项目状态与交接
 
+## v2.2.0 读取/回传授权与账单卡片真实性修复预览（2026-12-22）
+
+基于 `main`（`0f632de`，v2.2.0）在工作分支 `fix/agent-lite-consent-audit` 落地《拾光 v2.2.0 读取授权、模型回传与账单卡片审计最小修复方案》并推送至 `preview/orbstack` 供预览验收；本次不合入 `main`、不升级应用版本号且不改动 GitHub Release。
+
+- **两阶段核对与「只看本机」硬终止（`app/src/core/agentLite/loop.ts`、`runLiteTask.ts`、`consent.ts`、`app/src/features/life/taskPanel.ts` / `.css`）**：
+  - 按用户确认保留同会话同模型有界读取授权（同来源常规改期不重复弹读授），但首次访问新来源或从有界时间窗静默扩大到全历史（`from="all"` / `filter="all"`）时重新弹出读取确认并明示范围；
+  - 将单步循环升级为两阶段执行：本机只读工具先产出 `LiteReviewPackage`，同一步结果合并弹出一次「结果核对」面板（支持字段级切换、`44×44px` 触控与「所见即所发」原文同步）；点击「只看本机」或关闭面板即直接本机交付并立即终止本轮后续模型与延后的 `web_search` 调用；
+  - 「只看本机」轮次在 `lifeChatSession.ts` 中标记为隔离任务态，严禁进入自动记忆提取或纯文字会话恢复。
+- **最小默认外发与试算上限继承（`app/src/core/agentLite/tools.ts`）**：
+  - `query_ledger` 默认选项恒为纯汇总（即便 `≤ 50` 笔也不附带 `rows`），按商家/账户/备注分组时在预览显式披露分组名；逐笔明细（`≤ 50` 笔）与匹配线索仅在用户主动切换并确认后外发；`ledger_trial` 严格继承对应 `ref` 的批准等级与目标模型，仅获准汇总时拦截 `exclude`/`restore` 且 `inspect`/`reset` 不返回 `remainingRows` 或备注；
+  - `query_habits` 按用户确认默认发送「名称 + 天数 + 首末日期」（预览明示不含逐日日期），仅切换「含逐日日期」后才外发 `dates[]`；`query_plans` 默认不带备注、`query_life(linked)` 默认剥离关联账单逐笔备注、`query_records` 仅发聚合统计；
+  - `web_search` 补齐对短习惯名（`≥ 3` 字）、安排标题与已读本机私密词的防抄写拦截（不拦截用户自己输入的问题词）。
+- **方案 B 跨轮历史隔离（`app/src/core/agentLite/transcript.ts`）**：
+  - 按用户确认实施方案 B：跨轮请求一律剥离旧 `assistant.tool_calls`（含原始参数）、旧 `role: "tool"` 载荷与旧 `[参考个人记忆：…]` 前缀；仅对同模型、已获准、未含敏感明细/未仅本机/未失效且与当前 `allowedSources` 范围兼容的纯汇总助手复述予以保留，其余自动替换为中立占位。
+- **一次性出站校验与 6 态卡片真实性（`app/src/core/deliveryState.ts`、`aiRepo.ts`、`ledgerPlanner.ts`、`ledgerRecheck.ts`、`taskAgent.ts`、`app/src/features/life/ledgerQueryView.ts`、`docs/Gleam-2.0-Design-and-Requirements.md`）**：
+  - 为 `aiRepo.ts` 与 `taskLoop.ts` 补齐仅触发一次的 `beforeSubmit`（承载 `oneUsePermit` 防止改包重放且不干扰协议降级）与 `onSubmitting` 钩子；严格区分「本次结果仅在本机查看 / 已确认，尚未发送 / 已尝试发送，送达情况未知 / 已发送汇总或明细（HTTP 200 后更新）/ 无法确认当时的发送范围」，杜绝缺省误报「明细仅本机可见」；
+  - 账单卡片将「仅作试算，原账单未改动」与真实外发状态分行显示，同轮多次查账时补充多条交付状态汇总；同步修正 `docs/Gleam-2.0-Design-and-Requirements.md` 4.2/4.3 与 5.2 一致。
+- **验证与未验边界**：本地通过敏感信息检查、生产构建、全量单元测试（232 文件 / 3,244+ 项，含新增 `agent-lite-consent-audit.test.ts` 13 项）、`agent-lite` 离线评测（40/40）、3 时区离线 AI 评测（各 244/244）、Android `cap sync` + `:app:testDebugUnitTest`，以及重点 Playwright 浏览器回归（含新增 `test_agent_lite_consent_audit.py` 与 360px 浅色 / 390px 暗色 1.25x 截图目视验收）；远端校验以对应 `Preview checks` CI 结果为准。Mac OrbStack 本机网页预览、真实模型端到端联调与 Android 真机验收待用户预览反馈。
+
 ## v2.2.0 个人记忆管理与连续对话（2026-12-22）
 
 基于 `main` 的 `f867686`（[PR #25](https://github.com/luwenyan02/Gleam/pull/25)），版本升至 `2.2.0`（Android 版本码 `20200`）。功能包括自动记忆、全屏管理、历史聊天整理、去重与同会话上下文恢复。发布准备同步更新版本元数据和文档，并将 Capacitor 工具链的间接依赖 `plist` 固定到 `5.0.1`，修复 [GHSA-rwwr-mcmf-whxp](https://github.com/advisories/GHSA-rwwr-mcmf-whxp)。正式附件与验证范围见 [GitHub Releases](https://github.com/luwenyan02/Gleam/releases)。

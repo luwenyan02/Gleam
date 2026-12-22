@@ -1,3 +1,4 @@
+import type { ReviewChoiceOption } from '../../core/repo/taskAgent';
 import {scopes,type Scope} from '../../core/agentTurn';
 import type {LiteSource} from '../../core/agentLite/loop';
 import {discover} from '../../core/agentCatalog';
@@ -139,24 +140,58 @@ export async function chooseTaskGroup(labels:string[],signal:AbortSignal){
 
 export interface Consent {
   summary?:string;title:string;target:string;content:string;description:string;accept:string;decline:string;
+  choices?:ReviewChoiceOption[];
+  onChoose?:(choiceId:string)=>void;
 }
 const plainCatalog=(value:string)=>value.replace(/^- [*]{2}(.+?)[*]{2}　/gm,'• $1　');
 export function reviewTask(info:Consent,signal:AbortSignal){
-  const content=info.content.trim();
+  const choices=info.choices&&info.choices.length>1?info.choices:undefined;
+  const activeChoice=choices?.[0];
+  const initialSummary=activeChoice?activeChoice.summary:info.summary;
+  const initialContent=activeChoice?activeChoice.content:info.content;
+  const initialAccept=activeChoice?activeChoice.acceptLabel:info.accept;
+  const content=initialContent.trim();
   const structured=content?isStructuredReply(content):false;
-  const preview=info.summary?plainCatalog(info.summary):structured?readableResult(content):undefined;
+  const preview=initialSummary?plainCatalog(initialSummary):structured?readableResult(content):undefined;
   const desc=info.description.trim();
-  const compact=!content&&!preview;
+  const compact=!content&&!preview&&!choices;
+  const choicesHtml=choices
+    ? `<div class="task-review-choices" role="group" aria-label="选择发送范围">${choices
+        .map((c,i)=>`<button type="button" class="chip task-choice-btn${i===0?' active':''}" data-task-choice="${esc(c.id)}" aria-pressed="${i===0}">${esc(c.label)}</button>`)
+        .join('')}</div>`
+    : '';
   const body=compact
     ? `<div class="sheet-scroll task-review task-review-compact"><div class="task-dest">${esc(info.target)}</div>${desc?`<p>${esc(desc)}</p>`:''}</div>`
     : `<div class="sheet-scroll task-review">${desc?`<p>${esc(desc)}</p>`:''}
     <div class="task-dest">${esc(info.target)}</div>
-    ${preview?`<pre>${esc(preview)}</pre>`:''}
-    ${content?`<details ${preview?'':'open'}><summary>${preview?'核对发送原文':'核对本次内容'}</summary><pre dir="ltr">${esc(info.content)}</pre></details>`:''}</div>`;
+    ${choicesHtml}
+    ${preview?`<pre data-task-preview>${esc(preview)}</pre>`:''}
+    ${content?`<details ${preview?'':'open'}><summary>${preview?'核对发送原文':'核对本次内容'}</summary><pre dir="ltr" data-task-raw>${esc(initialContent)}</pre></details>`:''}</div>`;
   return panel<'yes'|'no'>(info.title,signal,`${body}
     <div class="task-buttons"><button class="btn ghost" data-task-no>${esc(info.decline)}</button>
-    <button class="btn primary" data-task-yes>${esc(info.accept)}</button></div>`,(el,done)=>{
-      el.querySelector<HTMLButtonElement>('[data-task-yes]')!.onclick=()=>done('yes');
+    <button class="btn primary" data-task-yes>${esc(initialAccept)}</button></div>`,(el,done)=>{
+      const yesBtn=el.querySelector<HTMLButtonElement>('[data-task-yes]')!;
+      const previewEl=el.querySelector<HTMLElement>('[data-task-preview]');
+      const rawEl=el.querySelector<HTMLElement>('[data-task-raw]');
+      if(choices){
+        const choiceBtns=[...el.querySelectorAll<HTMLButtonElement>('[data-task-choice]')];
+        choiceBtns.forEach(btn=>{
+          btn.onclick=()=>{
+            const opt=choices.find(c=>c.id===btn.dataset.taskChoice);
+            if(!opt)return;
+            info.onChoose?.(opt.id);
+            choiceBtns.forEach(b=>{
+              const on=b===btn;
+              b.classList.toggle('active',on);
+              b.setAttribute('aria-pressed',String(on));
+            });
+            if(previewEl)previewEl.textContent=plainCatalog(opt.summary);
+            if(rawEl)rawEl.textContent=opt.content;
+            yesBtn.textContent=opt.acceptLabel;
+          };
+        });
+      }
+      yesBtn.onclick=()=>done('yes');
       el.querySelector<HTMLButtonElement>('[data-task-no]')!.onclick=()=>done('no');
     });
 }

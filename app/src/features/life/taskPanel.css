@@ -26,14 +26,18 @@
 .task-more-body .task-option:last-child{border-bottom:0}
 .task-subhead{font-size:12px;font-weight:600;color:var(--muted);margin:10px 0 6px}
 .task-review{font-size:15px;line-height:1.65;padding-bottom:8px}
+.task-review>p{margin:0 0 8px;font-size:14px;line-height:1.5;color:var(--muted)}
 .task-review-compact{padding-bottom:6px}
 .task-review-compact .task-dest{margin:4px 0 10px}
 .task-review-compact p{margin:0;font-size:14px;line-height:1.5;color:var(--muted)}
+.task-review-choices{display:flex;flex-wrap:wrap;gap:8px;margin:10px 0 8px}
+.task-choice-btn{flex:1 1 130px;min-height:44px;padding:8px 10px;font-size:14px;font-weight:500;background:var(--bg);color:var(--fg);border:1px solid var(--border);border-radius:var(--r-s);transition:background-color .15s,border-color .15s,color .15s}
+.task-choice-btn.active{background:var(--accent-soft);color:var(--primary);border-color:var(--primary);font-weight:600}
 .task-review label{display:block;font-weight:600;margin-top:16px}
 .task-review input{display:block;border:1px solid var(--border);width:100%;padding:12px;background:var(--bg);color:var(--fg);border-radius:var(--r-s);font-size:16px;margin:6px 0}
 .task-review pre,.task-receipt pre{font:inherit;font-size:14px;white-space:pre-wrap;overflow-wrap:anywhere;background:var(--bg);color:var(--fg);border-radius:var(--r-s);padding:12px;margin:0;line-height:1.55;unicode-bidi:plaintext}
 .task-review pre{max-height:34dvh;overflow:auto}
-.task-dest{background:var(--accent-soft);border-radius:var(--r-s);padding:10px 12px;margin:12px 0 4px;font-size:14px;white-space:pre-wrap}
+.task-dest{background:var(--accent-soft);border-radius:var(--r-s);padding:10px 12px;margin:10px 0 8px;font-size:14px;white-space:pre-wrap}
 .task-buttons{display:flex;gap:10px;margin:10px 0 0}
 .task-buttons .btn{flex:1;min-height:46px;padding:10px 6px}
 .task-review summary,.task-receipt summary{font-weight:600;min-height:44px;line-height:1.5;padding:11px 0;cursor:pointer}

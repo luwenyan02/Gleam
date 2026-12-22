@@ -153,7 +153,7 @@ def run(browser,width,theme):
         sheet.locator('[data-query-approve]').click()
         expect(done(3)).to_contain_text('疑似餐费')
         assert len(calls)==4
-        expect(p.locator('[data-query-results]').last).to_contain_text('本轮已授权逐笔分析')
+        expect(p.locator('[data-query-results]').last).to_contain_text('已发送 143 笔明细')
         p.locator('#life-chat-input').fill('未发送草稿 PRIVATE')
         p.locator('[data-audit-previous]').last.click()
         expect(sheet.locator('[data-query-mode="audit"]')).to_have_attribute('aria-pressed','true')

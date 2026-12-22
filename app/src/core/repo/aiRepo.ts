@@ -106,6 +106,10 @@ export interface AiChatRequest {
   jsonDecision?: boolean;
   /** 凭据加载后、实际出站前再次复核。 */
   beforeSend?:()=>Promise<void>;
+  /** 真正提交网络请求前的一次性出站许可核验。 */
+  beforeSubmit?:()=>void|Promise<void>;
+  /** 即将调用网络层发送请求时回调，用于精确记录外发阶段。 */
+  onSubmitting?:()=>void;
 }
 
 export class ToolSupportError extends AgentError {
@@ -177,6 +181,9 @@ async function nativeRequest(destination:Destination, input:ToolRequest, probe=f
   await input.check?.();
   if (input.signal.aborted) throw cancelledError();
   if (!probe&&endpoint!==nativeToolEndpoint(baseUrl,model))throw new AgentError('stale','模型能力已变化，请重新确认');
+  await input.beforeSubmit?.();
+  if (input.signal.aborted) throw cancelledError();
+  input.onSubmitting?.();
   const res=await fetchAiStream(endpoint,{
     method:'POST', signal:input.signal, redirect:'error',
     headers:{'Content-Type':'application/json', Accept:'application/json', Authorization:'Bearer '+apiKey},
@@ -281,7 +288,7 @@ export async function requestAiChat(request: AiChatRequest): Promise<string> {
 }
 
 async function requestConfiguredChat({ baseUrl, model, apiKey }: { baseUrl: string; model: string; apiKey: string }, {
-  messages, signal, requireImageModel = false, privateContent = false, connectionTest = false, requireComplete = false, jsonDecision = false, expectedDestination, onDelta, onSearch, searchRequired, beforeSend,
+  messages, signal, requireImageModel = false, privateContent = false, connectionTest = false, requireComplete = false, jsonDecision = false, expectedDestination, onDelta, onSearch, searchRequired, beforeSend, beforeSubmit, onSubmitting,
 }: AiChatRequest & { connectionTest?: boolean }): Promise<string> {
   if (expectedDestination && (baseUrl.trim() !== expectedDestination.baseUrl || model.trim() !== expectedDestination.model)) {
     throw new Error('AI 配置已变化，请重新确认发送目的地');
@@ -296,7 +303,12 @@ async function requestConfiguredChat({ baseUrl, model, apiKey }: { baseUrl: stri
   const forceSearch = !!(onSearch && qwen4Chat && searchRequired && !requireImageModel);
   if (onSearch) {
     messages = searchInstructions(messages, !!endpoint, forceSearch);
-    if (endpoint && !forceSearch) return requestWebSearchChat({ endpoint, model, apiKey, messages, signal, onDelta, onSearch });
+    if (endpoint && !forceSearch) {
+      if (beforeSubmit) await beforeSubmit();
+      if (signal?.aborted) throw cancelledError();
+      onSubmitting?.();
+      return requestWebSearchChat({ endpoint, model, apiKey, messages, signal, onDelta, onSearch });
+    }
     onSearch({ status: forceSearch ? 'searching' : 'unsupported', sources: [] });
   }
   let searchCount: number | undefined;
@@ -316,6 +328,9 @@ async function requestConfiguredChat({ baseUrl, model, apiKey }: { baseUrl: stri
   const timeout = qwen4Chat && (forceSearch || (onDelta && privateContent)) ? 120_000 : REQUEST_TIMEOUT;
   const timer = globalThis.setTimeout(() => ctrl.abort(), timeout);
   try {
+    if (beforeSubmit) await beforeSubmit();
+    if (signal?.aborted) throw cancelledError();
+    onSubmitting?.();
     const res = await (onDelta ? fetchAiStream : fetch)(targetEndpoint, {
       method: 'POST',
       // 统一禁止重定向，避免将 API Key 或私密内容经 3xx 转发到非预期主机。

@@ -31,9 +31,22 @@ import {objectIndex,bindObject,type ObjectList} from './agentObjects';
 import {contextTools, type PriorTurn} from './agentContext';
 import {rememberExcerpts,quotedExcerpts} from './agentHistoryCards';
 
+import type { DeliveryRecord } from '../deliveryState';
+
+export interface ReviewChoiceOption {
+  id: string;
+  label: string;
+  acceptLabel: string;
+  summary: string;
+  content: string;
+}
+
 export interface ReviewRequest {
   kind?:'catalog'|'read'|'task'|'service'|'result'|'summary'|'skill'|'search'|'history'|'repair';
   summary?:string; title:string; target:string; content:string; description:string; accept:string; decline:string;
+  /** 可选的外发字段级别切换（默认取首项最小字段，仅在用户主动切换时升级）。 */
+  choices?: ReviewChoiceOption[];
+  onChoose?: (choiceId: string) => void;
 }
 interface Origin {place:string;lat?:number;lng?:number}
 export interface AgentOptions {
@@ -50,6 +63,10 @@ export interface TaskAnswer {
   reply:string; steps:string[]; sources:{label:string;text:string}[]; records:TaskData[];
   /** 本轮虽未新增工具读取，但会话已携带本机私密资料，需按隔离轮次处理且撤回/刷新后不可回填。 */
   usedSessionLocalData?:boolean;
+  /** 本轮有本机结果被用户选择「只看本机」，禁止进入自动记忆与纯文字重开历史。 */
+  localOnly?:boolean;
+  /** 本轮各本机资料查询的实际外发交付状态（按查询顺序保留全部记录）。 */
+  deliveryRecords?:DeliveryRecord[];
   state?:TaskState;
   usedOrigin?:boolean;
   summaryMemoryUsed?:boolean;
@@ -251,12 +268,22 @@ export async function runPersonalTask(opts:AgentOptions):Promise<TaskAnswer> {
       if(projection()!==version)throw new AgentError('stale','资料投影已变化，请重新核对。');
     };
     const content=JSON.stringify(record.payload);
-    if(content.length>28000){result.showResults=true;return {stop:'本机结果较多，先展示核对结果。请缩小范围后再分析。'};}
+    if(content.length>28000){
+      if(record.ledger)record.ledger.delivery={label:record.label,level:'local',phase:'local-only'};
+      result.localOnly=true;
+      result.showResults=true;
+      return {stop:'本机结果较多，先展示核对结果。请缩小范围后再分析。'};
+    }
     if(!await confirm({kind:'result',title:record.label+' · 交给模型分析？',target,content,description:record.local.slice(0,280)+'\n本次只向模型发送下方结果。'+(content.includes('"numberRef"')?'数字代号不含原值。若用于查询，请在服务弹窗中核对具体数字。':'')+
       (content.includes('"quantities"')?'数量原值仅在本机用于核算。':'')+
       (content.includes('"codeRef"')?'编号代号不含原值，调用服务前请核对实际参数。':''),accept:'同意并继续',decline:'只看本机'},s)){
+      if(record.ledger)record.ledger.delivery={label:record.label,level:'local',phase:'local-only'};
+      result.localOnly=true;
       result.showResults=true;
       return {stop:'已保留本机结果，没有发送这组数据。'};
+    }
+    if(record.ledger){
+      record.ledger.delivery={label:record.label,level:'summary',phase:'confirmed',destination:target};
     }
     const payload=record.payload;
     const empty=Array.isArray(payload)
@@ -809,8 +836,22 @@ export async function runPersonalTask(opts:AgentOptions):Promise<TaskAnswer> {
       approved.length&&plan.objectives>1?'多目标用 {"answer":"结论","evidence":[["E1"],["E2"]]}，按目标顺序列依据，可共享回执。':'',
     ].filter(Boolean).join('\n');
     // 尚在确定来源时逐步决策，得到业务工具定义后才向兼容通道提供组合语法。
+    const pendingLedgerDeliveries=result.records
+      .map(r=>r.ledger)
+      .filter((l):l is NonNullable<typeof l>=>!!l?.delivery&&l.delivery.phase==='confirmed');
     const output=await request({...input,batchable:unlocked.size||recordsOpen?input.batchable:[],
+      onSubmitting:()=>{
+        for(const l of pendingLedgerDeliveries){
+          if(l.delivery?.phase==='confirmed') l.delivery.phase='attempted';
+        }
+      },
       messages:[{role:'system',content:prompt},...input.messages.slice(1)]});
+    for(const l of pendingLedgerDeliveries){
+      if(l.delivery&&(l.delivery.phase==='confirmed'||l.delivery.phase==='attempted')){
+        l.delivery.phase='delivered';
+        l.sentMode='summary';
+      }
+    }
     modelAnswered=typeof output.content==='string'&&!(Array.isArray(output.tool_calls)&&output.tool_calls.length);
     return output;
   };

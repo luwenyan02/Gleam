@@ -9,8 +9,12 @@ export interface ToolRequest {
   batchable?:string[];
   parallel?:boolean;
   signal: AbortSignal;
-  /** 凭据加载等异步操作后，发送前复核本轮授权。 */
+  /** 凭据加载等异步操作后，发送前复核本轮授权（可重复安全调用）。 */
   check?: () => Promise<void>;
+  /** 真正进入网络发射前的一次性出站校验（如 oneUsePermit），只执行一次。 */
+  beforeSubmit?: () => void | Promise<void>;
+  /** 即将提交网络请求时通知调用方，用于区分「尚未发送」与「已尝试发送」。 */
+  onSubmitting?: () => void;
 }
 
 export type TaskArgs = Record<string,unknown>;

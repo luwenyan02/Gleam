@@ -1,4 +1,5 @@
-import {assertModelSend} from '../outbound';
+import {assertModelSend,oneUsePermit} from '../outbound';
+import { formatModelDestination } from '../aiModels';
 import { QueryPlanError, continuesRecords, inspection, refersToResult, type AnalysisMode, clarification, parseQueries, planningPrompt, ledgerTool, type LedgerPlan, type LedgerRequest } from '../ledgerPlan';
 import { auditPrompt, detailPrompt, evidencePreview, parseDecisions, type EvidencePreview, type QueryAudit } from '../ledgerEvidence';
 import { formatFenCny } from '../money';
@@ -10,6 +11,7 @@ import { recheck, trialFor } from './ledgerRecheck';
 import { executeQueries, type QueryResult } from './ledgerExecutor';
 import { assertLifeLedgerReviewFresh,lifeLedgerPeriods,type LifeLedgerReview } from './lifeLedgerContextRepo';
 import { dayKey } from './entryRepo';
+import type { DeliveryRecord } from '../deliveryState';
 import { getActiveAiConfig } from './aiProviderRepo';
 export interface QueryReview {
   request:LedgerRequest;
@@ -21,6 +23,8 @@ export interface QueryReview {
   reused:boolean;
   audit?:QueryAudit[];
   sentMode?:AnalysisMode;
+  /** 精确记录本份账单的实际外发阶段（不猜测、不在发请求前提前宣称已送达）。 */
+  delivery?:DeliveryRecord;
 }
 export interface QueryGrant {readonly kind:'query_ledger'}
 const pending=new WeakMap<QueryReview,string>();
@@ -121,7 +125,17 @@ export function approveQuery(review:QueryReview,send:boolean,mode:AnalysisMode='
   if(!['summary','audit','detail'].includes(mode)) throw new Error(stale);
   if(send && mode!=='summary' && !review.results.some(r=>r.totalRows)) throw new Error('本次没有可分析的账单明细');
   const payload=send===true && review.results.some(hasQueryData) ? evidencePreview(review,mode) : undefined;
-  grants.set(grant,{review:structuredClone(review),mode,payload});
+  const cloned=structuredClone(review);
+  cloned.delivery=payload
+    ? {
+        label:'本机查询',
+        level:mode,
+        phase:'confirmed',
+        ...(mode==='detail'?{detailCount:payload.size}:{}),
+        destination:formatModelDestination(cloned.destination),
+      }
+    : {label:'本机查询',level:'local',phase:'local-only'};
+  grants.set(grant,{review:cloned,mode,payload});
   return grant;
 }
 
@@ -213,13 +227,35 @@ function auditSummary(review:QueryReview,audits:QueryAudit[]){
   }).join('\n\n');
 }
 
-async function auditCandidates(review:QueryReview,payload:EvidencePreview,verify:Guard,signal?:AbortSignal,onStep?:(step:string)=>void){
+async function auditCandidates(
+  review:QueryReview,
+  payload:EvidencePreview,
+  verify:Guard,
+  signal?:AbortSignal,
+  onStep?:(step:string)=>void,
+  onSubmitting?:()=>void,
+  onDelivered?:()=>void,
+){
   const decisions=review.results.map(r=>new Array<QueryAudit['rows'][number]>(r.rows.length));
   for(const [i,batch] of payload.batches.entries()){
     if(i) await verify();
     onStep?.('复核匹配线索（'+(i+1)+'/'+payload.batches.length+'）');
-    const raw=await requestAiChat({signal,beforeSend:verify,requireComplete:true,expectedDestination:review.destination,privateContent:true,
-      messages:[{role:'system',content:auditPrompt},{role:'user',content:payload.bodies[i]}]});
+    const body=payload.bodies[i];
+    const consume=oneUsePermit(()=>[review.destination.baseUrl,review.destination.model,'audit',i,body]);
+    const raw=await requestAiChat({
+      signal,
+      beforeSend:verify,
+      beforeSubmit:()=>{
+        signal?.throwIfAborted();
+        if(!consume()) throw new Error(stale);
+      },
+      onSubmitting,
+      requireComplete:true,
+      expectedDestination:review.destination,
+      privateContent:true,
+      messages:[{role:'system',content:auditPrompt},{role:'user',content:body}],
+    });
+    onDelivered?.();
     const byKey=parseDecisions(raw,batch.map(g=>g.key));
     for(const group of batch){
       const decision=byKey.get(group.key)!;
@@ -259,17 +295,46 @@ export async function finishQuery(grant:QueryGrant,question:string,target:Destin
   const local=review.results.map((r,i)=>(review.results.length>1?'第 '+(i+1)+' 组 · ':'')+localSummary(review.plans[i],r)).join('\n\n');
   let reply=local || (review.request.source==='records'?recordClarification:clarification);
   if(payload){
-    review.sentMode=mode;
+    if(!review.delivery) {
+      review.delivery={
+        label:'本机查询',
+        level:mode,
+        phase:'confirmed',
+        ...(mode==='detail'?{detailCount:payload.size}:{}),
+        destination:formatModelDestination(destination),
+      };
+    }
+    const markAttempted=()=>{
+      if(review.delivery && review.delivery.phase==='confirmed') review.delivery.phase='attempted';
+    };
+    const markDelivered=()=>{
+      if(review.delivery) review.delivery.phase='delivered';
+      review.sentMode=mode;
+    };
     try{
       if(mode==='audit'){
-        const audit=await auditCandidates(review,payload,verify,signal,onStep);
+        const audit=await auditCandidates(review,payload,verify,signal,onStep,markAttempted,markDelivered);
         reply=auditSummary(review,audit);
         review.audit=audit;
       }else{
         const prompt=(mode==='detail'?detailPrompt:instructions)
           +(review.plans.some(p=>p.records)?'\n'+recordInstructions:'');
-        const result=await requestAiChat({signal,beforeSend:verify,requireComplete:true,expectedDestination:destination,privateContent:true,
-          messages:[{role:'system',content:prompt},{role:'user',content:payload.bodies[0]}]});
+        const body=payload.bodies[0];
+        const consume=oneUsePermit(()=>[destination.baseUrl,destination.model,mode,body]);
+        const result=await requestAiChat({
+          signal,
+          beforeSend:verify,
+          beforeSubmit:()=>{
+            signal?.throwIfAborted();
+            if(!consume()) throw new Error(stale);
+          },
+          onSubmitting:markAttempted,
+          requireComplete:true,
+          expectedDestination:destination,
+          privateContent:true,
+          messages:[{role:'system',content:prompt},{role:'user',content:body}],
+        });
+        markDelivered();
         if(!result.trim() || result.length>12000) throw new Error('分析结果无效');
         reply=result.trim();
       }

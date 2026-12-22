@@ -1,19 +1,28 @@
 import type { ActionProposal } from '../actionProposal';
 import { nativeToolEndpoint, restoreToolMode } from '../aiChatOptions';
 import { formatModelDestination } from '../aiModels';
+import type { DeliveryLevel, DeliveryRecord } from '../deliveryState';
 import { isObject } from '../mcpSchema';
-import { assertModelSend } from '../outbound';
+import { assertModelSend, oneUsePermit } from '../outbound';
 import { requestToolTurn } from '../repo/aiRepo';
+import type { QueryReview } from '../repo/ledgerPlanner';
 import { recheck, trialReply } from '../repo/ledgerRecheck';
 import { guard, type Destination } from '../repo/readPlanner';
 import { getSetting } from '../repo/settingsRepo';
 import { listPersonalMemories } from '../repo/personalMemoryRepo';
-import type { AgentOptions, TaskAnswer } from '../repo/taskAgent';
+import type { AgentOptions, ReviewChoiceOption, TaskAnswer } from '../repo/taskAgent';
 import type { TaskData } from '../repo/taskData';
 import { AgentError, type ToolRequest } from '../taskLoop';
 import type { ChatWebSearch } from '../types';
 import { createSessionConsent, destinationKey, type SessionConsent } from './consent';
-import { runLiteLoop, type LiteObservation, type LiteSource } from './loop';
+import {
+  runLiteLoop,
+  type LiteObservation,
+  type LitePendingReview,
+  type LiteReadDetail,
+  type LiteReviewOption,
+  type LiteSource,
+} from './loop';
 import { applyMoneyCheck } from './money';
 import {
   canUseLiteWebSearch,
@@ -37,7 +46,7 @@ function buildSystemPrompt(today: string, allowedSources?: readonly LiteSource[]
     webSearchLine,
     '账本口径：人民币以分核算（1 元 = 100 分）；转账与借贷不算日常收支；query_ledger 返回的 summary.expenseFen 与分组 groups[].expenseFen 均已扣除关联退款与已冲抵报销，本身就是净支出，切勿再减去 refundFen；若含 grossExpenseFen 则为扣减前原支出合计；涉及试算调整后必须以最新 totalFen 为准。',
     '金额严谨性：回复中只直接引用工具返回的金额字段（如 expenseFen、incomeFen、grossExpenseFen、refundFen、reimbursedOffsetFen、amountFen、netFen、totalFen、linkedTotals 中的 *Fen 字段及 statistics 返回的极值/均值）、联网检索返回的公开价格或用户原话中的数字；不要自行心算并输出工具未提供的差额、超支/结余额、部分项小计、近似取整金额或衍生均值（对比两项或对照预算时，直接并列各自金额说明高低或是否超出即可；如需极值或均值，请通过 query_ledger 的 statistics 参数获取）。',
-    '查账先调用 query_ledger 取得 ref 与行号，需要假设排除/恢复/重置时对已有 ref 调用 ledger_trial；查询用户已保存的日程、待办或「我的安排」时，调用 query_plans（可按 filter=all/today/upcoming/undated/overdue、日期范围 from/to 或关键词 terms 筛选）；起草安排或心愿请调用 draft_action。',
+    '查账先调用 query_ledger（默认仅发送汇总，不含逐笔明细；仅在用户明确核对具体流水或逐笔试算时设 analysis="detail" 并由用户在核对面板切换后发送），已获准逐笔明细的 ref 可调用 ledger_trial 排除/恢复/重置；查询用户已保存的日程、待办或「我的安排」时，调用 query_plans（可按 filter=all/today/upcoming/undated/overdue、日期范围 from/to 或关键词 terms 筛选）；起草安排或心愿请调用 draft_action。',
     '查询心愿或日记是否有关联账单及明细时，调用 query_life 并设 mode="linked"、from="all"（除非用户限定账单日期）、sources 同时包含 "wish"/"diary" 与 "ledger"，不要只按心愿标题去 query_ledger 搜关键词；未查 ledger 时不得断言没有关联账单。',
     scopeLine,
     '缺少关键条件时可直接向用户提问；如果工具提示用户拒绝或未授权某项资料，请基于其余已获准内容或如实说明，不得编造数据。',
@@ -143,6 +152,17 @@ export interface LiteTaskOptions extends Pick<
   requestFn?: (destination: Destination, input: ToolRequest) => Promise<unknown>;
 }
 
+interface ApprovedGrant {
+  payloadJson: string;
+  verify: (signal?: AbortSignal) => Promise<void>;
+  hasSensitiveDetail: boolean;
+  sourceKeys: LiteSource[];
+  periods: Array<{ source: LiteSource; from: string; to: string }>;
+  deliveries: DeliveryRecord[];
+  ledger?: QueryReview;
+  level: DeliveryLevel;
+}
+
 function summarizeObservation(tool: string, value: unknown): string {
   if (!isObject(value)) return JSON.stringify({ compressed: true, tool });
   if (tool === 'query_ledger' && Array.isArray(value.groups)) {
@@ -184,6 +204,32 @@ function summarizeObservation(tool: string, value: unknown): string {
   return JSON.stringify({ compressed: true, tool, note: '历史详细内容已压缩，如需查看明细可重新查询' });
 }
 
+function pickOptionForMode(options: LiteReviewOption[], mode: 'summary' | 'audit' | 'detail'): LiteReviewOption {
+  const exact = options.find((o) => o.id === mode);
+  if (exact) return exact;
+  if (mode === 'detail') {
+    const audit = options.find((o) => o.id === 'audit');
+    if (audit) return audit;
+  }
+  return options[0];
+}
+
+function buildMultiItemContent(pending: LitePendingReview[], mode: 'summary' | 'audit' | 'detail'): string {
+  const payloadObj: Record<string, unknown> = {};
+  pending.forEach((item, idx) => {
+    const chosen = pickOptionForMode(item.pkg.options, mode);
+    const key = `${idx + 1}. ${item.pkg.label}`;
+    payloadObj[key] = chosen.payload;
+  });
+  return JSON.stringify(payloadObj, null, 2);
+}
+
+function buildMultiItemSummary(pending: LitePendingReview[], mode: 'summary' | 'audit' | 'detail'): string {
+  return pending
+    .map((item, idx) => `${idx + 1}. ${pickOptionForMode(item.pkg.options, mode).fieldSummary}`)
+    .join('\n');
+}
+
 export async function runLiteTask(opts: LiteTaskOptions): Promise<TaskAnswer> {
   assertModelSend(opts.question);
   await restoreToolMode(opts.destination);
@@ -219,8 +265,12 @@ export async function runLiteTask(opts: LiteTaskOptions): Promise<TaskAnswer> {
 
   const steps: string[] = [];
   let proposal: ActionProposal | undefined;
-  let currentObsMeta: { sourceKeys: LiteSource[]; verify?: (s?: AbortSignal) => Promise<void> } | undefined;
-  const completedDataMeta: Array<{ sourceKeys: LiteSource[]; verify?: (s?: AbortSignal) => Promise<void> }> = [];
+  const deliveryRecords: DeliveryRecord[] = [];
+  const approvedGrants = new Map<string, ApprovedGrant>();
+  const pendingLocalOnlyItems: LitePendingReview[] = [];
+  const turnSources = new Set<LiteSource>();
+  const turnPeriods: Array<{ source: LiteSource; from: string; to: string }> = [];
+  let turnHasSensitiveDetail = false;
 
   const ctx = createToolsContext({
     today: opts.today,
@@ -235,33 +285,21 @@ export async function runLiteTask(opts: LiteTaskOptions): Promise<TaskAnswer> {
     turnCursor,
     ledgerRefs: session.ledgerRefs,
     nextRef: () => `L${++session.refSeq}`,
-    onObservation: (info) => {
-      const src = info.sourceKey as LiteSource;
-      if (!currentObsMeta) currentObsMeta = { sourceKeys: [src], verify: info.verify };
-      else {
-        currentObsMeta.sourceKeys.push(src);
-        currentObsMeta.verify = info.verify;
-      }
-    },
     onProposal: (p) => {
       proposal = p;
     },
+    onDelivery: (delivery) => {
+      deliveryRecords.push(delivery);
+    },
   });
 
-  const dataToolNames = new Set(['query_ledger', 'query_life', 'query_plans', 'query_habits', 'query_records']);
   const tools = createLiteTools(ctx).map((tool) => ({
     ...tool,
     async run(args: Record<string, unknown>, sig: AbortSignal) {
       const name = tool.schema.function.name;
       opts.onStep?.(TOOL_STEPS[name] ?? name);
       if (name !== 'web_search') steps.push(TOOL_STEPS[name] ?? name);
-      currentObsMeta = undefined;
-      const out = await tool.run(args, sig);
-      if (dataToolNames.has(name)) {
-        completedDataMeta.push(currentObsMeta ?? { sourceKeys: [] });
-      }
-      currentObsMeta = undefined;
-      return out;
+      return await tool.run(args, sig);
     },
   }));
 
@@ -304,20 +342,74 @@ export async function runLiteTask(opts: LiteTaskOptions): Promise<TaskAnswer> {
     };
     ctx.check = () => beforeModelRequest(linkedController.signal);
 
+    const requestScope = { allowedSources: opts.allowedSources };
+
     const request = async (loopMessages: unknown[], loopTools: unknown[], sig: AbortSignal) => {
-      // loopMessages[0] 为占位系统提示词，由 transcript.buildRequestMessages 组装完整跨轮历史
+      // loopMessages[0] 为占位系统提示词，由 transcript.buildRequestMessages 组装跨轮过滤后的上下文
       const currentTurnSlice = loopMessages.slice(1) as Array<Record<string, unknown>>;
-      const built = session.transcript.buildRequestMessages(systemPrompt, currentTurnSlice, opts.destination, 60_000);
+
+      // 出站前核验本轮全部已获准工具载荷：确保原件未变更且消息体与核对快照完全一致
+      for (const msg of currentTurnSlice) {
+        if (msg.role !== 'tool' || typeof msg.tool_call_id !== 'string') continue;
+        const grant = approvedGrants.get(msg.tool_call_id);
+        if (!grant) continue;
+        if (typeof msg.content !== 'string' || msg.content !== grant.payloadJson) {
+          throw new AgentError('stale', '待发送内容与核对结果不一致，请重新查询');
+        }
+        try {
+          await grant.verify(sig);
+        } catch (err) {
+          sig.throwIfAborted();
+          for (const src of grant.sourceKeys) session.consent.revoke(src);
+          throw new AgentError('stale', err instanceof Error && err.message ? err.message : '本机原记录已变更，请重新查询');
+        }
+      }
+
+      const built = session.transcript.buildRequestMessages(
+        systemPrompt,
+        currentTurnSlice,
+        opts.destination,
+        60_000,
+        requestScope,
+      );
       opts.onStep?.(loopTools.length ? '思考下一步' : '整理回复');
       sig.throwIfAborted();
+
+      const pendingDeliveries = deliveryRecords.filter((d) => d.phase === 'confirmed');
+      const consumePermit = oneUsePermit(() => [destinationKey(opts.destination), built]);
+
       const out = await requestFn(opts.destination, {
         messages: built,
         tools: loopTools,
         parallel: false,
         signal: sig,
         check: () => beforeModelRequest(sig),
+        beforeSubmit: () => {
+          sig.throwIfAborted();
+          if (!consumePermit()) {
+            throw new AgentError('stale', '待发送内容或目的地已变化，请重新核对');
+          }
+        },
+        onSubmitting: () => {
+          for (const d of pendingDeliveries) {
+            if (d.phase === 'confirmed') d.phase = 'attempted';
+          }
+        },
       });
       if (!isObject(out)) throw new AgentError('format', '模型回复格式无效');
+
+      // 仅在 HTTP 200 正常返回后升级为已送达，并同步更新关联账单卡片的真实 sentMode
+      for (const d of pendingDeliveries) {
+        if (d.phase === 'confirmed' || d.phase === 'attempted') d.phase = 'delivered';
+      }
+      for (const grant of approvedGrants.values()) {
+        if (grant.ledger && grant.deliveries.some((d) => d.phase === 'delivered')) {
+          if (grant.level === 'summary' || grant.level === 'audit' || grant.level === 'detail') {
+            grant.ledger.sentMode = grant.level;
+          }
+        }
+      }
+
       return {
         content: typeof out.content === 'string' ? out.content : undefined,
         tool_calls: Array.isArray(out.tool_calls) ? out.tool_calls : undefined,
@@ -326,16 +418,25 @@ export async function runLiteTask(opts: LiteTaskOptions): Promise<TaskAnswer> {
 
     const allowedSet = opts.allowedSources?.length ? new Set<LiteSource>(opts.allowedSources) : undefined;
     const formattedTarget = formatModelDestination(opts.destination);
-    const authorize = async (source: LiteSource, sig: AbortSignal): Promise<boolean> => {
+    const authorize = async (source: LiteSource, sig: AbortSignal, detail?: LiteReadDetail): Promise<boolean> => {
       if (allowedSet && !allowedSet.has(source)) return false;
-      if (session.consent.isGranted(source, opts.destination)) return true;
+      const scope = detail?.scope ?? 'bounded';
+      if (session.consent.isGranted(source, opts.destination, scope)) return true;
+      const description =
+        scope === 'all'
+          ? detail?.description
+            ? `${detail.description}。将读取全部历史，读取后可只看本机。`
+            : '将读取全部历史，读取后可只看本机。'
+          : detail?.description
+            ? `${detail.description}。仅当前对话有效，读取后可只看本机。`
+            : '仅当前对话有效，读取后可只看本机。';
       const ans = await opts.confirm(
         {
           kind: 'read',
           title: `允许读取${SOURCE_NAMES[source]}？`,
           target: formattedTarget,
           content: '',
-          description: '仅当前对话有效，可随时撤回。',
+          description,
           accept: '允许读取',
           decline: '暂不允许',
         },
@@ -344,10 +445,163 @@ export async function runLiteTask(opts: LiteTaskOptions): Promise<TaskAnswer> {
       sig.throwIfAborted();
       if (!ans) throw new DOMException('已取消任务', 'AbortError');
       if (ans === 'yes') {
-        session.consent.grant(source, opts.destination);
+        session.consent.grant(source, opts.destination, scope);
         return true;
       }
       return false;
+    };
+
+    const reviewStep = async (
+      pending: LitePendingReview[],
+      sig: AbortSignal,
+    ): Promise<{ action: 'send'; approved: Map<string, unknown> } | { action: 'local_only' }> => {
+      sig.throwIfAborted();
+      let ans: 'yes' | 'no' | false;
+      const chosenByCall = new Map<string, LiteReviewOption>();
+
+      if (pending.length === 1) {
+        const item = pending[0];
+        const options = item.pkg.options;
+        let selected = options[0];
+        const choices: ReviewChoiceOption[] | undefined =
+          options.length > 1
+            ? options.map((opt) => ({
+                id: opt.id,
+                label: opt.label,
+                acceptLabel: opt.acceptLabel,
+                summary: opt.fieldSummary,
+                content: JSON.stringify(opt.payload, null, 2),
+              }))
+            : undefined;
+        ans = await opts.confirm(
+          {
+            kind: 'result',
+            title: `核对发给模型的${item.pkg.label}`,
+            target: formattedTarget,
+            summary: selected.fieldSummary,
+            content: JSON.stringify(selected.payload, null, 2),
+            description: '确认后发给当前模型；点「只看本机」不外发。',
+            accept: selected.acceptLabel,
+            decline: '只看本机',
+            ...(choices
+              ? {
+                  choices,
+                  onChoose: (choiceId: string) => {
+                    const matched = options.find((o) => o.id === choiceId);
+                    if (matched) selected = matched;
+                  },
+                }
+              : {}),
+          },
+          sig,
+        );
+        chosenByCall.set(item.callId, selected);
+      } else {
+        let selectedMode: 'summary' | 'audit' | 'detail' = 'summary';
+        const hasDetail = pending.some((it) => it.pkg.options.some((o) => o.id === 'detail'));
+        const hasAudit = pending.some((it) => it.pkg.options.some((o) => o.id === 'audit'));
+        const choices: ReviewChoiceOption[] = [];
+        if (hasDetail || hasAudit) {
+          choices.push({
+            id: 'summary',
+            label: '仅发送汇总',
+            acceptLabel: '发送汇总',
+            summary: buildMultiItemSummary(pending, 'summary'),
+            content: buildMultiItemContent(pending, 'summary'),
+          });
+          if (hasAudit && !hasDetail) {
+            choices.push({
+              id: 'audit',
+              label: '含匹配线索',
+              acceptLabel: '发送匹配线索',
+              summary: buildMultiItemSummary(pending, 'audit'),
+              content: buildMultiItemContent(pending, 'audit'),
+            });
+          }
+          if (hasDetail) {
+            choices.push({
+              id: 'detail',
+              label: '含明细内容',
+              acceptLabel: '发送含明细内容',
+              summary: buildMultiItemSummary(pending, 'detail'),
+              content: buildMultiItemContent(pending, 'detail'),
+            });
+          }
+        }
+        ans = await opts.confirm(
+          {
+            kind: 'result',
+            title: `核对发给模型的本机结果（共 ${pending.length} 项）`,
+            target: formattedTarget,
+            summary: buildMultiItemSummary(pending, selectedMode),
+            content: buildMultiItemContent(pending, selectedMode),
+            description: '确认后发给当前模型；点「只看本机」不外发。',
+            accept: choices[0]?.acceptLabel ?? '发送汇总',
+            decline: '只看本机',
+            ...(choices.length > 1
+              ? {
+                  choices,
+                  onChoose: (choiceId: string) => {
+                    if (choiceId === 'summary' || choiceId === 'audit' || choiceId === 'detail') {
+                      selectedMode = choiceId;
+                    }
+                  },
+                }
+              : {}),
+          },
+          sig,
+        );
+        for (const item of pending) {
+          chosenByCall.set(item.callId, pickOptionForMode(item.pkg.options, selectedMode));
+        }
+      }
+
+      sig.throwIfAborted();
+
+      if (ans !== 'yes') {
+        for (const item of pending) {
+          item.pkg.onLocalOnly?.();
+          for (const src of item.pkg.sourceKeys) turnSources.add(src);
+          turnPeriods.push(...item.pkg.periods);
+          pendingLocalOnlyItems.push(item);
+        }
+        return { action: 'local_only' };
+      }
+
+      // 获准外发前复核本机原件快照，防止确认弹窗停留期间记录被修改
+      for (const item of pending) {
+        try {
+          await item.pkg.record.verify(sig);
+        } catch (err) {
+          sig.throwIfAborted();
+          for (const src of item.pkg.sourceKeys) session.consent.revoke(src);
+          throw new AgentError('stale', err instanceof Error && err.message ? err.message : '本机原记录已变更，请重新查询');
+        }
+      }
+
+      const approved = new Map<string, unknown>();
+      for (const item of pending) {
+        const chosen = chosenByCall.get(item.callId) ?? item.pkg.options[0];
+        const beforeLen = deliveryRecords.length;
+        item.pkg.onApproved?.(chosen);
+        const addedDeliveries = deliveryRecords.slice(beforeLen);
+        const payloadJson = JSON.stringify(chosen.payload);
+        approved.set(item.callId, chosen.payload);
+        approvedGrants.set(item.callId, {
+          payloadJson,
+          verify: item.pkg.record.verify,
+          hasSensitiveDetail: chosen.hasSensitiveDetail,
+          sourceKeys: [...item.pkg.sourceKeys],
+          periods: [...item.pkg.periods],
+          deliveries: addedDeliveries,
+          ledger: item.pkg.record.ledger,
+          level: chosen.id,
+        });
+        for (const src of item.pkg.sourceKeys) turnSources.add(src);
+        turnPeriods.push(...item.pkg.periods);
+        if (chosen.hasSensitiveDetail) turnHasSensitiveDetail = true;
+      }
+      return { action: 'send', approved };
     };
 
     const loopRes = await runLiteLoop({
@@ -356,45 +610,11 @@ export async function runLiteTask(opts: LiteTaskOptions): Promise<TaskAnswer> {
       beforeModelRequest,
       request,
       authorize,
+      reviewStep,
       signal: linkedController.signal,
       maxSteps: opts.maxSteps ?? 8,
       timeoutMs: opts.timeoutMs ?? 120_000,
     });
-
-    // 把本轮新生成的观察元信息与 callId 关联，供后续轮次失效复核与压缩
-    const turnToolMeta: Record<string, ToolRecordMeta> = {};
-    let metaCursor = 0;
-    for (const obs of loopRes.observations) {
-      const entry = !obs.isError && dataToolNames.has(obs.tool) ? completedDataMeta[metaCursor++] : undefined;
-      turnToolMeta[obs.callId] = {
-        toolName: obs.tool,
-        sourceKeys: entry?.sourceKeys ?? [],
-        verify: entry?.verify,
-        summaryText: summarizeObservation(obs.tool, obs.value),
-      };
-    }
-
-    if (loopRes.status === 'stopped' || linkedController.signal.aborted) {
-      return { reply: '', steps, sources: [], records: [], cancelled: true };
-    }
-
-    if (loopRes.status === 'failed') {
-      if (!ctx.records.length) {
-        if (loopRes.error instanceof Error) throw loopRes.error;
-        throw new Error('智能体执行失败，请稍后重试');
-      }
-      const errMsg = loopRes.error instanceof Error ? loopRes.error.message : '本次请求中断';
-      for (const record of ctx.records) session.privateRecords.push({ turnCursor, record });
-      return {
-        reply: `${errMsg}。已查到的部分依据保留在下方。`,
-        steps,
-        sources: ctx.records.map((r) => ({ label: r.label, text: r.local })),
-        records: ctx.records,
-        partial: true,
-        proposal,
-        ...(ctx.latestSearch ? { search: structuredClone(ctx.latestSearch) } : {}),
-      };
-    }
 
     const trials: LiteTrialSnapshot[] = [...ctx.turnTrials.values()];
     for (const t of trials) {
@@ -418,7 +638,106 @@ export async function runLiteTask(opts: LiteTaskOptions): Promise<TaskAnswer> {
       }
     }
 
-    const historicalObs = session.transcript.getValidToolValues(opts.destination);
+    if (loopRes.status === 'stopped' || linkedController.signal.aborted) {
+      return { reply: '', steps, sources: [], records: [], cancelled: true };
+    }
+
+    // 把本轮新生成的观察元信息与 callId 关联，供后续轮次失效复核使用
+    const turnToolMeta: Record<string, ToolRecordMeta> = {};
+    for (const obs of loopRes.observations) {
+      const grant = approvedGrants.get(obs.callId);
+      if (grant) {
+        turnToolMeta[obs.callId] = {
+          toolName: obs.tool,
+          sourceKeys: grant.sourceKeys,
+          verify: grant.verify,
+          summaryText: summarizeObservation(obs.tool, obs.value),
+          hasSensitiveDetail: grant.hasSensitiveDetail,
+        };
+      } else if (!obs.isError && obs.tool === 'ledger_trial') {
+        const ref = isObject(obs.value) && typeof obs.value.ref === 'string' ? obs.value.ref : undefined;
+        const refEntry = ref ? session.ledgerRefs.get(ref) : undefined;
+        const isDetailTrial = refEntry?.approvedLevel === 'detail';
+        if (isDetailTrial) turnHasSensitiveDetail = true;
+        turnSources.add('ledger');
+        turnToolMeta[obs.callId] = {
+          toolName: obs.tool,
+          sourceKeys: ['ledger'],
+          verify: refEntry
+            ? async (s) => {
+                await recheck(refEntry.review, { op: 'inspect' }, s);
+              }
+            : undefined,
+          summaryText: summarizeObservation(obs.tool, obs.value),
+          hasSensitiveDetail: isDetailTrial,
+        };
+      } else {
+        turnToolMeta[obs.callId] = {
+          toolName: obs.tool,
+          sourceKeys: [],
+          summaryText: summarizeObservation(obs.tool, obs.value),
+        };
+      }
+    }
+
+    if (loopRes.status === 'local_only') {
+      const hadEarlierOutbound = deliveryRecords.some((d) => d.phase === 'delivered' || d.phase === 'attempted');
+      const header = hadEarlierOutbound
+        ? '本轮较早获准的内容已发送；本次新增结果仅在本机查看，未发给模型。'
+        : '本次结果仅在本机查看，未发给模型。';
+      const bodyParts = pendingLocalOnlyItems.map((it) => it.pkg.localText.trim()).filter(Boolean);
+      const localReply = bodyParts.length ? `${header}\n\n${bodyParts.join('\n\n')}` : header;
+
+      session.transcript.appendTurn(
+        turnCursor,
+        opts.destination,
+        [initialUserMsg, { role: 'assistant', content: localReply }],
+        turnToolMeta,
+        {
+          sources: [...turnSources],
+          periods: turnPeriods,
+          hadLocalOnly: true,
+          hadSensitiveDetail: turnHasSensitiveDetail,
+          hadMemoryPrefix: Boolean(opts.memory),
+        },
+      );
+      for (const record of ctx.records) session.privateRecords.push({ turnCursor, record });
+
+      return {
+        reply: localReply,
+        steps,
+        sources: ctx.records.map((r) => ({ label: r.label, text: r.local })),
+        records: ctx.records,
+        localOnly: true,
+        showResults: true,
+        usedSessionLocalData: true,
+        ...(deliveryRecords.length ? { deliveryRecords } : {}),
+        proposal,
+        ...(ctx.latestSearch ? { search: structuredClone(ctx.latestSearch) } : {}),
+        ...(trials.length ? { liteTrials: trials } : {}),
+      };
+    }
+
+    if (loopRes.status === 'failed') {
+      if (!ctx.records.length) {
+        if (loopRes.error instanceof Error) throw loopRes.error;
+        throw new Error('智能体执行失败，请稍后重试');
+      }
+      const errMsg = loopRes.error instanceof Error ? loopRes.error.message : '本次请求中断';
+      for (const record of ctx.records) session.privateRecords.push({ turnCursor, record });
+      return {
+        reply: `${errMsg}。已查到的部分依据保留在下方。`,
+        steps,
+        sources: ctx.records.map((r) => ({ label: r.label, text: r.local })),
+        records: ctx.records,
+        partial: true,
+        ...(deliveryRecords.length ? { deliveryRecords } : {}),
+        proposal,
+        ...(ctx.latestSearch ? { search: structuredClone(ctx.latestSearch) } : {}),
+      };
+    }
+
+    const historicalObs = session.transcript.getValidToolValues(opts.destination, requestScope);
     const baseReply = loopRes.reply || (loopRes.status === 'budget' ? '已达到本轮步数或时间上限，以上为目前核对到的结果。' : '本次未返回正文回答。');
     const checked = applyMoneyCheck({
       reply: baseReply,
@@ -427,12 +746,18 @@ export async function runLiteTask(opts: LiteTaskOptions): Promise<TaskAnswer> {
       trials,
     });
 
-    // 记录完整一轮到线性历史（保存最终核验后的 assistant 回复）
+    // 记录完整一轮到线性历史（保存最终核验后的 assistant 回复及方案 B 元信息）
     const turnMsgs = loopRes.messages.slice(1) as Array<Record<string, unknown>>;
     if (turnMsgs.length && turnMsgs.at(-1)?.role === 'assistant') {
       turnMsgs[turnMsgs.length - 1] = { ...turnMsgs.at(-1)!, content: checked.reply };
     }
-    session.transcript.appendTurn(turnCursor, opts.destination, turnMsgs, turnToolMeta);
+    session.transcript.appendTurn(turnCursor, opts.destination, turnMsgs, turnToolMeta, {
+      sources: [...turnSources],
+      periods: turnPeriods,
+      hadLocalOnly: false,
+      hadSensitiveDetail: turnHasSensitiveDetail,
+      hadMemoryPrefix: Boolean(opts.memory),
+    });
     for (const record of ctx.records) session.privateRecords.push({ turnCursor, record });
 
     const usedSessionLocalData = session.consent.grantedList(opts.destination).length > 0 || session.privateRecords.length > 0;
@@ -443,6 +768,7 @@ export async function runLiteTask(opts: LiteTaskOptions): Promise<TaskAnswer> {
       records: ctx.records,
       partial: loopRes.status === 'budget',
       proposal,
+      ...(deliveryRecords.length ? { deliveryRecords } : {}),
       ...(usedSessionLocalData ? { usedSessionLocalData: true } : {}),
       ...(ctx.latestSearch ? { search: structuredClone(ctx.latestSearch) } : {}),
       ...(trials.length ? { liteTrials: trials } : {}),

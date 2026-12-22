@@ -133,7 +133,8 @@ export async function fromReport(base:ReportBase,signal?:AbortSignal):Promise<Qu
   if(summary.expenseFen!==periods.reduce((s,p)=>s+p.totals.expenseFen,0)
     || summary.incomeFen!==periods.reduce((s,p)=>s+(p.income?.incomeFen??0),0)) throw new Error(stale);
   return {plans,results,destination,request:{today:to,question:review.question,context:[]},
-    projection:'',suggested:'summary',reused:true};
+    projection:'',suggested:'summary',reused:true,
+    delivery:{label:'本机汇总',level:'summary',phase:'delivered'}};
 }
 
 /** 保留离线查找的命中边界、可能项及用户看见的排序。 */
@@ -148,7 +149,8 @@ export async function fromLookup(lookup:LedgerLookupResult,signal?:AbortSignal):
   const results=await executeQueries(plans,signal,undefined,undefined,{positions});
   if(results[0].totalRows!==hits.length) throw new Error(stale);
   const review:QueryReview={plans,results,destination:{baseUrl:'',model:''},request:{today:to,question:plan.keyword,context:[]},
-    projection:'',suggested:'summary',reused:true};
+    projection:'',suggested:'summary',reused:true,
+    delivery:{label:'本机查找',level:'local',phase:'local-only'}};
   lookups.set(review,lookup);
   return review;
 }

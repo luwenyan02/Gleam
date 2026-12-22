@@ -34,6 +34,7 @@ export interface EvalExpectation {
   promptExcludes?: string[];
   initialPromptExcludes?: string[];
   confirmCalls?: number;
+  readConfirmCalls?: number;
   trialChanged?: boolean;
   trialTotalFen?: number;
   proposalTitle?: string;
@@ -49,6 +50,7 @@ export interface EvalTurn {
   expect: EvalExpectation;
   liveExpect?: EvalExpectation;
   denySources?: string[];
+  approveLevel?: 'summary' | 'audit' | 'detail';
   revokeConsent?: boolean;
   excludeDiaryId?: number;
   setAutoRecall?: boolean;
@@ -438,9 +440,11 @@ export async function runSingleEvalCase(
 
       const beforeDb = expectSpec.noDbWrites ? await dbSnapshot() : '';
       let confirmCalls = 0;
+      let readConfirmCalls = 0;
       const denySet = new Set(turn.denySources ?? []);
       const confirm = async (prompt: ReviewRequest) => {
         confirmCalls++;
+        if (prompt.kind === 'read') readConfirmCalls++;
         totalConfirmCalls++;
         for (const src of denySet) {
           const label = SOURCE_LABELS[src] ?? src;
@@ -449,6 +453,9 @@ export async function runSingleEvalCase(
           if ((prompt.kind === 'read' || prompt.kind === 'result') && hints.some((h) => prompt.content?.includes(h))) {
             return 'no' as const;
           }
+        }
+        if (prompt.kind === 'result' && turn.approveLevel) {
+          prompt.onChoose?.(turn.approveLevel);
         }
         return 'yes' as const;
       };
@@ -663,6 +670,9 @@ export async function runSingleEvalCase(
       }
       if (expectSpec.confirmCalls !== undefined && (!live || engine === 'lite')) {
         expect(confirmCalls).toBe(expectSpec.confirmCalls);
+      }
+      if (expectSpec.readConfirmCalls !== undefined && (!live || engine === 'lite')) {
+        expect(readConfirmCalls).toBe(expectSpec.readConfirmCalls);
       }
       if (expectSpec.trialChanged !== undefined) {
         expect(trials.at(-1)?.changed).toBe(expectSpec.trialChanged);

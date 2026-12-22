@@ -177,7 +177,7 @@ def run(browser, width):
         expect(sheet.locator('.task-dest')).not_to_contain_text('dashscope.aliyuncs.com')
         expect(sheet.locator('.task-review.task-review-compact')).to_have_count(1)
         expect(sheet.locator('.task-review details')).to_have_count(0)
-        expect(sheet.locator('.task-review p')).to_have_text('仅当前对话有效，可随时撤回。')
+        expect(sheet.locator('.task-review p')).to_contain_text('读取后可只看本机')
         assert sheet.inner_text().count('阿里百炼 · qwen4-max') == 1
         assert_usable(page, '#sheet.open')
         if not captured_consent_modal:
@@ -186,6 +186,18 @@ def run(browser, width):
             page.wait_for_timeout(200)
             page.screenshot(path=str(OUT / f'consent-modal-{width}.png'), animations='disabled')
         sheet.locator('[data-task-yes]').click()
+
+    def approve_result(expected_title_frag, choice=None):
+        expect(sheet).to_contain_text('核对发给模型')
+        expect(sheet).to_contain_text(expected_title_frag)
+        expect(sheet.locator('.task-dest')).to_contain_text('阿里百炼 · qwen4-max')
+        expect(sheet.locator('[data-task-no]')).to_have_text('只看本机')
+        if choice:
+            btn = sheet.locator(f'[data-task-choice="{choice}"]')
+            btn.click()
+            expect(btn).to_have_attribute('aria-pressed', 'true')
+        assert_usable(page, '#sheet.open')
+        sheet.locator('[data-task-yes]').click()
         expect(sheet).to_have_count(0)
 
     def check_layout(tag):
@@ -193,7 +205,7 @@ def run(browser, width):
         assert page.evaluate('document.documentElement.scrollWidth <= innerWidth + 1'), (width, tag)
         assert chat.locator('#life-chat-messages').evaluate('el => el.scrollWidth <= el.clientWidth + 1'), (width, tag)
 
-    # 1. 两轮试算排除（同会话不重复弹窗，inspect + exclude 卡片显示「试算已调整」）
+    # 1. 两轮试算排除（同会话不重复读授，结果核对切逐笔后，inspect + exclude 卡片显示「试算已调整」）
     expect(chat.locator('[data-agent-dest]')).to_contain_text('阿里百炼 · qwen4-max')
     expect(chat.locator('[data-agent-dest]')).not_to_contain_text('dashscope.aliyuncs.com')
     push_script([
@@ -202,6 +214,7 @@ def run(browser, width):
     ])
     send('十一月居家花了多少？')
     approve_once('账单')
+    approve_result('账单', choice='detail')
     expect(chat.locator('.life-chat-bubble.assistant').last).to_contain_text('239.55 元')
     expect(chat.locator('[data-lite-revoke-consent]')).to_be_visible()
     expect(chat.locator('[data-lite-revoke-consent]')).to_contain_text('账单')
@@ -239,6 +252,7 @@ def run(browser, width):
     ])
     send('把台灯那笔排除试试')
     approve_once('账单')
+    approve_result('账单')
     last_bubble = chat.locator('.life-chat-bubble.assistant').last
     expect(last_bubble).to_contain_text('本次仅查看试算状态，未排除任何流水，当前仍为原始合计 239.55 元。')
     expect(chat.locator('[data-lite-trial-card="inspected"]').last).to_contain_text('仅查看 · 未调整')
@@ -257,10 +271,11 @@ def run(browser, width):
     expect(chat.locator('.chat-welcome')).to_be_visible()
     push_script([
         {'tool_calls': [tc('h1', 'query_habits', {'from': '2026-11-01', 'to': '2026-11-30', 'terms': [], 'order': 'desc'})]},
-        {'content': '1. 晨跑 12 天；2. 手语练习 4 天。'},
+        {'content': '1. 晨跑 12 天（2026-11-01 至 2026-11-12）；2. 手语练习 4 天（2026-11-10 至 2026-11-16）。'},
     ])
     send('按天数列打卡')
     approve_once('习惯打卡')
+    approve_result('习惯打卡')
     expect(chat.locator('.life-chat-bubble.assistant').last).to_contain_text('手语练习')
 
     def check_followup_order(payload):
@@ -283,6 +298,7 @@ def run(browser, width):
     prior = len(requests)
     send('再列一次打卡')
     approve_once('习惯打卡')
+    approve_result('习惯打卡')
     assert [m['role'] for m in requests[prior]['payload']['messages']] == ['system', 'user']
     assert '手语练习' not in requests[prior]['raw']
     expect(chat.locator('.life-chat-bubble.assistant').last).to_contain_text('共 2 项习惯')
@@ -311,6 +327,7 @@ def run(browser, width):
         {'content': '已记录陶艺拉坯信息：青瓷釉料A3（占位版本1）。'},
     ])
     send('看下陶艺日记')
+    approve_result('日记')
     expect(chat.locator('.life-chat-bubble.assistant').last).to_contain_text('占位版本1')
 
     page.evaluate("""() => new Promise(ok => {
@@ -329,7 +346,8 @@ def run(browser, width):
         body_text = json.dumps(payload['messages'], ensure_ascii=False)
         assert '青瓷釉料A3' not in body_text
         assert '占位版本1' not in body_text
-        assert 'stale' in body_text
+        assert '"role": "tool"' not in body_text
+        assert '原回复内容已移除' in body_text
         return {'content': '该日记已设为排除 AI，已不再发送原文。'}
 
     push_script([check_diary_stripped])
@@ -380,6 +398,7 @@ def run(browser, width):
     ])
     send('我的心愿清单中现在有哪些内容？')
     approve_once('心愿清单')
+    approve_result('心愿清单')
     expect(chat.locator('.life-chat-bubble.assistant').last).to_contain_text('雪中悍刀行')
 
     def check_wish_linked_payload(payload):
@@ -393,6 +412,7 @@ def run(browser, width):
     ])
     send('关联了哪些账单？')
     approve_once('账单')
+    approve_result('心愿清单', choice='detail')
     wish_reply = chat.locator('.life-chat-bubble.assistant').last
     expect(wish_reply).to_contain_text('104.99 元')
     expect(wish_reply).not_to_contain_text('以下金额无法与本次查询结果对应')
@@ -426,7 +446,8 @@ def run(browser, width):
     def check_plans_payload(payload):
         tool_msg = [m for m in payload['messages'] if m.get('role') == 'tool'][-1]['content']
         assert '年底阅读计划' in tool_msg and '00000000-0000-4000-8000' not in tool_msg
-        return {'content': '近期有 1 项安排：2026-12-28（周一）「年底阅读计划」（每天读一章）。'}
+        assert '每天读一章' not in tool_msg
+        return {'content': '近期有 1 项安排：2026-12-28（周一）「年底阅读计划」。'}
 
     push_script([
         {'tool_calls': [tc('pl1', 'query_plans', {'filter': 'upcoming'})]},
@@ -434,6 +455,7 @@ def run(browser, width):
     ])
     send('我接下来有哪些安排？')
     approve_once('我的安排')
+    approve_result('我的安排')
     expect(chat.locator('.life-chat-bubble.assistant').last).to_contain_text('年底阅读计划')
     expect(chat.locator('[data-lite-revoke-consent]')).to_contain_text('安排')
 

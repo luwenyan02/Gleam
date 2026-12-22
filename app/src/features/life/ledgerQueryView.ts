@@ -1,4 +1,5 @@
 import { esc } from '../../core/esc';
+import { formatDeliveryStatus, formatTurnDeliverySummary, type DeliveryRecord } from '../../core/deliveryState';
 import { formatFenCny } from '../../core/money';
 import { evidenceLimitMessage, evidencePreview, type Decision, type EvidencePreview, type QueryAudit } from '../../core/ledgerEvidence';
 import type { AnalysisMode, LedgerPlan } from '../../core/ledgerPlan';
@@ -175,10 +176,26 @@ function queryDetails(q:LedgerPlan,r:QueryResult,disabled:boolean){
   return financeInsightsHtml(r.insights,disabled)+breakdown(q,r)+bills;
 }
 
+function resolveReviewDelivery(review:QueryReview):Pick<DeliveryRecord,'level'|'phase'|'detailCount'>|undefined{
+  if(review.delivery) return review.delivery;
+  if(review.sentMode){
+    const detailCount=review.sentMode==='detail'
+      ? review.results.reduce((sum,r)=>sum+r.rows.length,0)
+      : undefined;
+    return {level:review.sentMode,phase:'delivered',detailCount};
+  }
+  return undefined;
+}
+
 export function queryResultsHtml(message:LifeChatMessage,index:number,disabled:boolean,latest:boolean){
   const review=queryEvidence.get(message);
   if(!review) return '';
-  const liteTrials=taskEvidence.get(message)?.liteTrials;
+  const task=taskEvidence.get(message);
+  const liteTrials=task?.liteTrials;
+  const deliveryText=formatDeliveryStatus(resolveReviewDelivery(review));
+  const turnDeliverySummary=task?.deliveryRecords && task.deliveryRecords.length>1
+    ? formatTurnDeliverySummary(task.deliveryRecords)
+    : '';
   return review.results.map((r,i)=>{
     const q=review.plans[i],audit=review.audit?.[i];
     const trial=trialFor(review);
@@ -189,11 +206,17 @@ export function queryResultsHtml(message:LifeChatMessage,index:number,disabled:b
     const cardAttr=liteTrial?`data-lite-trial-card="${liteTrial.changed?'adjusted':'inspected'}"`:'';
     const badge=liteTrial?`<span class="lite-trial-badge">${liteTrial.changed?'试算已调整':'仅查看 · 未调整'}</span>`:'';
     const liteTotals=liteTrial?`<small>当前试算净支出 ${formatFenCny(liteTrial.totalFen)}（原合计 ${formatFenCny(liteTrial.originalTotalFen)}）</small>`:'';
+    const trialNote=audit||trial?'<small data-trial-note>仅作试算，原账单未改动</small>':'';
+    const multiNote=i===review.results.length-1&&turnDeliverySummary
+      ? `<small data-turn-delivery>${esc(turnDeliverySummary)}</small>`
+      : '';
     return `<section class="life-ledger-result" data-query-results="${index}" data-query-group="${i}" ${audit?'data-query-audit':''} ${cardAttr}>
       <div class="life-ledger-result-head"><strong>${heading}</strong>
       ${badge}
       ${action?`<button class="chip" data-audit-previous ${disabled?'disabled':''}>复核匹配</button>`:''}</div>
-      <small>${audit||trial?'仅作试算，原账单未改动':review.sentMode==='detail'?'本轮已授权逐笔分析':review.sentMode==='audit'?'本轮已授权发送匹配线索':'明细仅本机可见'}</small>
+      <small data-delivery-status>${esc(deliveryText)}</small>
+      ${trialNote}
+      ${multiNote}
       ${liteTotals}
       ${trial?`<div class="life-ledger-result-scope">${esc(scope(q))}</div>${trialHeadline(review,i)}
         ${financeInsightsHtml(r.insights,disabled)}${breakdown(q,r)}

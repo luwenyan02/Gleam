@@ -31,7 +31,7 @@ const hasMaterial=(m:LifeChatMessage)=>!!(m.photos?.length||m.photoRefs?.length|
   m.plannedLedger||m.plannedLife||m.localLedger||m.agent?.scope);
 // 刷新后只能重新确认已显示的任务文字。不能重建原件、工具、权限、证据或位置。
 function canRetainHistoryText(task:TaskAnswer){
-  return !task.records.length&&!task.cited?.length&&!task.references?.length&&!task.usedOrigin&&
+  return !task.localOnly&&!task.records.length&&!task.cited?.length&&!task.references?.length&&!task.usedOrigin&&
     !task.localAppendix&&!task.place&&!task.proposal&&!task.skillDraft&&!task.skill&&!task.cancelled;
 }
 function agentHistory(messages:LifeChatMessage[],owner:string) {
@@ -337,9 +337,9 @@ export function startChatReply(
       }
       if(task){
         const phase=task.state?.phase;
-        const sensitive=!!(task.steps.length||task.sources.length||task.catalog||task.skill||task.place||
+        const sensitive=!!(task.localOnly||task.steps.length||task.sources.length||task.catalog||task.skill||task.place||
           task.localAppendix||task.references?.length||task.usedOrigin||task.usedSessionLocalData||task.state?.pending);
-        const state=phase==='waiting'||!phase&&task.clarify?'clarify':
+        const state=task.localOnly?'task':phase==='waiting'||!phase&&task.clarify?'clarify':
           phase==='partial'||!phase&&task.partial?'partial':task.proposal||task.skillDraft?'proposal':
           task.sources.length||task.bindings?.length?'task':task.catalog?'catalog':sensitive?'task':'chat';
         const historical=state!=='chat'&&(state!=='clarify'||sensitive)&&canRetainHistoryText(task)&&

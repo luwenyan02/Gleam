@@ -82,9 +82,12 @@ describe('v2.1 agent-lite 金额/试算、单条记忆复核、SSE 与语音/扩
     const ledgerTrial = tools.find((t) => t.schema.function.name === 'ledger_trial')!;
 
     const ctrl = new AbortController();
-    const qOut = (await queryLedger.run({
+    const pkg = (await queryLedger.run({
       queries: [{ from: '2026-03-01', to: '2026-03-20', types: ['income'], where: [] }],
-    }, ctrl.signal)) as { ref: string };
+    }, ctrl.signal)) as { options: Array<{ id: string; payload: { ref: string } }>; onApproved?: (o: { id: string; payload: { ref: string } }) => void };
+    const detailOpt = pkg.options.find((o) => o.id === 'detail')!;
+    pkg.onApproved?.(detailOpt);
+    const qOut = detailOpt.payload;
     const rOut = (await ledgerTrial.run({
       ref: qOut.ref, group: 1, op: 'exclude', rows: [1],
     }, ctrl.signal)) as { totalFen: number; originalTotalFen: number };

@@ -18,7 +18,7 @@ function assertPairingValid(messages: Array<Record<string, unknown>>) {
 }
 
 describe('agent-lite linear transcript', () => {
-  it('第二轮完整保留第一轮用户原话、工具调用顺序与助手回答', () => {
+  it('第二轮剥离旧 tool_calls 与 tool 载荷，仅保留同范围纯汇总助手复述与用户原话', () => {
     const t = createLiteTranscript();
     t.appendTurn(
       0,
@@ -28,7 +28,7 @@ describe('agent-lite linear transcript', () => {
         {
           role: 'assistant',
           content: '',
-          tool_calls: [{ id: 'c1', type: 'function', function: { name: 'query_habits', arguments: '{}' } }],
+          tool_calls: [{ id: 'c1', type: 'function', function: { name: 'query_habits', arguments: '{"terms":["秘密参数"]}' } }],
         },
         {
           role: 'tool',
@@ -47,11 +47,12 @@ describe('agent-lite linear transcript', () => {
       'system',
       'user',
       'assistant',
-      'tool',
-      'assistant',
       'user',
     ]);
-    expect(JSON.stringify(msgs)).toContain('手语练习');
+    const serialized = JSON.stringify(msgs);
+    expect(serialized).toContain('手语练习');
+    expect(serialized).not.toContain('2026-12-10');
+    expect(serialized).not.toContain('秘密参数');
     assertPairingValid(msgs as Array<Record<string, unknown>>);
   });
 
@@ -111,7 +112,7 @@ describe('agent-lite linear transcript', () => {
     const serialized = JSON.stringify(msgs);
     expect(serialized).not.toContain('秘密日记原文内容');
     expect(serialized).not.toContain('个人偏好记忆原文');
-    expect(msgs.filter((m) => (m as { role: string }).role === 'tool').every((m) => String((m as { content: string }).content).includes('"stale":true'))).toBe(true);
+    expect(msgs.filter((m) => (m as { role: string }).role === 'tool')).toEqual([]);
     expect(msgs.filter((m) => (m as { role: string; tool_calls?: unknown }).role === 'assistant' && !Array.isArray(m.tool_calls)).map((m) => (m as { content: string }).content)).toEqual([
       '[此轮引用的本机资料已变更或个人记忆已关闭，原回复内容已移除]',
       '[此轮引用的本机资料已变更或个人记忆已关闭，原回复内容已移除]',
@@ -162,7 +163,7 @@ describe('agent-lite linear transcript', () => {
     assertPairingValid(msgs as Array<Record<string, unknown>>);
   });
 
-  it('超过 60,000 字符时仅压缩最早 tool 消息的 content，不破坏 tool_calls 配对', () => {
+  it('跨轮超长历史超过上限时按问答对裁剪最早历史，且不携带旧 tool 载荷', () => {
     const t = createLiteTranscript();
     const bigPayload = JSON.stringify({ rows: Array.from({ length: 400 }, (_, i) => ({ n: i + 1, note: '超长明细记录'.repeat(30) })) });
     t.appendTurn(
@@ -182,14 +183,22 @@ describe('agent-lite linear transcript', () => {
         c1: { toolName: 'query_ledger', sourceKeys: ['ledger'], summaryText: '{"compressed":true,"tool":"query_ledger","totalRows":400}' },
       },
     );
+    t.appendTurn(
+      2,
+      destA,
+      [
+        { role: 'user', content: '超长追问：' + '甲'.repeat(1200) },
+        { role: 'assistant', content: '第二轮答复：' + '乙'.repeat(1200) },
+      ],
+      {},
+    );
 
-    const msgs = t.buildRequestMessages('sys', [{ role: 'user', content: '继续分析' }], destA, 60_000);
-    expect(JSON.stringify(msgs).length).toBeLessThanOrEqual(60_000);
+    const msgs = t.buildRequestMessages('sys', [{ role: 'user', content: '继续分析' }], destA, 3_000);
+    expect(JSON.stringify(msgs).length).toBeLessThanOrEqual(3_000);
     const serialized = JSON.stringify(msgs);
-    expect(serialized).toContain('查第一笔');
-    expect(serialized).toContain('第一轮答复保留。');
-    const toolMsg = msgs.find((m) => (m as { role: string }).role === 'tool') as { content: string };
-    expect(toolMsg.content).toContain('"compressed":true');
+    expect(serialized).not.toContain('超长明细记录');
+    expect(serialized).toContain('继续分析');
+    expect(msgs.filter((m) => (m as { role: string }).role === 'tool')).toEqual([]);
     assertPairingValid(msgs as Array<Record<string, unknown>>);
   });
 

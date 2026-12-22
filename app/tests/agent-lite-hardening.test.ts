@@ -102,10 +102,11 @@ describe('agent-lite 隐私复核与 Android 工具降级加固', () => {
     });
 
     expect(getGrantedLiteSources(sessionKey, destination)).not.toContain('diary');
+    expect(JSON.stringify(seenMessages[2])).toContain('step2_call_1');
     const secondTurnPrompt = JSON.stringify(seenMessages[3]);
     expect(secondTurnPrompt).not.toContain('在虚构海边散步喝咖啡');
-    expect(secondTurnPrompt).toContain('\\"stale\\":true');
-    expect(secondTurnPrompt).toContain('step2_call_1');
+    expect(secondTurnPrompt).not.toContain('"role":"tool"');
+    expect(secondTurnPrompt).toContain('原回复内容已移除');
   });
 
   it('Android 原生流式接口返回 toolsUnsupported=true 时，requestToolTurn 识别为不支持工具并记住降级', async () => {

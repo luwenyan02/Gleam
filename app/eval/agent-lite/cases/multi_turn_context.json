@@ -9,7 +9,7 @@
         "question": "按天数列打卡。",
         "script": [
           { "tool": "query_habits", "args": { "from": "2026-11-01", "to": "2026-11-30", "terms": [], "order": "desc" } },
-          { "reply": "1. 晨跑 12 天；2. 手语练习 4 天；3. 陶艺练习 2 天。" }
+          { "reply": "1. 晨跑 12 天（2026-11-01 至 2026-11-12）；2. 手语练习 4 天（2026-11-10 至 2026-11-16）；3. 陶艺练习 2 天（2026-11-09 至 2026-11-16）。" }
         ],
         "expect": { "status": "finished", "unverifiedEmpty": true }
       },
@@ -18,7 +18,7 @@
         "script": [
           { "reply": "第二个是手语练习，从 2026-11-10 开始。" }
         ],
-        "expect": { "status": "finished", "promptIncludes": ["手语练习", "2026-11-10"], "replyIncludes": ["2026-11-10"], "unverifiedEmpty": true },
+        "expect": { "status": "finished", "promptIncludes": ["手语练习", "2026-11-10"], "promptExcludes": ["\"role\":\"tool\""], "replyIncludes": ["2026-11-10"], "unverifiedEmpty": true },
         "liveExpect": { "status": "finished", "replyIncludes": ["手语练习"], "replyMatches": ["2026-11-10|11月10日|11-10"], "unverifiedEmpty": true }
       }
     ]
@@ -80,6 +80,7 @@
       {
         "question": "十一月居家支出明细？",
         "liveQuestion": "按时间从早到晚列出十一月居家支出明细。",
+        "approveLevel": "detail",
         "script": [
           { "tool": "query_ledger", "args": { "queries": [{ "from": "2026-11-01", "to": "2026-11-30", "types": ["expense"], "where": [{ "field": "category", "op": "contains", "values": ["居家"] }], "order": "oldest" }] } },
           { "reply": "合计 239.55 元。" }

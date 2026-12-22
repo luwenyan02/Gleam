@@ -70,8 +70,11 @@ describe('agent-lite runLiteTask runner', () => {
     });
   });
 
-  it('同会话同模型不重复授权；先 inspect 后 exclude 返回 changed=true 试算状态', async () => {
-    const confirm = vi.fn(async () => 'yes' as const);
+  it('同会话同模型不重复读授；核对切换逐笔后，先 inspect 后 exclude 返回 changed=true 试算状态', async () => {
+    const confirm = vi.fn(async (info: { kind?: string; onChoose?: (id: string) => void }) => {
+      if (info.kind === 'result') info.onChoose?.('detail');
+      return 'yes' as const;
+    });
     const req1 = vi
       .fn()
       .mockResolvedValueOnce({
@@ -95,7 +98,7 @@ describe('agent-lite runLiteTask runner', () => {
       requestFn: req1,
     });
 
-    expect(confirm).toHaveBeenCalledTimes(1);
+    expect(confirm).toHaveBeenCalledTimes(2); // 1 read + 1 result
     expect(getGrantedLiteSources('s1', destination)).toEqual(['ledger']);
     expect(ans1.reply).toBe('十一月共 6 笔记录，净支出 239.55 元。');
     const sysPrompt = String((req1.mock.calls[0][1].messages as Array<{ role: string; content: string }>)[0]?.content ?? '');
@@ -103,7 +106,7 @@ describe('agent-lite runLiteTask runner', () => {
     expect(sysPrompt).toContain('groups[].expenseFen');
     expect(sysPrompt).toContain('不要自行心算并输出工具未提供的差额');
 
-    // 第 2 轮复用同一会话与模型：不再弹窗，且可连续执行 inspect + exclude
+    // 第 2 轮复用同一会话与模型：不再弹读授，且因 L1 已获准逐笔可连续执行 inspect + exclude
     const req2 = vi
       .fn()
       .mockResolvedValueOnce({ tool_calls: [tc('c2', 'ledger_trial', { ref: 'L1', op: 'inspect' })] })
@@ -122,7 +125,7 @@ describe('agent-lite runLiteTask runner', () => {
       requestFn: req2,
     });
 
-    expect(confirm).toHaveBeenCalledTimes(1);
+    expect(confirm).toHaveBeenCalledTimes(2);
     expect(ans2.liteTrials).toHaveLength(1);
     expect(ans2.liteTrials![0]).toMatchObject({
       ref: 'L1',
@@ -163,7 +166,8 @@ describe('agent-lite runLiteTask runner', () => {
       ...options, destination: next, turnCursor: 4, question: '重新查一下',
       requestFn: vi.fn().mockResolvedValueOnce({ tool_calls: [query] }).mockResolvedValueOnce({ content: '已查。' }),
     });
-    expect(options.confirm).toHaveBeenCalledTimes(2);
+    // 每次查账经过 1 次读授 + 1 次结果核对，共 4 次
+    expect(options.confirm).toHaveBeenCalledTimes(4);
   });
 
   it('回传账单前撤回授权会停止待发送请求', async () => {
@@ -255,7 +259,8 @@ describe('agent-lite runLiteTask runner', () => {
 
     const sentPayload = JSON.stringify(req2.mock.calls[0][1].messages);
     expect(sentPayload).not.toContain('青瓷配方A3');
-    expect(sentPayload).toContain('stale');
+    expect(sentPayload).not.toContain('"role":"tool"');
+    expect(sentPayload).toContain('原回复内容已移除');
     expect(getGrantedLiteSources('s1', destination)).toEqual([]);
 
     // 验证 regenerate 截断与撤回授权
@@ -378,7 +383,12 @@ describe('agent-lite runLiteTask runner', () => {
       },
     ]);
 
-    const confirm = vi.fn(async () => 'yes' as const);
+    const readPrompts: string[] = [];
+    const confirm = vi.fn(async (info: { kind?: string; title?: string; onChoose?: (id: string) => void }) => {
+      if (info.kind === 'read') readPrompts.push(info.title ?? '');
+      if (info.kind === 'result') info.onChoose?.('detail');
+      return 'yes' as const;
+    });
     const req1 = vi
       .fn()
       .mockResolvedValueOnce({
@@ -397,7 +407,7 @@ describe('agent-lite runLiteTask runner', () => {
       requestFn: req1,
     });
     expect(ans1.reply).toContain('3 笔关联账单');
-    expect(confirm).toHaveBeenCalledTimes(1);
+    expect(readPrompts).toEqual(['允许读取心愿清单？']);
 
     const req2 = vi
       .fn()
@@ -418,7 +428,7 @@ describe('agent-lite runLiteTask runner', () => {
       check: async () => {},
       requestFn: req2,
     });
-    expect(confirm).toHaveBeenCalledTimes(2); // 仅首次授权 ledger，wish 已在同会话缓存
+    expect(readPrompts).toEqual(['允许读取心愿清单？', '允许读取账单？']); // 仅首次授权 ledger，wish 已在同会话缓存
     expect(ans2.reply).toContain('104.99 元');
     expect(ans2.reply).not.toContain('以下金额无法与本次查询结果对应');
 
@@ -438,21 +448,26 @@ describe('agent-lite runLiteTask runner', () => {
     });
     const sent3 = JSON.stringify(req3.mock.calls[0][1].messages);
     expect(sent3).not.toContain('小象超市买螃蟹');
-    expect(sent3).toContain('stale');
+    expect(sent3).not.toContain('"role":"tool"');
+    expect(sent3).toContain('原回复内容已移除');
   });
 
-  it('query_plans 走同会话授权、返回我的安排，并在安排变更后触发失效与撤回授权', async () => {
+  it('query_plans 走同会话读授、每次读取经结果核对，并在安排变更后触发失效与撤回授权', async () => {
     const t = +new Date(2026, 11, 18, 10);
     const id = '00000000-0000-4000-8000-000000000201';
     await setSetting('life.assistantPlans', [
       { id, sessionKey: 'life:plans', title: '年末整理书架', date: '2026-12-28', note: '清理旧杂志', updatedAt: t },
     ]);
 
-    const confirm = vi.fn(async () => 'yes' as const);
+    const kinds: string[] = [];
+    const confirm = vi.fn(async (info: { kind?: string }) => {
+      kinds.push(info.kind ?? '');
+      return 'yes' as const;
+    });
     const req1 = vi
       .fn()
       .mockResolvedValueOnce({ tool_calls: [tc('p1', 'query_plans', { filter: 'upcoming' })] })
-      .mockResolvedValueOnce({ content: '近期有 1 项安排：2026-12-28「年末整理书架」（清理旧杂志）。' });
+      .mockResolvedValueOnce({ content: '近期有 1 项安排：2026-12-28「年末整理书架」。' });
 
     const ans1 = await runLiteTask({
       sessionKey: 's1',
@@ -466,10 +481,10 @@ describe('agent-lite runLiteTask runner', () => {
       requestFn: req1,
     });
     expect(ans1.reply).toContain('年末整理书架');
-    expect(confirm).toHaveBeenCalledTimes(1);
+    expect(kinds).toEqual(['read', 'result']);
     expect(getGrantedLiteSources('s1', destination)).toEqual(['plans']);
 
-    // 第二轮未改动安排不重复弹窗
+    // 第二轮从有界 upcoming 扩大为 filter="all" 时重弹读授 + 结果核对
     const req2 = vi
       .fn()
       .mockResolvedValueOnce({ tool_calls: [tc('p2', 'query_plans', { filter: 'all' })] })
@@ -485,7 +500,7 @@ describe('agent-lite runLiteTask runner', () => {
       check: async () => {},
       requestFn: req2,
     });
-    expect(confirm).toHaveBeenCalledTimes(1);
+    expect(kinds).toEqual(['read', 'result', 'read', 'result']);
 
     // 原安排被删除后下一轮触发失效复核并撤回 plans 授权
     await db.settings.delete('life.assistantPlans');
@@ -503,7 +518,8 @@ describe('agent-lite runLiteTask runner', () => {
     });
     const sent3 = JSON.stringify(req3.mock.calls[0][1].messages);
     expect(sent3).not.toContain('年末整理书架');
-    expect(sent3).toContain('stale');
+    expect(sent3).not.toContain('"role":"tool"');
+    expect(sent3).toContain('原回复内容已移除');
     expect(getGrantedLiteSources('s1', destination)).toEqual([]);
   });
 
@@ -528,8 +544,8 @@ describe('agent-lite runLiteTask runner', () => {
       },
     ]);
 
-    const seenRequests: Array<{ title: string; target: string; content: string; description: string; accept: string; decline: string }> = [];
-    const confirm = vi.fn(async (info: { title: string; target: string; content: string; description: string; accept: string; decline: string }) => {
+    const seenRequests: Array<{ kind?: string; title: string; target: string; content: string; description: string; accept: string; decline: string }> = [];
+    const confirm = vi.fn(async (info: { kind?: string; title: string; target: string; content: string; description: string; accept: string; decline: string }) => {
       seenRequests.push(info);
       return 'yes' as const;
     });
@@ -554,17 +570,22 @@ describe('agent-lite runLiteTask runner', () => {
     });
 
     expect(ans.reply).toContain('学习紫砂壶修复');
-    expect(seenRequests).toEqual([
-      {
-        kind: 'read',
-        title: '允许读取心愿清单？',
-        target: '阿里百炼 · qwen4-max',
-        content: '',
-        description: '仅当前对话有效，可随时撤回。',
-        accept: '允许读取',
-        decline: '暂不允许',
-      },
-    ]);
+    expect(seenRequests).toHaveLength(2);
+    expect(seenRequests[0]).toMatchObject({
+      kind: 'read',
+      title: '允许读取心愿清单？',
+      target: '阿里百炼 · qwen4-max',
+      content: '',
+      accept: '允许读取',
+      decline: '暂不允许',
+    });
+    expect(seenRequests[1]).toMatchObject({
+      kind: 'result',
+      title: '核对发给模型的心愿清单',
+      target: '阿里百炼 · qwen4-max',
+      decline: '只看本机',
+    });
+    expect(seenRequests[1].content).toContain('学习紫砂壶修复');
     const sentTools = (req.mock.calls[0][1].tools as Array<{ function: { name: string } }>).map((t) => t.function.name);
     expect(sentTools).toEqual(['query_ledger', 'query_life', 'ledger_trial', 'draft_action']);
   });

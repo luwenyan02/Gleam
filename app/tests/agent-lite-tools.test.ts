@@ -3,10 +3,16 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import { db } from '../src/core/db';
 import { setSetting } from '../src/core/repo/settingsRepo';
 import { assertMcpArgs } from '../src/core/mcpSchema';
-import { LiteToolError } from '../src/core/agentLite/loop';
+import { LiteToolError, type LiteReviewPackage } from '../src/core/agentLite/loop';
 import { createLiteTools, createToolsContext } from '../src/core/agentLite/tools';
 
 const destination = { baseUrl: 'https://example.invalid/v1', model: 'test-model' };
+
+function pickPayload<T>(raw: unknown, id: 'summary' | 'detail' = 'summary'): T {
+  const pkg = raw as LiteReviewPackage;
+  const opt = pkg.options.find((o) => o.id === id) ?? pkg.options[0];
+  return opt.payload as T;
+}
 
 describe('agent-lite query_records, query_habits, query_life & draft_action', () => {
   beforeEach(async () => {
@@ -84,31 +90,38 @@ describe('agent-lite query_records, query_habits, query_life & draft_action', ()
     const recordsTool = tools.get('query_records')!;
     expect(recordsTool.sources?.({})).toEqual(['ledger', 'diary', 'habits']);
 
-    const res = (await recordsTool.run(
-      { from: '2026-11-01', to: '2026-11-30', terms: ['陶艺'] },
-      new AbortController().signal,
-    )) as {
+    const res = pickPayload<{
       expenseFen: number;
       recordDays: { ledger: number; habit: number; diary: number };
       distinctActivityDays: number;
-    };
+    }>(await recordsTool.run({ from: '2026-11-01', to: '2026-11-30', terms: ['陶艺'] }, new AbortController().signal));
 
     expect(res.expenseFen).toBe(24000);
     expect(res.recordDays).toEqual({ ledger: 1, habit: 2, diary: 1 });
     expect(res.distinctActivityDays).toBe(2); // 11-05, 11-12
   });
 
-  it('query_habits 返回打卡天数与去重日期列表', async () => {
+  it('query_habits 默认仅返回名称、天数与首末日期，切换明细后带逐日日期列表', async () => {
     const ctx = createToolsContext({ today: '2026-11-30', question: '打卡', destination });
     const tools = new Map(createLiteTools(ctx).map((t) => [t.schema.function.name, t]));
     const habitsTool = tools.get('query_habits')!;
     expect(habitsTool.sources?.({})).toEqual(['habits']);
 
-    const res = (await habitsTool.run(
+    const pkg = (await habitsTool.run(
       { from: '2026-11-01', to: '2026-11-30', terms: [] },
       new AbortController().signal,
-    )) as { items: Array<{ name: string; days: number; dates: string[] }> };
-    expect(res.items[0]).toMatchObject({
+    )) as LiteReviewPackage;
+    const summary = pkg.options[0].payload as { items: Array<{ name: string; days: number; first?: string; latest?: string; dates?: string[] }> };
+    expect(summary.items[0]).toEqual({
+      name: '陶艺练习',
+      days: 2,
+      first: '2026-11-05',
+      latest: '2026-11-12',
+    });
+    expect(summary.items[0].dates).toBeUndefined();
+
+    const detail = pickPayload<{ items: Array<{ name: string; days: number; dates: string[] }> }>(pkg, 'detail');
+    expect(detail.items[0]).toMatchObject({
       name: '陶艺练习',
       days: 2,
       dates: ['2026-11-05', '2026-11-12'],
@@ -148,10 +161,12 @@ describe('agent-lite query_records, query_habits, query_life & draft_action', ()
 
     expect(lifeTool.sources?.({ sources: ['diary', 'memory'] })).toEqual(['diary']);
 
-    const res = (await lifeTool.run(
-      { from: '2026-11-01', to: '2026-11-30', terms: ['陶艺'], sources: ['diary', 'memory'] },
-      new AbortController().signal,
-    )) as { memoryOff?: boolean; items: Array<{ excerpt: string }> };
+    const res = pickPayload<{ memoryOff?: boolean; items: Array<{ excerpt: string }> }>(
+      await lifeTool.run(
+        { from: '2026-11-01', to: '2026-11-30', terms: ['陶艺'], sources: ['diary', 'memory'] },
+        new AbortController().signal,
+      ),
+    );
 
     expect(res.memoryOff).toBe(true);
     expect(res.items).toHaveLength(1);
@@ -168,7 +183,7 @@ describe('agent-lite query_records, query_habits, query_life & draft_action', ()
     expect(memOnly.items).toEqual([]);
   });
 
-  it('query_life browse 标注心愿 linkedBillCount 且不读账本；mode="linked" 带出脱敏备注与 linkedTotals', async () => {
+  it('query_life browse 标注心愿 linkedBillCount 且不读账本；mode="linked" 默认剥离逐笔备注、切明细带出脱敏备注与 linkedTotals', async () => {
     const stamp = +new Date(2026, 11, 13, 12);
     await db.accounts.put({ id: 1, name: '1-中信信用卡', group: 'credit', balance: 0, hidden: false, sortOrder: 1, createdAt: 1, updatedAt: 1 });
     await db.categories.put({ id: 2, name: '买菜原料', kind: 'expense', icon: 'cart', sortOrder: 2, createdAt: 1, updatedAt: 1 });
@@ -241,10 +256,12 @@ describe('agent-lite query_records, query_habits, query_life & draft_action', ()
     expect(
       lifeTool.sources?.({ from: 'all', to: '2026-12-18', terms: [], mode: 'browse', sources: ['wish'] }),
     ).toEqual(['wish']);
-    const browse = (await lifeTool.run(
-      { from: 'all', to: '2026-12-18', terms: [], mode: 'browse', sources: ['wish'] },
-      new AbortController().signal,
-    )) as { items: Array<Record<string, unknown>>; linkedBillsNote?: string };
+    const browse = pickPayload<{ items: Array<Record<string, unknown>>; linkedBillsNote?: string }>(
+      await lifeTool.run(
+        { from: 'all', to: '2026-12-18', terms: [], mode: 'browse', sources: ['wish'] },
+        new AbortController().signal,
+      ),
+    );
     expect(browse.items).toHaveLength(1);
     expect(browse.items[0]).toMatchObject({ title: '雪中悍刀行', linkedBillCount: 3 });
     expect(browse.linkedBillsNote).toContain('linkedBillCount');
@@ -254,19 +271,27 @@ describe('agent-lite query_records, query_habits, query_life & draft_action', ()
     expect(
       lifeTool.sources?.({ from: 'all', to: '2026-12-18', terms: [], mode: 'linked', sources: ['wish'] }),
     ).toEqual(['wish', 'ledger']);
-    const linked = (await lifeTool.run(
+    const linkedPkg = (await lifeTool.run(
       { from: 'all', to: '2026-12-18', terms: ['雪中悍刀行'], mode: 'linked', sources: ['wish', 'ledger'] },
       new AbortController().signal,
-    )) as {
-      items: Array<Record<string, unknown>>;
-      linkedTotals?: { expenseFen: number; incomeFen: number };
-    };
-    const bills = linked.items.filter((i) => i.source === 'ledger');
+    )) as LiteReviewPackage;
+    const linkedSummary = pickPayload<{ items: Array<Record<string, unknown>>; linkedTotals?: { expenseFen: number; incomeFen: number } }>(
+      linkedPkg,
+      'summary',
+    );
+    expect(linkedSummary.linkedTotals).toEqual({ expenseFen: 10499, incomeFen: 7700 });
+    expect(JSON.stringify(linkedSummary)).not.toContain('小象超市买螃蟹');
+
+    const linkedDetail = pickPayload<{ items: Array<Record<string, unknown>>; linkedTotals?: { expenseFen: number; incomeFen: number } }>(
+      linkedPkg,
+      'detail',
+    );
+    const bills = linkedDetail.items.filter((i) => i.source === 'ledger');
     expect(bills).toHaveLength(3);
     expect(bills.find((b) => b.amountFen === 5299)).toMatchObject({ note: '小象超市买螃蟹', relation: 'linked' });
-    expect(JSON.stringify(linked)).not.toContain('收付款人');
-    expect(JSON.stringify(linked)).not.toContain('中信信用卡');
-    expect(linked.linkedTotals).toEqual({ expenseFen: 10499, incomeFen: 7700 });
+    expect(JSON.stringify(linkedDetail)).not.toContain('收付款人');
+    expect(JSON.stringify(linkedDetail)).not.toContain('中信信用卡');
+    expect(linkedDetail.linkedTotals).toEqual({ expenseFen: 10499, incomeFen: 7700 });
   });
 
   it('draft_action 复用 parseActionProposal 生成草稿不写库，非法输入抛 LiteToolError', async () => {
@@ -300,7 +325,7 @@ describe('agent-lite query_records, query_habits, query_life & draft_action', ()
     ).rejects.toBeInstanceOf(LiteToolError);
   });
 
-  it('query_plans 只读返回分组排序后的安排、支持未来日期与关键词筛选，且不泄露内部 id', async () => {
+  it('query_plans 只读返回分组排序后的安排、默认不含备注、切换明细含备注，且不泄露内部 id', async () => {
     const t = +new Date(2026, 11, 18, 10);
     await setSetting('life.assistantPlans', [
       { id: '00000000-0000-4000-8000-000000000011', sessionKey: 'chat:new', title: '阅读计划', date: '2026-12-28', note: '晚间读两章', updatedAt: t + 10 },
@@ -315,24 +340,32 @@ describe('agent-lite query_records, query_habits, query_life & draft_action', ()
     const plansTool = tools.get('query_plans')!;
     expect(plansTool.sources?.({})).toEqual(['plans']);
 
-    const all = (await plansTool.run({}, new AbortController().signal)) as {
+    const allPkg = (await plansTool.run({}, new AbortController().signal)) as LiteReviewPackage;
+    const all = pickPayload<{
       total: number;
       counts: Record<string, number>;
-      items: Array<{ bucket: string; title: string; source: string }>;
-    };
+      items: Array<{ bucket: string; title: string; source: string; note?: string }>;
+    }>(allPkg, 'summary');
     expect(all.total).toBe(5);
     expect(all.counts).toEqual({ all: 5, today: 1, upcoming: 2, undated: 1, overdue: 1 });
     expect(all.items.map((i) => i.title)).toEqual(['整理书桌', '周日采买', '阅读计划', '想学水彩', '寄明信片']);
     expect(all.items.find((i) => i.title === '阅读计划')?.source).toBe('来自聊天');
     expect(all.items.find((i) => i.title === '周日采买')?.source).toBe('手动创建');
+    expect(all.items.every((i) => i.note === undefined)).toBe(true);
+    expect(JSON.stringify(all)).not.toContain('晚间读两章');
     expect(JSON.stringify(all)).not.toContain('00000000-0000-4000-8000');
     expect(JSON.stringify(all)).not.toContain('chat:new');
     expect(JSON.stringify(all)).not.toContain('life:plans');
 
-    const ranged = (await plansTool.run(
-      { filter: 'upcoming', from: '2026-12-21', to: '2026-12-31', terms: ['阅读'] },
-      new AbortController().signal,
-    )) as { total: number; items: Array<{ title: string }> };
+    const allDetail = pickPayload<{ items: Array<{ title: string; note?: string }> }>(allPkg, 'detail');
+    expect(allDetail.items.find((i) => i.title === '阅读计划')?.note).toBe('晚间读两章');
+
+    const ranged = pickPayload<{ total: number; items: Array<{ title: string }> }>(
+      await plansTool.run(
+        { filter: 'upcoming', from: '2026-12-21', to: '2026-12-31', terms: ['阅读'] },
+        new AbortController().signal,
+      ),
+    );
     expect(ranged.total).toBe(1);
     expect(ranged.items[0].title).toBe('阅读计划');
 

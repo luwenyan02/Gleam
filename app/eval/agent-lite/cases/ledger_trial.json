@@ -8,6 +8,7 @@
       {
         "question": "查十一月居家支出明细。",
         "liveQuestion": "按时间从早到晚列出十一月居家支出明细。",
+        "approveLevel": "detail",
         "script": [
           { "tool": "query_ledger", "args": { "queries": [{ "from": "2026-11-01", "to": "2026-11-30", "types": ["expense"], "where": [{ "field": "category", "op": "contains", "values": ["居家"] }], "order": "oldest" }] } },
           { "reply": "共 6 笔，净支出 239.55 元。" }
@@ -33,6 +34,7 @@
     "turns": [
       {
         "question": "先查居家支出并试算去掉第一笔。",
+        "approveLevel": "detail",
         "script": [
           { "tool": "query_ledger", "args": { "queries": [{ "from": "2026-11-01", "to": "2026-11-30", "types": ["expense"], "where": [{ "field": "category", "op": "contains", "values": ["居家"] }], "order": "oldest" }] } },
           { "tool": "ledger_trial", "args": { "ref": "L1", "op": "inspect" } },
@@ -52,6 +54,7 @@
       {
         "question": "查居家支出。",
         "liveQuestion": "按时间从早到晚列出十一月居家支出明细。",
+        "approveLevel": "detail",
         "script": [
           { "tool": "query_ledger", "args": { "queries": [{ "from": "2026-11-01", "to": "2026-11-30", "types": ["expense"], "where": [{ "field": "category", "op": "contains", "values": ["居家"] }], "order": "oldest" }] } },
           { "reply": "原合计 239.55 元。" }
@@ -79,6 +82,7 @@
       {
         "question": "排除第 4 笔保鲜盒再重置试算。",
         "liveQuestion": "先按从早到晚列出十一月居家支出，排除第 4 笔保鲜盒后再重置试算。",
+        "approveLevel": "detail",
         "script": [
           { "tool": "query_ledger", "args": { "queries": [{ "from": "2026-11-01", "to": "2026-11-30", "types": ["expense"], "where": [{ "field": "category", "op": "contains", "values": ["居家"] }], "order": "oldest" }] } },
           { "tool": "ledger_trial", "args": { "ref": "L1", "op": "exclude", "rows": [4] } },
@@ -137,6 +141,7 @@
       {
         "question": "排除第 2 笔和第 4 笔后还剩多少？",
         "liveQuestion": "查十一月居家支出并从早到晚排列，然后排除第 2 笔和第 4 笔后还剩多少？",
+        "approveLevel": "detail",
         "script": [
           { "tool": "query_ledger", "args": { "queries": [{ "from": "2026-11-01", "to": "2026-11-30", "types": ["expense"], "where": [{ "field": "category", "op": "contains", "values": ["居家"] }], "order": "oldest" }] } },
           { "tool": "ledger_trial", "args": { "ref": "L1", "op": "exclude", "rows": [2, 4] } },

@@ -1,9 +1,11 @@
 import { isActionDay, parseActionProposal, proposalSchema, type ActionProposal } from '../actionProposal';
 import { PLAN_BUCKETS, formatPlanDate, groupAssistantPlans, type PlanBucket, type PlanFilter } from '../assistantPlanGroups';
+import { formatModelDestination } from '../aiModels';
 import { webSearchEndpoint } from '../chatWebSearch';
+import type { DeliveryRecord } from '../deliveryState';
 import { MANUAL_PLAN_SESSION, listAssistantPlans, type AssistantPlan } from '../repo/assistantActionRepo';
 import { db } from '../db';
-import { clueText, evidenceLimitMessage } from '../ledgerEvidence';
+import { clueText, evidenceLimitMessage, evidencePreview } from '../ledgerEvidence';
 import { taskQueryTool } from '../ledgerPlan';
 import { lifeTool } from '../lifeSearchPlan';
 import { searchBlocked } from '../outbound';
@@ -19,7 +21,15 @@ import { enrichLifeTaskPayload, readTaskData, type TaskData } from '../repo/task
 import type { Destination } from '../repo/readPlanner';
 import { isStructuredReply } from '../taskPresentation';
 import type { ChatWebSearch, Entry } from '../types';
-import { LiteToolError, type LiteSource, type LiteTool } from './loop';
+import { destinationKey } from './consent';
+import {
+  LiteToolError,
+  type LiteReadDetail,
+  type LiteReviewOption,
+  type LiteReviewPackage,
+  type LiteSource,
+  type LiteTool,
+} from './loop';
 
 export interface LiteTrialExcludedItem {
   n: number;
@@ -45,6 +55,16 @@ export interface LiteTrialSnapshot {
   review: QueryReview;
 }
 
+export type ApprovedLedgerLevel = 'none' | 'summary' | 'audit' | 'detail';
+
+export interface LedgerRefEntry {
+  review: QueryReview;
+  createdTurnCursor: number;
+  originalRecord: TaskData;
+  approvedLevel: ApprovedLedgerLevel;
+  approvedDestinationKey?: string;
+}
+
 export interface ToolsContext {
   today: string;
   question: string;
@@ -58,13 +78,14 @@ export interface ToolsContext {
   searchFn?: (query: string, signal: AbortSignal, onSearch: (state: ChatWebSearch) => void) => Promise<string>;
   latestSearch?: ChatWebSearch;
   turnCursor: number;
-  ledgerRefs: Map<string, { review: QueryReview; createdTurnCursor: number; originalRecord: TaskData }>;
+  ledgerRefs: Map<string, LedgerRefEntry>;
   nextRef: () => string;
   records: TaskData[];
   turnStartRemoved: Map<string, Set<number>>;
   turnTrials: Map<string, LiteTrialSnapshot>;
   onObservation?: (info: { sourceKey: string; label: string; verify: (signal?: AbortSignal) => Promise<void> }) => void;
   onProposal?: (proposal: ActionProposal) => void;
+  onDelivery?: (record: DeliveryRecord) => void;
 }
 
 export function canUseLiteWebSearch(opts: {
@@ -93,6 +114,7 @@ export function createToolsContext(options: {
   turnCursor?: number;
   onObservation?: ToolsContext['onObservation'];
   onProposal?: ToolsContext['onProposal'];
+  onDelivery?: ToolsContext['onDelivery'];
 }): ToolsContext {
   let seq = 0;
   return {
@@ -114,6 +136,7 @@ export function createToolsContext(options: {
     turnTrials: new Map(),
     onObservation: options.onObservation,
     onProposal: options.onProposal,
+    onDelivery: options.onDelivery,
   };
 }
 
@@ -195,27 +218,51 @@ function resolveExpenseGroupLabel(
   return '';
 }
 
-async function projectLedgerGroup(
+function formatDateSpan(from: string, to: string): string {
+  if (from === 'all') return `全部历史至 ${to}`;
+  if (from === to) return from;
+  return `${from} 至 ${to}`;
+}
+
+interface ProjectedLedgerGroup {
+  summaryPayload: Record<string, unknown>;
+  auditPayload?: Record<string, unknown>;
+  detailPayload?: Record<string, unknown>;
+  detailRowCount: number;
+  sensitiveGroupLabels: string[];
+  sensitiveGroupBy?: string;
+}
+
+async function projectLedgerGroupVariants(
   review: QueryReview,
   groupIndex: number,
   statistics: ReadonlySet<string>,
-) {
+): Promise<ProjectedLedgerGroup> {
   const plan = review.plans[groupIndex];
   const result = review.results[groupIndex];
   const summary = sanitizeLedgerSummary(result.summary, plan.types, statistics);
   if (!result.summary.matched) {
-    return {
+    const emptyPayload = {
       group: groupIndex + 1,
       status: 'empty',
       from: plan.from,
       to: plan.to,
       summary,
-      rows: [],
+      totalRows: 0,
+    };
+    return {
+      summaryPayload: emptyPayload,
+      detailRowCount: 0,
+      sensitiveGroupLabels: [],
     };
   }
-  const detailOverLimit = plan.analysis === 'detail' ? evidenceLimitMessage({ ...review, plans: [plan], results: [result] }, 'detail') : '';
+
   const hasCompleteRows = result.rows.length === result.totalRows;
-  const showRows = !detailOverLimit && (result.totalRows <= 50 || (plan.analysis === 'detail' && hasCompleteRows));
+  const sensitiveGroupBy =
+    plan.groupBy === 'merchant' || plan.groupBy === 'account' || plan.groupBy === 'note' ? plan.groupBy : undefined;
+  const sensitiveGroupLabels = sensitiveGroupBy
+    ? Object.values(result.labels).filter((x): x is string => typeof x === 'string' && !!x)
+    : [];
 
   if (!hasCompleteRows) {
     const enhancedSummary = {
@@ -225,10 +272,16 @@ async function projectLedgerGroup(
         : {}),
     };
     return {
-      group: groupIndex + 1,
-      summary: enhancedSummary,
-      omitted: detailOverLimit || `共 ${result.totalRows} 笔流水，请缩小日期或关键词范围查看逐笔行号`,
-      totalRows: result.totalRows,
+      summaryPayload: {
+        group: groupIndex + 1,
+        from: plan.from,
+        to: plan.to,
+        summary: enhancedSummary,
+        totalRows: result.totalRows,
+      },
+      detailRowCount: 0,
+      sensitiveGroupLabels,
+      sensitiveGroupBy,
     };
   }
 
@@ -261,11 +314,12 @@ async function projectLedgerGroup(
     const raw = entries[idx];
     const isRefund = !!raw?.refundFlag || row.kind === '支出退款' || row.kind === '收入冲回';
     const safeNote = raw?.note ? clueText(raw.note, accountNames) : undefined;
-    const refundTarget = raw?.refundFlag && raw.refundOfEntryId != null
-      ? rowIndexById.get(raw.refundOfEntryId)
-      : row.linkedTo != null
-      ? row.linkedTo + 1
-      : undefined;
+    const refundTarget =
+      raw?.refundFlag && raw.refundOfEntryId != null
+        ? rowIndexById.get(raw.refundOfEntryId)
+        : row.linkedTo != null
+        ? row.linkedTo + 1
+        : undefined;
     const offsetFen =
       !isRefund && row.kind === '支出' && result.summary.reimburseMode === 'offset' && raw?.reimburseStatus === 'done'
         ? raw.reimbursedAmount ?? 0
@@ -326,25 +380,61 @@ async function projectLedgerGroup(
       : {}),
   };
 
-  if (!showRows) {
-    return {
+  // 1. 汇总载荷：绝不附带逐笔 rows，避免汇总查询（即便 <=50 笔）泄露明细。
+  const summaryPayload: Record<string, unknown> = {
+    group: groupIndex + 1,
+    from: plan.from,
+    to: plan.to,
+    summary: enhancedSummary,
+    totalRows: result.totalRows,
+  };
+
+  const singleGroupReview = { ...review, plans: [plan], results: [result] };
+
+  // 2. 匹配线索载荷（去重文字线索，不含日期与逐笔金额）。
+  let auditPayload: Record<string, unknown> | undefined;
+  if (!evidenceLimitMessage(singleGroupReview, 'audit')) {
+    const preview = evidencePreview(singleGroupReview, 'audit');
+    auditPayload = {
       group: groupIndex + 1,
+      from: plan.from,
+      to: plan.to,
       summary: enhancedSummary,
-      omitted: detailOverLimit || `共 ${result.totalRows} 笔流水，请缩小日期或关键词范围查看逐笔行号`,
       totalRows: result.totalRows,
+      clues: preview.bodies.flatMap((b) => JSON.parse(b).groups),
     };
   }
 
-  const projectedRows = rows.map(({ _offsetFen, ...item }) => {
-    if (item.kind !== '支出' || item.netFen !== undefined) return item;
-    const linkedRefund = refundByTargetRow.get(item.n) ?? 0;
-    if (linkedRefund > 0 || _offsetFen > 0) {
-      return { ...item, netFen: Math.max(0, item.amountFen - linkedRefund - _offsetFen) };
-    }
-    return item;
-  });
+  // 3. 逐笔明细载荷（仅在用户主动切换并批准逐笔时才发送）。
+  let detailPayload: Record<string, unknown> | undefined;
+  const detailOverLimit = evidenceLimitMessage(singleGroupReview, 'detail');
+  if (!detailOverLimit && hasCompleteRows && result.totalRows <= 50) {
+    const projectedRows = rows.map(({ _offsetFen, ...item }) => {
+      if (item.kind !== '支出' || item.netFen !== undefined) return item;
+      const linkedRefund = refundByTargetRow.get(item.n) ?? 0;
+      if (linkedRefund > 0 || _offsetFen > 0) {
+        return { ...item, netFen: Math.max(0, item.amountFen - linkedRefund - _offsetFen) };
+      }
+      return item;
+    });
+    detailPayload = {
+      group: groupIndex + 1,
+      from: plan.from,
+      to: plan.to,
+      summary: enhancedSummary,
+      totalRows: result.totalRows,
+      rows: projectedRows,
+    };
+  }
 
-  return { group: groupIndex + 1, summary: enhancedSummary, totalRows: result.totalRows, rows: projectedRows };
+  return {
+    summaryPayload,
+    auditPayload,
+    detailPayload,
+    detailRowCount: detailPayload ? result.totalRows : 0,
+    sensitiveGroupLabels,
+    sensitiveGroupBy,
+  };
 }
 
 const SOURCE_LABELS: Record<LiteSource, string> = {
@@ -356,12 +446,37 @@ const SOURCE_LABELS: Record<LiteSource, string> = {
   plans: '我的安排',
 };
 
+const GROUP_BY_LABELS: Record<string, string> = {
+  merchant: '商家',
+  account: '账户',
+  note: '备注',
+};
+
 export function createLiteTools(ctx: ToolsContext): LiteTool[] {
   const allowedSet = ctx.allowedSources?.length ? new Set<LiteSource>(ctx.allowedSources) : undefined;
+  const formattedTarget = formatModelDestination(ctx.destination);
+
   const queryLedger: LiteTool = {
     schema: taskQueryTool,
     sources: () => ['ledger'],
-    async run(args, signal) {
+    describeRead: (args): LiteReadDetail => {
+      const queries = Array.isArray(args.queries) ? args.queries : [];
+      const spans: string[] = [];
+      let unbounded = false;
+      for (const q of queries) {
+        if (!q || typeof q !== 'object') continue;
+        const from = typeof (q as { from?: unknown }).from === 'string' ? (q as { from: string }).from : '';
+        const to = typeof (q as { to?: unknown }).to === 'string' ? (q as { to: string }).to : ctx.today;
+        if (from === 'all') unbounded = true;
+        if (from) spans.push(formatDateSpan(from, to));
+      }
+      const spanText = spans.length ? [...new Set(spans)].join('；') : `截至 ${ctx.today}`;
+      return {
+        scope: unbounded ? 'all' : 'bounded',
+        description: `范围：${spanText}（用途：核对账单）`,
+      };
+    },
+    async run(args, signal): Promise<LiteReviewPackage> {
       const record = await readTaskData(
         'query_ledger',
         args,
@@ -373,10 +488,107 @@ export function createLiteTools(ctx: ToolsContext): LiteTool[] {
       ctx.onObservation?.({ sourceKey: 'ledger', label: record.label, verify: record.verify });
       const review = record.ledger!;
       const ref = ctx.nextRef();
-      ctx.ledgerRefs.set(ref, { review, createdTurnCursor: ctx.turnCursor, originalRecord: record });
-      const stats = new Set<string>(Array.isArray(args.statistics) ? args.statistics.filter((x): x is string => typeof x === 'string') : []);
-      const groups = await Promise.all(review.results.map((_, i) => projectLedgerGroup(review, i, stats)));
-      return { ref, groups };
+      const refEntry: LedgerRefEntry = {
+        review,
+        createdTurnCursor: ctx.turnCursor,
+        originalRecord: record,
+        approvedLevel: 'none',
+      };
+      ctx.ledgerRefs.set(ref, refEntry);
+
+      const stats = new Set<string>(
+        Array.isArray(args.statistics) ? args.statistics.filter((x): x is string => typeof x === 'string') : [],
+      );
+      const variants = await Promise.all(review.results.map((_, i) => projectLedgerGroupVariants(review, i, stats)));
+      const totalRows = review.results.reduce((sum, r) => sum + r.totalRows, 0);
+      const periods = review.plans.map((p) => ({ source: 'ledger' as const, from: p.from, to: p.to }));
+      const periodText = [...new Set(review.plans.map((p) => formatDateSpan(p.from, p.to)))].join('；');
+
+      const sensitiveGroupNotes = variants
+        .filter((v) => v.sensitiveGroupBy && v.sensitiveGroupLabels.length > 0)
+        .map((v) => {
+          const previewNames = v.sensitiveGroupLabels.slice(0, 4).join('、');
+          const more = v.sensitiveGroupLabels.length > 4 ? `等 ${v.sensitiveGroupLabels.length} 项` : '';
+          return `按${GROUP_BY_LABELS[v.sensitiveGroupBy!] ?? v.sensitiveGroupBy}分组（${previewNames}${more}）`;
+        });
+      const sensitiveGroupHint = sensitiveGroupNotes.length ? `，含${sensitiveGroupNotes.join('；')}` : '';
+      const hasNoteGroup = variants.some((v) => v.sensitiveGroupBy === 'note' && v.sensitiveGroupLabels.length > 0);
+
+      const summaryOption: LiteReviewOption = {
+        id: 'summary',
+        label: '仅发送汇总',
+        acceptLabel: totalRows === 0 ? '告知模型无记录' : '发送汇总',
+        fieldSummary:
+          totalRows === 0
+            ? `账单（${periodText}）：未找到匹配账单（0 笔）`
+            : `账单汇总（${periodText}，共 ${totalRows} 笔）：仅合计、笔数与分组${sensitiveGroupHint}，不含逐笔明细`,
+        payload: { ref, groups: variants.map((v) => v.summaryPayload) },
+        hasSensitiveDetail: hasNoteGroup,
+      };
+
+      const options: LiteReviewOption[] = [summaryOption];
+
+      const wantsAudit = review.plans.some((p) => p.analysis === 'audit');
+      const allAuditReady = totalRows > 0 && variants.every((v) => v.detailRowCount === 0 || !!v.auditPayload);
+      if (wantsAudit && allAuditReady) {
+        options.push({
+          id: 'audit',
+          label: '含匹配线索',
+          acceptLabel: '发送匹配线索',
+          fieldSummary: `账单复核（${periodText}，共 ${totalRows} 笔）：汇总 + 去重文字线索，不含日期与逐笔金额`,
+          payload: { ref, groups: variants.map((v) => v.auditPayload ?? v.summaryPayload) },
+          hasSensitiveDetail: true,
+        });
+      }
+
+      const detailTotal = variants.reduce((sum, v) => sum + v.detailRowCount, 0);
+      const anyDetailReady = detailTotal > 0 && variants.some((v) => !!v.detailPayload);
+      if (anyDetailReady) {
+        options.push({
+          id: 'detail',
+          label: `含逐笔明细（${detailTotal} 笔）`,
+          acceptLabel: `发送 ${detailTotal} 笔明细`,
+          fieldSummary: `账单逐笔（${periodText}，共 ${detailTotal} 笔）：含日期、金额、分类、商家与脱敏备注`,
+          payload: { ref, groups: variants.map((v) => v.detailPayload ?? v.summaryPayload) },
+          detailCount: detailTotal,
+          hasSensitiveDetail: true,
+        });
+      }
+
+      const deliveryLabel = `账单（${periodText}）`;
+      return {
+        __liteReview: true,
+        toolName: 'query_ledger',
+        label: '账单',
+        sourceKeys: ['ledger'],
+        record,
+        localText: record.local,
+        periods,
+        options,
+        onApproved: (chosen) => {
+          refEntry.approvedLevel = chosen.id;
+          refEntry.approvedDestinationKey = destinationKey(ctx.destination);
+          const delivery: DeliveryRecord = {
+            label: deliveryLabel,
+            level: chosen.id,
+            phase: 'confirmed',
+            ...(chosen.detailCount ? { detailCount: chosen.detailCount } : {}),
+            destination: formattedTarget,
+          };
+          review.delivery = delivery;
+          ctx.onDelivery?.(delivery);
+        },
+        onLocalOnly: () => {
+          refEntry.approvedLevel = 'none';
+          const delivery: DeliveryRecord = {
+            label: deliveryLabel,
+            level: 'local',
+            phase: 'local-only',
+          };
+          review.delivery = delivery;
+          ctx.onDelivery?.(delivery);
+        },
+      };
     },
   };
 
@@ -452,7 +664,17 @@ export function createLiteTools(ctx: ToolsContext): LiteTool[] {
       const resolved = resolveLiteLifeArgs(args, ctx.autoRecall);
       return 'error' in resolved ? [] : resolved.authSources;
     },
-    async run(args, signal) {
+    describeRead: (args): LiteReadDetail => {
+      const from = typeof args.from === 'string' ? args.from : 'all';
+      const to = typeof args.to === 'string' ? args.to : ctx.today;
+      const terms = Array.isArray(args.terms) ? args.terms.filter((t): t is string => typeof t === 'string' && !!t.trim()) : [];
+      const termPart = terms.length ? `（关键词：${terms.slice(0, 4).join('、')}）` : '';
+      return {
+        scope: from === 'all' ? 'all' : 'bounded',
+        description: `范围：${formatDateSpan(from, to)}${termPart}`,
+      };
+    },
+    async run(args, signal): Promise<unknown> {
       const resolved = resolveLiteLifeArgs(args, ctx.autoRecall);
       if ('error' in resolved) throw new LiteToolError(resolved.error);
       const { activeSources, memoryBlocked } = resolved;
@@ -477,10 +699,83 @@ export function createLiteTools(ctx: ToolsContext): LiteTool[] {
       }
       const rawPayload = (record.payload && typeof record.payload === 'object' ? record.payload : {}) as Record<string, unknown>;
       const enriched = record.life?.result ? await enrichLifeTaskPayload(record.life.result, rawPayload) : rawPayload;
-      return {
+      const fullPayload: Record<string, unknown> = {
         ...enriched,
         ...(memoryBlocked ? { memoryOff: true, note: '个人记忆自动使用已关闭，已跳过记忆仅检索其余来源。' } : {}),
       };
+      const items = Array.isArray(fullPayload.items) ? (fullPayload.items as Array<Record<string, unknown>>) : [];
+      const linkedLedgerItems = items.filter((it) => it.source === 'ledger');
+      const hasLinkedLedgerDetail = linkedLedgerItems.some(
+        (it) => typeof it.note === 'string' || typeof it.excerpt === 'string',
+      );
+
+      // 默认对关联账单剥离逐笔备注/摘录，仅保留关联关系、日期、金额与 linkedTotals；用户可主动切换含关联账单备注。
+      const minimalItems = hasLinkedLedgerDetail
+        ? items.map((it) => {
+            if (it.source !== 'ledger') return it;
+            const { note: _n, excerpt: _e, ...safe } = it;
+            return safe;
+          })
+        : items;
+      const minimalPayload: Record<string, unknown> = { ...fullPayload, items: minimalItems };
+
+      const from = record.period?.from ?? String(args.from ?? 'all');
+      const to = record.period?.to ?? String(args.to ?? ctx.today);
+      const sourceText = activeSources.map((s) => SOURCE_LABELS[s]).join('、');
+      const periodText = formatDateSpan(from, to);
+
+      const options: LiteReviewOption[] = [
+        {
+          id: 'summary',
+          label: hasLinkedLedgerDetail ? '发送精简结果（不含关联账单备注）' : '发送检索结果',
+          acceptLabel: items.length === 0 ? '告知模型无记录' : '发送结果',
+          fieldSummary:
+            items.length === 0
+              ? `${sourceText}（${periodText}）：未找到匹配记录（0 条）`
+              : `${sourceText}（${periodText}，共 ${items.length} 条）：已脱敏摘要与关联关系${hasLinkedLedgerDetail ? '（不含关联账单备注）' : ''}`,
+          payload: minimalPayload,
+          hasSensitiveDetail: items.length > 0,
+        },
+      ];
+      if (hasLinkedLedgerDetail) {
+        options.push({
+          id: 'detail',
+          label: `含关联账单备注（${linkedLedgerItems.length} 笔）`,
+          acceptLabel: '发送含备注结果',
+          fieldSummary: `${sourceText}（${periodText}，共 ${items.length} 条）：含关联账单脱敏备注与摘录`,
+          payload: fullPayload,
+          detailCount: linkedLedgerItems.length,
+          hasSensitiveDetail: true,
+        });
+      }
+
+      const deliveryLabel = `${sourceText}（${periodText}）`;
+      return {
+        __liteReview: true,
+        toolName: 'query_life',
+        label: sourceText,
+        sourceKeys: activeSources,
+        record,
+        localText: record.local,
+        periods: activeSources.map((source) => ({ source, from, to })),
+        options,
+        onApproved: (chosen) => {
+          ctx.onDelivery?.({
+            label: deliveryLabel,
+            level: chosen.id,
+            phase: 'confirmed',
+            ...(chosen.detailCount ? { detailCount: chosen.detailCount } : {}),
+            destination: formattedTarget,
+          });
+        },
+        onLocalOnly: () => {
+          ctx.onDelivery?.({
+            label: deliveryLabel,
+            level: 'local',
+            phase: 'local-only',
+          });
+        },
+      } satisfies LiteReviewPackage;
     },
   };
 
@@ -514,7 +809,15 @@ export function createLiteTools(ctx: ToolsContext): LiteTool[] {
       },
     },
     sources: () => ['plans'],
-    async run(args, signal) {
+    describeRead: (args): LiteReadDetail => {
+      const from = typeof args.from === 'string' ? args.from : '';
+      const to = typeof args.to === 'string' ? args.to : '';
+      const filter = typeof args.filter === 'string' ? args.filter : 'all';
+      const unbounded = !from && !to && filter === 'all';
+      const desc = from || to ? `范围：${from || '不限'} 至 ${to || '不限'}` : `分组：${filter === 'all' ? '全部安排' : filter}`;
+      return { scope: unbounded ? 'all' : 'bounded', description: desc };
+    },
+    async run(args, signal): Promise<LiteReviewPackage> {
       signal?.throwIfAborted();
       let from = '';
       if (args.from !== undefined) {
@@ -586,7 +889,7 @@ export function createLiteTools(ctx: ToolsContext): LiteTool[] {
         }
       };
 
-      const items = selected.slice(0, 50).map(({ bucket, bucketLabel, plan }, idx) => {
+      const itemsWithNote = selected.slice(0, 50).map(({ bucket, bucketLabel, plan }, idx) => {
         const cleanNote = plan.note.replace(/\s+/g, ' ').trim();
         const note = cleanNote.length > 300 ? `${cleanNote.slice(0, 300)}…` : cleanNote;
         return {
@@ -600,33 +903,95 @@ export function createLiteTools(ctx: ToolsContext): LiteTool[] {
           source: plan.sessionKey === MANUAL_PLAN_SESSION ? '手动创建' : '来自聊天',
         };
       });
-      const omitted = selected.length - items.length;
-      const payload = {
+      const itemsMinimal = itemsWithNote.map(({ note: _note, ...rest }) => rest);
+      const hasNotes = itemsWithNote.some((it) => !!it.note);
+      const omitted = selected.length - itemsWithNote.length;
+
+      const summaryPayload = {
         today: ctx.today,
         filter,
         total: selected.length,
         counts,
-        items,
+        items: itemsMinimal,
+        omitted,
+      };
+      const detailPayload = {
+        today: ctx.today,
+        filter,
+        total: selected.length,
+        counts,
+        items: itemsWithNote,
         omitted,
       };
 
-      const lines = items.map(
-        (it) =>
-          `${it.n}. [${it.bucketLabel}] ${it.dateLabel} · ${it.title}${it.note ? `（${it.note}）` : ''}`,
+      const lines = itemsWithNote.map(
+        (it) => `${it.n}. [${it.bucketLabel}] ${it.dateLabel} · ${it.title}${it.note ? `（${it.note}）` : ''}`,
       );
       if (omitted > 0) lines.push(`另有 ${omitted} 条未展示，可缩小分组或日期范围查询。`);
       const local = lines.length ? lines.join('\n') : '当前没有匹配的安排。';
 
-      ctx.records.push({
+      const record: TaskData = {
         label: '我的安排',
         sourceIds: ['plans'],
         ...(from && to ? { period: { from, to } } : {}),
         local,
-        payload,
+        payload: detailPayload,
         verify,
-      });
+      };
+      ctx.records.push(record);
       ctx.onObservation?.({ sourceKey: 'plans', label: '我的安排', verify });
-      return payload;
+
+      const options: LiteReviewOption[] = [
+        {
+          id: 'summary',
+          label: '标题、日期与分组',
+          acceptLabel: itemsMinimal.length === 0 ? '告知模型无安排' : '发送清单',
+          fieldSummary:
+            itemsMinimal.length === 0
+              ? '我的安排：当前没有匹配的安排（0 条）'
+              : `我的安排（共 ${itemsMinimal.length} 项）：含标题、日期与分组，不含备注正文`,
+          payload: summaryPayload,
+          hasSensitiveDetail: itemsMinimal.length > 0,
+        },
+      ];
+      if (hasNotes) {
+        options.push({
+          id: 'detail',
+          label: '含备注正文',
+          acceptLabel: '发送含备注清单',
+          fieldSummary: `我的安排（共 ${itemsWithNote.length} 项）：含标题、日期、分组与备注正文`,
+          payload: detailPayload,
+          detailCount: itemsWithNote.length,
+          hasSensitiveDetail: true,
+        });
+      }
+
+      return {
+        __liteReview: true,
+        toolName: 'query_plans',
+        label: '我的安排',
+        sourceKeys: ['plans'],
+        record,
+        localText: local,
+        periods: [{ source: 'plans', from: from || 'all', to: to || ctx.today }],
+        options,
+        onApproved: (chosen) => {
+          ctx.onDelivery?.({
+            label: '我的安排',
+            level: chosen.id,
+            phase: 'confirmed',
+            ...(chosen.detailCount ? { detailCount: chosen.detailCount } : {}),
+            destination: formattedTarget,
+          });
+        },
+        onLocalOnly: () => {
+          ctx.onDelivery?.({
+            label: '我的安排',
+            level: 'local',
+            phase: 'local-only',
+          });
+        },
+      };
     },
   };
 
@@ -650,7 +1015,17 @@ export function createLiteTools(ctx: ToolsContext): LiteTool[] {
       },
     },
     sources: () => ['habits'],
-    async run(args, signal) {
+    describeRead: (args): LiteReadDetail => {
+      const from = typeof args.from === 'string' ? args.from : 'all';
+      const to = typeof args.to === 'string' ? args.to : ctx.today;
+      const terms = Array.isArray(args.terms) ? args.terms.filter((t): t is string => typeof t === 'string' && !!t.trim()) : [];
+      const termPart = terms.length ? `（${terms.slice(0, 4).join('、')}）` : '';
+      return {
+        scope: from === 'all' ? 'all' : 'bounded',
+        description: `范围：${formatDateSpan(from, to)}${termPart}`,
+      };
+    },
+    async run(args, signal): Promise<LiteReviewPackage> {
       const record = await readTaskData(
         'query_habits',
         args,
@@ -660,10 +1035,14 @@ export function createLiteTools(ctx: ToolsContext): LiteTool[] {
       );
       ctx.records.push(record);
       ctx.onObservation?.({ sourceKey: 'habits', label: record.label, verify: record.verify });
-      const base = record.payload as { items: Array<{ name: string; days: number; first?: string; latest?: string }>; omitted: number };
+      const base = record.payload as {
+        items: Array<{ name: string; days: number; first?: string; latest?: string }>;
+        omitted: number;
+      };
       const from = String(args.from);
       const to = String(args.to);
       const datesByName = new Map<string, string[]>();
+      let totalDates = 0;
       await db.transaction('r', [db.habits, db.habitChecks], async () => {
         const habits = await db.habits.toArray();
         for (const item of base.items) {
@@ -675,9 +1054,21 @@ export function createLiteTools(ctx: ToolsContext): LiteTool[] {
             .toArray();
           const uniqueDays = [...new Set(checks.map((c) => c.day))].sort();
           datesByName.set(item.name, uniqueDays);
+          totalDates += Math.min(uniqueDays.length, 90);
         }
       });
-      return {
+
+      // 默认发送「名称 + 天数 + 首末日期」（不含逐日日期）；逐日日期仅在用户主动切换时发送。
+      const summaryPayload = {
+        items: base.items.map(({ name, days, first, latest }) => ({
+          name,
+          days,
+          ...(first ? { first } : {}),
+          ...(latest ? { latest } : {}),
+        })),
+        omitted: base.omitted,
+      };
+      const detailPayload = {
         items: base.items.map((item) => {
           const allDates = datesByName.get(item.name) ?? [];
           const dates = allDates.slice(0, 90);
@@ -689,13 +1080,75 @@ export function createLiteTools(ctx: ToolsContext): LiteTool[] {
         }),
         omitted: base.omitted,
       };
+
+      const periodText = formatDateSpan(from, to);
+      const options: LiteReviewOption[] = [
+        {
+          id: 'summary',
+          label: '名称、天数与首末日期',
+          acceptLabel: base.items.length === 0 ? '告知模型无打卡' : '发送汇总',
+          fieldSummary:
+            base.items.length === 0
+              ? `习惯打卡（${periodText}）：未找到匹配习惯（0 项）`
+              : `习惯打卡（${periodText}，共 ${base.items.length} 项）：含名称、天数与首末日期，不含逐日日期`,
+          payload: summaryPayload,
+          hasSensitiveDetail: false,
+        },
+      ];
+      if (totalDates > 0) {
+        options.push({
+          id: 'detail',
+          label: `含逐日日期（共 ${totalDates} 天）`,
+          acceptLabel: '发送含日期明细',
+          fieldSummary: `习惯打卡（${periodText}，共 ${base.items.length} 项）：含名称、天数与逐日打卡日期（共 ${totalDates} 天）`,
+          payload: detailPayload,
+          detailCount: totalDates,
+          hasSensitiveDetail: true,
+        });
+      }
+
+      const deliveryLabel = `习惯打卡（${periodText}）`;
+      return {
+        __liteReview: true,
+        toolName: 'query_habits',
+        label: '习惯打卡',
+        sourceKeys: ['habits'],
+        record,
+        localText: record.local,
+        periods: [{ source: 'habits', from, to }],
+        options,
+        onApproved: (chosen) => {
+          ctx.onDelivery?.({
+            label: deliveryLabel,
+            level: chosen.id,
+            phase: 'confirmed',
+            ...(chosen.detailCount ? { detailCount: chosen.detailCount } : {}),
+            destination: formattedTarget,
+          });
+        },
+        onLocalOnly: () => {
+          ctx.onDelivery?.({
+            label: deliveryLabel,
+            level: 'local',
+            phase: 'local-only',
+          });
+        },
+      };
     },
   };
 
   const queryRecords: LiteTool = {
     schema: recordTool,
     sources: () => ['ledger', 'diary', 'habits'],
-    async run(args, signal) {
+    describeRead: (args): LiteReadDetail => {
+      const from = typeof args.from === 'string' ? args.from : 'all';
+      const to = typeof args.to === 'string' ? args.to : ctx.today;
+      return {
+        scope: from === 'all' ? 'all' : 'bounded',
+        description: `范围：${formatDateSpan(from, to)}（跨账单、日记与打卡汇总）`,
+      };
+    },
+    async run(args, signal): Promise<LiteReviewPackage> {
       const record = await readTaskData(
         'query_records',
         args,
@@ -723,11 +1176,51 @@ export function createLiteTools(ctx: ToolsContext): LiteTool[] {
       })();
       const unionDates = new Set([...ledgerDates, ...life.habit, ...life.diary]);
       const summary = sanitizeLedgerSummary(result.summary, plan.types, new Set());
-      return {
+      const summaryPayload = {
         from: plan.from,
         to: plan.to,
         ...summary,
         distinctActivityDays: unionDates.size,
+      };
+      const periodText = formatDateSpan(plan.from, plan.to);
+      const deliveryLabel = `活动与消费（${periodText}）`;
+      return {
+        __liteReview: true,
+        toolName: 'query_records',
+        label: '活动与消费',
+        sourceKeys: ['ledger', 'diary', 'habits'],
+        record,
+        localText: record.local,
+        periods: (['ledger', 'diary', 'habits'] as const).map((source) => ({ source, from: plan.from, to: plan.to })),
+        options: [
+          {
+            id: 'summary',
+            label: '仅发送汇总',
+            acceptLabel: '发送汇总',
+            fieldSummary: `活动与消费汇总（${periodText}）：仅净支出、笔数与活动天数，不含逐笔明细或日记正文`,
+            payload: summaryPayload,
+            hasSensitiveDetail: false,
+          },
+        ],
+        onApproved: () => {
+          const delivery: DeliveryRecord = {
+            label: deliveryLabel,
+            level: 'summary',
+            phase: 'confirmed',
+            destination: formattedTarget,
+          };
+          review.delivery = delivery;
+          ctx.onDelivery?.(delivery);
+        },
+        onLocalOnly: () => {
+          const delivery: DeliveryRecord = {
+            label: deliveryLabel,
+            level: 'local',
+            phase: 'local-only',
+          };
+          review.delivery = delivery;
+          ctx.onDelivery?.(delivery);
+        },
       };
     },
   };
@@ -737,7 +1230,8 @@ export function createLiteTools(ctx: ToolsContext): LiteTool[] {
       type: 'function',
       function: {
         name: 'ledger_trial',
-        description: '对已查询账单 ref（如 L1）进行本机试算：查看、排除或恢复指定 1-based 行号，不改变原账。每次均返回完整当前状态与合计。',
+        description:
+          '对已获准逐笔分析的账单 ref（如 L1）进行本机试算：查看、排除或恢复指定 1-based 行号，不改变原账。若原账单仅获准汇总，不含逐笔行号。',
         parameters: {
           type: 'object',
           required: ['ref', 'op'],
@@ -764,6 +1258,18 @@ export function createLiteTools(ctx: ToolsContext): LiteTool[] {
       const op = args.op as 'inspect' | 'exclude' | 'restore' | 'reset';
       const entry = ctx.ledgerRefs.get(ref);
       if (!entry) throw new LiteToolError(`未找到账单引用 ${ref}，请先调用 query_ledger 查询。`);
+      if (entry.approvedLevel === 'none') {
+        throw new LiteToolError(`账单引用 ${ref} 仅在本机查看，未获准发给模型。`);
+      }
+      if (entry.approvedDestinationKey && entry.approvedDestinationKey !== destinationKey(ctx.destination)) {
+        throw new LiteToolError(`模型目的地已变化，请重新调用 query_ledger 核对账单。`);
+      }
+      const hasDetailPermission = entry.approvedLevel === 'detail';
+      if (!hasDetailPermission && (op === 'exclude' || op === 'restore')) {
+        throw new LiteToolError(
+          `账单引用 ${ref} 当前仅获准汇总，未包含逐笔行号；若需按具体条目试算，请改用 query_ledger(analysis="detail") 经用户确认逐笔后再试算，或提示用户在下方账单卡使用「本机试算」。`,
+        );
+      }
 
       const currentReview = entry.review;
       const groupCount = currentReview.results.length;
@@ -806,6 +1312,8 @@ export function createLiteTools(ctx: ToolsContext): LiteTool[] {
       } catch (err) {
         throw new LiteToolError(err instanceof Error ? err.message : '账本或查询条件已变化，请重新查询');
       }
+      // 保留原账单的真实外发交付记录，试算不覆盖原外发状态。
+      if (currentReview.delivery && !nextReview.delivery) nextReview.delivery = currentReview.delivery;
 
       ctx.ledgerRefs.set(ref, { ...entry, review: nextReview });
       const trial = trialFor(nextReview)!;
@@ -859,6 +1367,20 @@ export function createLiteTools(ctx: ToolsContext): LiteTool[] {
         review: nextReview,
       });
 
+      // 试算严格继承原账单许可上限：仅获准汇总时绝不返回 remainingRows、excluded 备注或逐笔行号。
+      if (!hasDetailPermission) {
+        return {
+          ref,
+          group: g,
+          op,
+          changed,
+          excludedCount: excluded.length,
+          totalFen,
+          originalTotalFen,
+          note: '原账单仅获准汇总，未附逐笔行号与剩余明细。如需按条目试算，请改用逐笔查询经用户确认，或由用户在下方账单卡手动勾选。',
+        };
+      }
+
       return {
         ref,
         group: g,
@@ -894,26 +1416,32 @@ export function createLiteTools(ctx: ToolsContext): LiteTool[] {
     },
   };
 
+  /** 扩展联网防泄漏检查：覆盖日记、心愿、记忆、账单、习惯名称（>=3字）与安排标题，避免短专有名词旁路泄露到搜索服务。 */
   const copiesLitePrivateText = (query: string, records: readonly TaskData[]): boolean => {
     const norm = (s: string) => s.normalize('NFKC').toLowerCase().replace(/[\s\u200b-\u200f\ufeff]/gu, '');
     const q = norm(query);
     if (!q) return false;
     const userQ = norm(ctx.question);
-    const leaked = (raw: unknown): boolean => {
+    const leaked = (raw: unknown, minLen = 6): boolean => {
       if (typeof raw !== 'string') return false;
       const frag = norm(raw);
-      return frag.length >= 6 && !userQ.includes(frag) && q.includes(frag);
+      return frag.length >= minLen && !userQ.includes(frag) && q.includes(frag);
     };
     for (const r of records) {
+      if (r.subjects?.length) {
+        for (const subject of r.subjects) {
+          if (leaked(subject, 3)) return true;
+        }
+      }
       if (r.life?.result?.rows) {
         for (const row of r.life.result.rows) {
-          if (leaked(row.title) || leaked(row.detail)) return true;
+          if (leaked(row.title, 3) || leaked(row.detail, row.source === 'memory' ? 4 : 6)) return true;
         }
       }
       if (r.ledger?.results) {
         for (const res of r.ledger.results) {
           for (const row of res.rows ?? []) {
-            if (leaked(row.clue?.snippet) || leaked(row.label)) return true;
+            if (leaked(row.clue?.merchant, 3) || leaked(row.clue?.snippet, 6) || leaked(row.label, 6)) return true;
           }
         }
       }
@@ -921,7 +1449,15 @@ export function createLiteTools(ctx: ToolsContext): LiteTool[] {
         const items = (r.payload as { items?: Array<{ title?: unknown; note?: unknown }> }).items;
         if (Array.isArray(items)) {
           for (const item of items) {
-            if (leaked(item?.note) || leaked(item?.title)) return true;
+            if (leaked(item?.title, 3) || leaked(item?.note, 6)) return true;
+          }
+        }
+      }
+      if (r.sourceIds?.includes('habits') && r.payload && typeof r.payload === 'object') {
+        const items = (r.payload as { items?: Array<{ name?: unknown }> }).items;
+        if (Array.isArray(items)) {
+          for (const item of items) {
+            if (leaked(item?.name, 3)) return true;
           }
         }
       }
@@ -952,6 +1488,7 @@ export function createLiteTools(ctx: ToolsContext): LiteTool[] {
       },
     },
     sources: () => [],
+    external: true,
     async run(args, signal) {
       const query = typeof args.query === 'string' ? args.query.trim() : '';
       if (!query || query.length > 600) {
