@@ -16,7 +16,7 @@ import {
 } from '../memoryGuard';
 import { currentMemories } from '../memoryRecall';
 import type { LifeChatMessage } from '../types';
-import { getActiveAiConfig } from './aiProviderRepo';
+import { enableLifeAi, getLifeAiStatus, type LifeAiDestination } from './lifeAiStatus';
 import { requestAiChat } from './aiRepo';
 import {
   applyAutoMemoryOps,
@@ -55,20 +55,25 @@ export interface OrganizedMemoryCandidate {
   selected: boolean;
 }
 
-export interface OrganizeHistoryResult {
-  scannedTurns: number;
-  mode: 'ai' | 'local';
-  candidates: OrganizedMemoryCandidate[];
-  filteredCount: number;
-  note?: string;
+interface ReviewOptions {
+  signal?: AbortSignal;
+  confirmEnable?: (destination: LifeAiDestination) => Promise<boolean>;
 }
 
-export interface ConsolidateMemoriesResult {
-  totalCount: number;
+interface ReviewResult {
   mode: 'ai' | 'local';
   candidates: OrganizedMemoryCandidate[];
   filteredCount: number;
   note?: string;
+  configureAi?: boolean;
+}
+
+export interface OrganizeHistoryResult extends ReviewResult {
+  scannedTurns: number;
+}
+
+export interface ConsolidateMemoriesResult extends ReviewResult {
+  totalCount: number;
 }
 
 interface PendingSyncState {
@@ -509,6 +514,46 @@ export function candidatesToAutoOps(candidates: readonly OrganizedMemoryCandidat
   return ops;
 }
 
+/** 确有可整理素材才询问。缺少配置、读取失败和选择仅本机均不会联网。 */
+async function reviewAccess({ signal, confirmEnable }: ReviewOptions) {
+  const status = await getLifeAiStatus();
+  signal?.throwIfAborted();
+  if (!('destination' in status)) {
+    return { note: status.message, configureAi: status.kind !== 'unavailable' };
+  }
+  if (status.kind === 'disabled') {
+    if (!await confirmEnable?.(status.destination)) return { note: '生活 AI 已关闭' };
+    try { await enableLifeAi(status.destination, signal); }
+    catch {
+      signal?.throwIfAborted();
+      return { note: '未能开启生活 AI，请检查配置后重试' };
+    }
+  }
+  return { destination: status.destination };
+}
+
+/** 请求发出前和结果采用前再次核对授权，后台整理还须保留自动记忆开关。 */
+async function requestMemoryAi(
+  prompt: string, payload: string, destination: LifeAiDestination,
+  signal?: AbortSignal, automatic = false,
+): Promise<string> {
+  const check = async () => {
+    const state = await getLifeAiStatus();
+    if (state.kind !== 'ready' || state.destination.baseUrl !== destination.baseUrl
+      || state.destination.model !== destination.model || (automatic && await getSetting('life.autoRemember') !== true)) {
+      throw new Error('AI 配置或授权已变化');
+    }
+    signal?.throwIfAborted();
+  };
+  const raw = await requestAiChat({
+    messages: [{ role: 'system', content: prompt }, { role: 'user', content: payload }],
+    expectedDestination: destination, beforeSubmit: check,
+    jsonDecision: true, privateContent: true, requireComplete: true, signal,
+  });
+  await check();
+  return raw;
+}
+
 async function runAiExtraction(params: {
   snippets: readonly string[];
   existing: readonly PersonalMemory[];
@@ -535,18 +580,7 @@ async function runAiExtraction(params: {
     近期用户对话: params.snippets,
   });
 
-  const raw = await requestAiChat({
-    messages: [
-      { role: 'system', content: EXTRACTOR_SYSTEM_PROMPT },
-      { role: 'user', content: payload },
-    ],
-    expectedDestination: params.destination,
-    jsonDecision: true,
-    privateContent: true,
-    requireComplete: true,
-    signal: params.signal,
-  });
-
+  const raw = await requestMemoryAi(EXTRACTOR_SYSTEM_PROMPT, payload, params.destination, params.signal, params.mode === 'auto');
   return parseExtractionResponse(raw, aliasMap, params.existing, params.mode);
 }
 
@@ -554,9 +588,7 @@ async function runAiExtraction(params: {
  * 历史对话冷启动整理（「从近期聊天整理」）。
  * 优先调用用户已配置的 AI 进行语义提炼与去重更新；未开启/未配置 AI 时自动回退到本机规则提取。
  */
-export async function organizeMemoriesFromHistory(options: {
-  signal?: AbortSignal;
-} = {}): Promise<OrganizeHistoryResult> {
+export async function organizeMemoriesFromHistory(options: ReviewOptions = {}): Promise<OrganizeHistoryResult> {
   const snippets = await collectRecentChatSnippets();
   if (!snippets.length) {
     return {
@@ -568,31 +600,21 @@ export async function organizeMemoriesFromHistory(options: {
     };
   }
 
-  const [existing, accountNames, aiEnabled, config] = await Promise.all([
-    listPersonalMemories(),
-    listSafeAccountNames(),
-    getSetting('life.aiEnabled'),
-    getActiveAiConfig(),
-  ]);
-
-  const canUseAi = aiEnabled === true && !!config.baseUrl.trim() && !!config.model.trim() && !!config.apiKey?.trim();
-  if (!canUseAi) {
-    const candidates = extractLocalFallbackCandidates(snippets, existing);
-    return {
-      scannedTurns: snippets.length,
-      mode: 'local',
-      candidates,
-      filteredCount: 0,
-      note: '未开启或未配置 AI，已使用本机规则提炼。',
-    };
-  }
+  const existing = await listPersonalMemories();
+  const local = (note: string, configureAi = false): OrganizeHistoryResult => ({
+    scannedTurns: snippets.length, mode: 'local', filteredCount: 0,
+    candidates: extractLocalFallbackCandidates(snippets, existing), note, configureAi,
+  });
+  const access = await reviewAccess(options);
+  if (!access.destination) return local(access.note, access.configureAi);
+  const accountNames = await listSafeAccountNames();
 
   try {
     const { candidates, filteredCount } = await runAiExtraction({
       snippets,
       existing,
       accountNames,
-      destination: { baseUrl: config.baseUrl.trim(), model: config.model.trim() },
+      destination: access.destination,
       mode: 'manual-confirm',
       signal: options.signal,
     });
@@ -604,17 +626,7 @@ export async function organizeMemoriesFromHistory(options: {
     };
   } catch (error) {
     if (options.signal?.aborted) throw error;
-    const localCandidates = extractLocalFallbackCandidates(snippets, existing);
-    if (localCandidates.length) {
-      return {
-        scannedTurns: snippets.length,
-        mode: 'local',
-        candidates: localCandidates,
-        filteredCount: 0,
-        note: 'AI 整理暂不可用，已切换为本机规则提炼。',
-      };
-    }
-    throw error;
+    return local('AI 整理未完成，可稍后重试');
   }
 }
 
@@ -622,9 +634,7 @@ export async function organizeMemoriesFromHistory(options: {
  * 已有记忆「一键去重瘦身」：合并同主题碎片、去除一次性动作状态、清理重复/已替代旧记忆。
  * 未开启或未配置 AI 时自动使用本机规则完成去重与精简，始终需用户勾选确认后再写入。
  */
-export async function consolidateExistingMemories(options: {
-  signal?: AbortSignal;
-} = {}): Promise<ConsolidateMemoriesResult> {
+export async function consolidateExistingMemories(options: ReviewOptions = {}): Promise<ConsolidateMemoriesResult> {
   const existing = await listPersonalMemories();
   if (!existing.length) {
     return {
@@ -646,21 +656,12 @@ export async function consolidateExistingMemories(options: {
     };
   }
 
-  const [aiEnabled, config] = await Promise.all([
-    getSetting('life.aiEnabled'),
-    getActiveAiConfig(),
-  ]);
-  const canUseAi = aiEnabled === true && !!config.baseUrl.trim() && !!config.model.trim() && !!config.apiKey?.trim();
-  if (!canUseAi) {
-    const candidates = consolidateLocalFallback(existing);
-    return {
-      totalCount: existing.length,
-      mode: 'local',
-      candidates,
-      filteredCount: 0,
-      note: candidates.length ? undefined : '现有记忆已经很精炼，暂未发现可合并或清理的条目。',
-    };
-  }
+  const local = (note: string, configureAi = false): ConsolidateMemoriesResult => ({
+    totalCount: existing.length, mode: 'local', filteredCount: 0,
+    candidates: consolidateLocalFallback(existing), note, configureAi,
+  });
+  const access = await reviewAccess(options);
+  if (!access.destination) return local(access.note, access.configureAi);
 
   const aliasMap = new Map<string, PersonalMemory>();
   const listPayload = existing.map((item, idx) => {
@@ -675,17 +676,7 @@ export async function consolidateExistingMemories(options: {
   });
 
   try {
-    const raw = await requestAiChat({
-      messages: [
-        { role: 'system', content: CONSOLIDATE_SYSTEM_PROMPT },
-        { role: 'user', content: JSON.stringify({ 现有记忆: listPayload }) },
-      ],
-      expectedDestination: { baseUrl: config.baseUrl.trim(), model: config.model.trim() },
-      jsonDecision: true,
-      privateContent: true,
-      requireComplete: true,
-      signal: options.signal,
-    });
+    const raw = await requestMemoryAi(CONSOLIDATE_SYSTEM_PROMPT, JSON.stringify({ 现有记忆: listPayload }), access.destination, options.signal);
     const { candidates, filteredCount } = parseExtractionResponse(raw, aliasMap, existing, 'manual-confirm');
     return {
       totalCount: existing.length,
@@ -695,17 +686,7 @@ export async function consolidateExistingMemories(options: {
     };
   } catch (error) {
     if (options.signal?.aborted) throw error;
-    const localCandidates = consolidateLocalFallback(existing);
-    if (localCandidates.length) {
-      return {
-        totalCount: existing.length,
-        mode: 'local',
-        candidates: localCandidates,
-        filteredCount: 0,
-        note: 'AI 整理暂不可用，已切换为本机去重规则。',
-      };
-    }
-    throw error;
+    return local('AI 去重未完成，可稍后重试');
   }
 }
 
@@ -757,15 +738,9 @@ export async function recordTurnAndMaybeAutoSync(params: {
   if (syncInFlight || state.pending.length < minTurns) return undefined;
   if (cooldownMs > 0 && state.lastSyncAt > 0 && Date.now() - state.lastSyncAt < cooldownMs) return undefined;
 
-  const [aiEnabled, autoRemember, config] = await Promise.all([
-    getSetting('life.aiEnabled'),
-    getSetting('life.autoRemember'),
-    getActiveAiConfig(),
-  ]);
-  if (aiEnabled !== true || autoRemember !== true) return undefined;
-  const baseUrl = config.baseUrl.trim();
-  const model = config.model.trim();
-  if (!baseUrl || !model || !config.apiKey?.trim()) return undefined;
+  const [status, autoRemember] = await Promise.all([getLifeAiStatus(), getSetting('life.autoRemember')]);
+  if (status.kind !== 'ready' || autoRemember !== true || params.signal?.aborted) return undefined;
+  const { baseUrl, model } = status.destination;
   if (params.destination && (params.destination.baseUrl !== baseUrl || params.destination.model !== model)) {
     return undefined;
   }

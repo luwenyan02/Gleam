@@ -2,19 +2,20 @@ import { isActionDay, parseActionProposal, proposalSchema, type ActionProposal }
 import { PLAN_BUCKETS, formatPlanDate, groupAssistantPlans, type PlanBucket, type PlanFilter } from '../assistantPlanGroups';
 import { formatModelDestination } from '../aiModels';
 import { webSearchEndpoint } from '../chatWebSearch';
-import type { DeliveryRecord } from '../deliveryState';
+import { ledgerDelivery, lifeDeliveryScope, lifeFields, type DeliveryRecord } from '../deliveryState';
 import { MANUAL_PLAN_SESSION, listAssistantPlans, type AssistantPlan } from '../repo/assistantActionRepo';
 import { db } from '../db';
 import { clueText, evidenceLimitMessage, evidencePreview } from '../ledgerEvidence';
 import { taskQueryTool } from '../ledgerPlan';
 import { lifeTool } from '../lifeSearchPlan';
+import { isObject } from '../mcpSchema';
 import { searchBlocked } from '../outbound';
 import { copiesPrivateText } from '../repo/agentFacts';
 import { AiConfigError, requestAiChat } from '../repo/aiRepo';
 import type { LifeSource as LifeSearchSource } from '../repo/lifeEvidence';
 import { recordTool } from '../recordPlan';
 import { dayKey } from '../repo/entryRepo';
-import { recheck, trialFor, type TrialEdit } from '../repo/ledgerRecheck';
+import { recheck, trialFor, trialReply, type TrialEdit } from '../repo/ledgerRecheck';
 import type { QueryReview } from '../repo/ledgerPlanner';
 import { matchingLifeDays } from '../repo/recordDays';
 import { enrichLifeTaskPayload, readTaskData, type TaskData } from '../repo/taskData';
@@ -57,11 +58,22 @@ export interface LiteTrialSnapshot {
 
 export type ApprovedLedgerLevel = 'none' | 'summary' | 'audit' | 'detail';
 
+interface ApprovedTrialRow extends LiteTrialExcludedItem {
+  date: string;
+  linkedRefundOf?: number;
+}
+
+interface ApprovedLedgerGroup {
+  totalFen?: number;
+  rows?: ApprovedTrialRow[];
+}
+
 export interface LedgerRefEntry {
   review: QueryReview;
   createdTurnCursor: number;
   originalRecord: TaskData;
   approvedLevel: ApprovedLedgerLevel;
+  approvedGroups?: ApprovedLedgerGroup[];
   approvedDestinationKey?: string;
 }
 
@@ -227,10 +239,20 @@ function formatDateSpan(from: string, to: string): string {
 interface ProjectedLedgerGroup {
   summaryPayload: Record<string, unknown>;
   auditPayload?: Record<string, unknown>;
-  detailPayload?: Record<string, unknown>;
+  detailPayload?: Record<string, unknown> & { rows: ApprovedTrialRow[] };
   detailRowCount: number;
   sensitiveGroupLabels: string[];
   sensitiveGroupBy?: string;
+}
+
+function trialAmountKey(types: readonly string[], summary: QueryReview['results'][number]['summary']) {
+  if (types.includes('expense')) return 'expenseFen';
+  if (types.includes('income')) return 'incomeFen';
+  if (types.includes('transfer')) return 'transferFen';
+  if (types.includes('loan')) return 'loanFen';
+  if (types.includes('refund')) return 'refundFen';
+  if (types.includes('reimbursement') && summary.reimbursementFen != null) return 'reimbursementFen';
+  return 'incomeFen';
 }
 
 async function projectLedgerGroupVariants(
@@ -342,7 +364,7 @@ async function projectLedgerGroupVariants(
       amountFen: isRefund ? -row.amount : row.amount,
       ...(row.clue.category ? { category: row.clue.category } : {}),
       ...(row.clue.merchant ? { merchant: row.clue.merchant } : {}),
-      note: safeNote || row.label,
+      note: safeNote ?? '',
       ...(refundTarget != null ? { linkedRefundOf: refundTarget } : {}),
       ...(row.netFen !== undefined ? { netFen: row.netFen } : {}),
       _offsetFen: offsetFen,
@@ -406,7 +428,7 @@ async function projectLedgerGroupVariants(
   }
 
   // 3. 逐笔明细载荷（仅在用户主动切换并批准逐笔时才发送）。
-  let detailPayload: Record<string, unknown> | undefined;
+  let detailPayload: ProjectedLedgerGroup['detailPayload'];
   const detailOverLimit = evidenceLimitMessage(singleGroupReview, 'detail');
   if (!detailOverLimit && hasCompleteRows && result.totalRows <= 50) {
     const projectedRows = rows.map(({ _offsetFen, ...item }) => {
@@ -473,6 +495,7 @@ export function createLiteTools(ctx: ToolsContext): LiteTool[] {
       const spanText = spans.length ? [...new Set(spans)].join('；') : `截至 ${ctx.today}`;
       return {
         scope: unbounded ? 'all' : 'bounded',
+        periods: queries.map(q => ({from:String(q?.from),to:String(q?.to)})),
         description: `范围：${spanText}（用途：核对账单）`,
       };
     },
@@ -567,19 +590,27 @@ export function createLiteTools(ctx: ToolsContext): LiteTool[] {
         options,
         onApproved: (chosen) => {
           refEntry.approvedLevel = chosen.id;
+          // 一份明细核对可含仅汇总的组。只保留本组实际获准的合计和脱敏行，不能凭整份查询的等级补回字段。
+          const groups = isObject(chosen.payload) && Array.isArray(chosen.payload.groups) ? chosen.payload.groups : [];
+          refEntry.approvedGroups = variants.map((variant, i) => {
+            const group = groups[i];
+            if (!isObject(group) || group.group !== i + 1) return {};
+            const key = trialAmountKey(review.plans[i].types, review.results[i].summary);
+            const total = isObject(group.summary) ? group.summary[key] : undefined;
+            const rows = chosen.id === 'detail' && group === variant.detailPayload
+              ? variant.detailPayload.rows.map(({ n, date, amountFen, note, linkedRefundOf }) =>
+                  ({ n, date, amountFen, note, linkedRefundOf }))
+              : undefined;
+            return { totalFen: typeof total === 'number' ? total : undefined, rows };
+          });
           refEntry.approvedDestinationKey = destinationKey(ctx.destination);
-          const delivery: DeliveryRecord = {
-            label: deliveryLabel,
-            level: chosen.id,
-            phase: 'confirmed',
-            ...(chosen.detailCount ? { detailCount: chosen.detailCount } : {}),
-            destination: formattedTarget,
-          };
+          const delivery = ledgerDelivery(deliveryLabel, formattedTarget, chosen.payload);
           review.delivery = delivery;
           ctx.onDelivery?.(delivery);
         },
         onLocalOnly: () => {
           refEntry.approvedLevel = 'none';
+          refEntry.approvedGroups = undefined;
           const delivery: DeliveryRecord = {
             label: deliveryLabel,
             level: 'local',
@@ -670,7 +701,7 @@ export function createLiteTools(ctx: ToolsContext): LiteTool[] {
       const terms = Array.isArray(args.terms) ? args.terms.filter((t): t is string => typeof t === 'string' && !!t.trim()) : [];
       const termPart = terms.length ? `（关键词：${terms.slice(0, 4).join('、')}）` : '';
       return {
-        scope: from === 'all' ? 'all' : 'bounded',
+        scope: from === 'all' ? 'all' : 'bounded', periods: [{from,to}],
         description: `范围：${formatDateSpan(from, to)}${termPart}`,
       };
     },
@@ -705,6 +736,8 @@ export function createLiteTools(ctx: ToolsContext): LiteTool[] {
       };
       const items = Array.isArray(fullPayload.items) ? (fullPayload.items as Array<Record<string, unknown>>) : [];
       const linkedLedgerItems = items.filter((it) => it.source === 'ledger');
+      const life = lifeDeliveryScope(fullPayload);
+      const fields = lifeFields(life);
       const hasLinkedLedgerDetail = linkedLedgerItems.some(
         (it) => typeof it.note === 'string' || typeof it.excerpt === 'string',
       );
@@ -732,7 +765,7 @@ export function createLiteTools(ctx: ToolsContext): LiteTool[] {
           fieldSummary:
             items.length === 0
               ? `${sourceText}（${periodText}）：未找到匹配记录（0 条）`
-              : `${sourceText}（${periodText}，共 ${items.length} 条）：已脱敏摘要与关联关系${hasLinkedLedgerDetail ? '（不含关联账单备注）' : ''}`,
+              : `${sourceText}（${periodText}，共 ${items.length} 条）：${fields ? '含' + fields : '已脱敏摘要与关联关系'}${hasLinkedLedgerDetail ? '（不含关联账单备注）' : ''}`,
           payload: minimalPayload,
           hasSensitiveDetail: items.length > 0,
         },
@@ -742,7 +775,7 @@ export function createLiteTools(ctx: ToolsContext): LiteTool[] {
           id: 'detail',
           label: `含关联账单备注（${linkedLedgerItems.length} 笔）`,
           acceptLabel: '发送含备注结果',
-          fieldSummary: `${sourceText}（${periodText}，共 ${items.length} 条）：含关联账单脱敏备注与摘录`,
+          fieldSummary: `${sourceText}（${periodText}，共 ${items.length} 条）：含${fields ? fields + '、' : ''}关联账单脱敏备注与摘录`,
           payload: fullPayload,
           detailCount: linkedLedgerItems.length,
           hasSensitiveDetail: true,
@@ -762,6 +795,7 @@ export function createLiteTools(ctx: ToolsContext): LiteTool[] {
         onApproved: (chosen) => {
           ctx.onDelivery?.({
             label: deliveryLabel,
+            life,
             level: chosen.id,
             phase: 'confirmed',
             ...(chosen.detailCount ? { detailCount: chosen.detailCount } : {}),
@@ -978,6 +1012,7 @@ export function createLiteTools(ctx: ToolsContext): LiteTool[] {
         onApproved: (chosen) => {
           ctx.onDelivery?.({
             label: '我的安排',
+            life: {},
             level: chosen.id,
             phase: 'confirmed',
             ...(chosen.detailCount ? { detailCount: chosen.detailCount } : {}),
@@ -1021,7 +1056,7 @@ export function createLiteTools(ctx: ToolsContext): LiteTool[] {
       const terms = Array.isArray(args.terms) ? args.terms.filter((t): t is string => typeof t === 'string' && !!t.trim()) : [];
       const termPart = terms.length ? `（${terms.slice(0, 4).join('、')}）` : '';
       return {
-        scope: from === 'all' ? 'all' : 'bounded',
+        scope: from === 'all' ? 'all' : 'bounded', periods: [{from,to}],
         description: `范围：${formatDateSpan(from, to)}${termPart}`,
       };
     },
@@ -1120,6 +1155,7 @@ export function createLiteTools(ctx: ToolsContext): LiteTool[] {
         onApproved: (chosen) => {
           ctx.onDelivery?.({
             label: deliveryLabel,
+            life: {},
             level: chosen.id,
             phase: 'confirmed',
             ...(chosen.detailCount ? { detailCount: chosen.detailCount } : {}),
@@ -1144,7 +1180,7 @@ export function createLiteTools(ctx: ToolsContext): LiteTool[] {
       const from = typeof args.from === 'string' ? args.from : 'all';
       const to = typeof args.to === 'string' ? args.to : ctx.today;
       return {
-        scope: from === 'all' ? 'all' : 'bounded',
+        scope: from === 'all' ? 'all' : 'bounded', periods: [{from,to}],
         description: `范围：${formatDateSpan(from, to)}（跨账单、日记与打卡汇总）`,
       };
     },
@@ -1252,7 +1288,8 @@ export function createLiteTools(ctx: ToolsContext): LiteTool[] {
         },
       },
     },
-    sources: () => [],
+    sources: (args) => ctx.ledgerRefs.has(String(args.ref)) ? ['ledger'] : [],
+    describeRead: (args) => queryLedger.describeRead!({ queries: ctx.ledgerRefs.get(String(args.ref))?.review.plans }),
     async run(args, signal) {
       const ref = String(args.ref ?? '');
       const op = args.op as 'inspect' | 'exclude' | 'restore' | 'reset';
@@ -1261,14 +1298,8 @@ export function createLiteTools(ctx: ToolsContext): LiteTool[] {
       if (entry.approvedLevel === 'none') {
         throw new LiteToolError(`账单引用 ${ref} 仅在本机查看，未获准发给模型。`);
       }
-      if (entry.approvedDestinationKey && entry.approvedDestinationKey !== destinationKey(ctx.destination)) {
+      if (entry.approvedDestinationKey !== destinationKey(ctx.destination)) {
         throw new LiteToolError(`模型目的地已变化，请重新调用 query_ledger 核对账单。`);
-      }
-      const hasDetailPermission = entry.approvedLevel === 'detail';
-      if (!hasDetailPermission && (op === 'exclude' || op === 'restore')) {
-        throw new LiteToolError(
-          `账单引用 ${ref} 当前仅获准汇总，未包含逐笔行号；若需按具体条目试算，请改用 query_ledger(analysis="detail") 经用户确认逐笔后再试算，或提示用户在下方账单卡使用「本机试算」。`,
-        );
       }
 
       const currentReview = entry.review;
@@ -1282,7 +1313,18 @@ export function createLiteTools(ctx: ToolsContext): LiteTool[] {
         throw new LiteToolError(`组号无效：${String(rawGroup)}，有效范围为 1 至 ${groupCount}。`);
       }
       const groupIdx = g - 1;
-      const groupTotalRows = (trialFor(currentReview)?.original ?? currentReview).results[groupIdx]?.totalRows ?? 0;
+      const group = entry.approvedGroups?.[groupIdx];
+      const previous = trialFor(currentReview);
+      const groupTotalRows = (previous?.original ?? currentReview).results[groupIdx].totalRows;
+      if (!group || (groupTotalRows && group.totalFen == null && !group.rows)) {
+        throw new LiteToolError(`账单引用 ${ref} 第 ${g} 组未获准发送金额。请重新查询并核对账单。`);
+      }
+      const approvedRows = group.rows;
+      if (!approvedRows && (op === 'exclude' || op === 'restore')) {
+        throw new LiteToolError(
+          `账单引用 ${ref} 第 ${g} 组仅获准汇总，未包含逐笔行号。请重新查询并核对逐笔明细，或使用账单卡上的本机试算。`,
+        );
+      }
 
       const rawRows = args.rows as number[] | undefined;
       if ((op === 'inspect' || op === 'reset') && rawRows !== undefined) {
@@ -1298,13 +1340,17 @@ export function createLiteTools(ctx: ToolsContext): LiteTool[] {
       }
 
       const key = `${ref}:${g}`;
-      const prevRemoved = new Set(trialFor(currentReview)?.removed ?? []);
+      const prevRemoved = previous?.rows[groupIdx].flatMap((line, i) => line.excluded ? [i] : []) ?? [];
       if (!ctx.turnStartRemoved.has(key)) ctx.turnStartRemoved.set(key, new Set(prevRemoved));
 
-      const edit: TrialEdit =
-        op === 'inspect' || op === 'reset'
-          ? { op }
-          : { op, group: groupIdx, indices: rawRows!.map((n) => n - 1) };
+      // reset 也只还原用户指定的一组，不能借同一个 ref 重置其他组。
+      let edit: TrialEdit = { op: 'inspect' };
+      if (op === 'exclude' || op === 'restore') {
+        edit = { op, group: groupIdx, indices: rawRows!.map((n) => n - 1) };
+      } else if (op === 'reset' && prevRemoved.length) {
+        if (!approvedRows) throw new LiteToolError(`第 ${g} 组仅获准汇总，无法按行重置。`);
+        edit = { op: 'restore', group: groupIdx, indices: prevRemoved };
+      }
 
       let nextReview: QueryReview;
       try {
@@ -1312,50 +1358,32 @@ export function createLiteTools(ctx: ToolsContext): LiteTool[] {
       } catch (err) {
         throw new LiteToolError(err instanceof Error ? err.message : '账本或查询条件已变化，请重新查询');
       }
-      // 保留原账单的真实外发交付记录，试算不覆盖原外发状态。
-      if (currentReview.delivery && !nextReview.delivery) nextReview.delivery = currentReview.delivery;
-
-      ctx.ledgerRefs.set(ref, { ...entry, review: nextReview });
       const trial = trialFor(nextReview)!;
-      const afterRemoved = trial.removed;
-      const changed = !sameSet(prevRemoved, afterRemoved);
+      const lines = trial.rows[groupIdx];
+      const afterRemoved = new Set(lines.flatMap((line, i) => line.excluded ? [i] : []));
+      const changed = !sameSet(new Set(prevRemoved), afterRemoved);
       const turnChanged = !sameSet(ctx.turnStartRemoved.get(key)!, afterRemoved);
-
-      const lines = trial.rows[groupIdx] ?? [];
-      const rowNumById = new Map<number, number>();
-      lines.forEach((line, idx) => {
-        if (line.origin === line.id) rowNumById.set(line.id, idx + 1);
-      });
 
       const excluded: LiteTrialExcludedItem[] = [];
       const linkedRefundsExcluded: LiteTrialLinkedItem[] = [];
       const remainingRows: Array<{ n: number; date: string; amountFen: number; note: string }> = [];
-
-      lines.forEach((line, idx) => {
-        const n = idx + 1;
-        const isRefund = line.kind === '支出退款' || line.kind === '收入冲回';
-        const signedFen = isRefund ? -line.amount : line.amount;
-        if (line.excluded) {
-          if (line.origin === line.id) excluded.push({ n, amountFen: signedFen, note: line.label });
-          else linkedRefundsExcluded.push({ n, amountFen: signedFen, linkedToN: rowNumById.get(line.origin), note: line.label });
+      // 本机试算只决定排除哪些行。即使备注被完全遮蔽，也不能从本机标签恢复。
+      approvedRows?.forEach(({ n, date, amountFen, note, linkedRefundOf }, i) => {
+        if (afterRemoved.has(i)) {
+          if (linkedRefundOf == null) excluded.push({ n, amountFen, note });
+          else linkedRefundsExcluded.push({ n, amountFen, linkedToN: linkedRefundOf, note });
         } else {
-          remainingRows.push({ n, date: line.date, amountFen: signedFen, note: line.label });
+          remainingRows.push({ n, date, amountFen, note });
         }
       });
 
-      const planTypes = nextReview.plans[groupIdx]?.types ?? ['expense'];
-      const pickTrialTotalFen = (summary: QueryReview['results'][number]['summary']): number => {
-        if (planTypes.includes('expense')) return summary.expenseFen;
-        if (planTypes.includes('income')) return summary.incomeFen;
-        if (planTypes.includes('transfer')) return summary.transferFen;
-        if (planTypes.includes('loan')) return summary.loanFen ?? 0;
-        if (planTypes.includes('refund')) return summary.refundFen;
-        if (planTypes.includes('reimbursement')) return summary.reimbursementFen ?? summary.incomeFen;
-        return summary.expenseFen;
-      };
+      const plan = nextReview.plans[groupIdx];
+      const pickTrialTotalFen = (summary: QueryReview['results'][number]['summary']) =>
+        summary[trialAmountKey(plan.types, summary)] ?? 0;
       const totalFen = pickTrialTotalFen(nextReview.results[groupIdx].summary);
       const originalTotalFen = pickTrialTotalFen(trial.original.results[groupIdx].summary);
 
+      ctx.ledgerRefs.set(ref, { ...entry, review: nextReview });
       ctx.turnTrials.set(key, {
         ref,
         group: g,
@@ -1367,31 +1395,60 @@ export function createLiteTools(ctx: ToolsContext): LiteTool[] {
         review: nextReview,
       });
 
-      // 试算严格继承原账单许可上限：仅获准汇总时绝不返回 remainingRows、excluded 备注或逐笔行号。
-      if (!hasDetailPermission) {
-        return {
-          ref,
-          group: g,
-          op,
-          changed,
-          excludedCount: excluded.length,
-          totalFen,
-          originalTotalFen,
-          note: '原账单仅获准汇总，未附逐笔行号与剩余明细。如需按条目试算，请改用逐笔查询经用户确认，或由用户在下方账单卡手动勾选。',
+      const base = { ref, group: g, op, changed, totalFen, originalTotalFen };
+      const payload = approvedRows
+        ? { ...base, excluded, linkedRefundsExcluded, remainingRows }
+        : { ...base, excludedCount: afterRemoved.size, note: '本组仅获准汇总，未附逐笔行号与剩余明细。' };
+      const label = `账单试算（${ref} 第 ${g} 组）`;
+      const recordDelivery = (level: DeliveryRecord['level']) => {
+        const delivery: DeliveryRecord = {
+          label, level, groupIndex: groupIdx,
+          phase: level === 'local' ? 'local-only' : 'confirmed',
+          ...(level === 'detail' ? { detailCount: approvedRows?.length } : {}),
+          ...(level === 'local' ? {} : { destination: formattedTarget }),
         };
+        nextReview.delivery = delivery;
+        ctx.onDelivery?.(delivery);
+      };
+      // 只复用先前已核对、金额未变的多笔汇总。混合类型、单笔净额或关联排除都可能暴露一笔金额。
+      const summary = nextReview.results[groupIdx].summary;
+      // 支出笔数不包含退款。每次退款或报销都可能抵消一笔支出，按保守下界判断。
+      const minContributors = plan.types.includes('expense')
+        ? summary.count - lines.filter(line => line.adjustment).length
+        : summary.count;
+      if (!approvedRows && !afterRemoved.size && (group.totalFen ?? 0) === totalFen && totalFen === originalTotalFen &&
+          (groupTotalRows === 0 || (plan.types.length === 1 && minContributors > 1))) {
+        recordDelivery('summary');
+        return payload;
       }
 
-      return {
-        ref,
-        group: g,
-        op,
-        changed,
-        excluded,
-        linkedRefundsExcluded,
-        totalFen,
-        originalTotalFen,
-        remainingRows,
+      const local = trialReply(nextReview);
+      const pkg: LiteReviewPackage = {
+        __liteReview: true,
+        toolName: 'ledger_trial',
+        label,
+        sourceKeys: ['ledger'],
+        periods: [{ source: 'ledger', from: plan.from, to: plan.to }],
+        record: {
+          label, local, payload, ledger: nextReview,
+          verify: async (s) => { await recheck(nextReview, { op: 'inspect' }, s); },
+        },
+        localText: local,
+        options: [{
+          id: approvedRows ? 'detail' : 'summary',
+          label: approvedRows ? '试算明细' : '试算汇总',
+          acceptLabel: approvedRows ? '发送试算明细' : '发送试算汇总',
+          fieldSummary: approvedRows
+            ? `${label}：含 ${approvedRows.length} 笔金额、脱敏备注和试算合计。`
+            : `${label}：合计可能反映单笔金额，请单独确认。`,
+          payload,
+          ...(approvedRows ? { detailCount: approvedRows.length } : {}),
+          hasSensitiveDetail: true,
+        }],
+        onApproved: (chosen) => recordDelivery(chosen.id),
+        onLocalOnly: () => recordDelivery('local'),
       };
+      return pkg;
     },
   };
 

@@ -34,6 +34,11 @@ function approvePkg<T>(raw: unknown, id: 'summary' | 'audit' | 'detail' = 'summa
   return opt.payload as T;
 }
 
+function approveTrial(raw: unknown): Record<string, unknown> {
+  expect(raw).toMatchObject({ __liteReview: true, toolName: 'ledger_trial', options: [{ id: 'detail' }] });
+  return approvePkg(raw, 'detail');
+}
+
 describe('agent-lite query_ledger & ledger_trial', () => {
   beforeEach(async () => {
     await db.delete();
@@ -111,7 +116,7 @@ describe('agent-lite query_ledger & ledger_trial', () => {
     approvePkg(pkg, 'detail');
     const trial = byName.get('ledger_trial')!;
 
-    const inspectRes = (await trial.run({ ref: 'L1', op: 'inspect' }, signal)) as Record<string, unknown>;
+    const inspectRes = approveTrial(await trial.run({ ref: 'L1', op: 'inspect' }, signal));
     expect(inspectRes).toMatchObject({
       ref: 'L1',
       group: 1,
@@ -123,10 +128,10 @@ describe('agent-lite query_ledger & ledger_trial', () => {
       linkedRefundsExcluded: [],
     });
 
-    const exclFirst = (await trial.run({ ref: 'L1', op: 'exclude', rows: [2] }, signal)) as Record<string, unknown>;
+    const exclFirst = approveTrial(await trial.run({ ref: 'L1', op: 'exclude', rows: [2] }, signal));
     expect(exclFirst).toMatchObject({ changed: true, totalFen: 19195, originalTotalFen: 23955 });
 
-    const exclSecond = (await trial.run({ ref: 'L1', op: 'exclude', rows: [4] }, signal)) as Record<string, unknown>;
+    const exclSecond = approveTrial(await trial.run({ ref: 'L1', op: 'exclude', rows: [4] }, signal));
     expect(exclSecond).toMatchObject({
       changed: true,
       totalFen: 16555,
@@ -138,17 +143,17 @@ describe('agent-lite query_ledger & ledger_trial', () => {
     ]);
 
     // 重复排除同一行，changed 为 false
-    const dupExcl = (await trial.run({ ref: 'L1', op: 'exclude', rows: [2] }, signal)) as Record<string, unknown>;
+    const dupExcl = approveTrial(await trial.run({ ref: 'L1', op: 'exclude', rows: [2] }, signal));
     expect(dupExcl).toMatchObject({ changed: false, totalFen: 16555 });
 
     // 恢复行 2（连带恢复行 3），仍排除行 4 -> 23955 - 2640 = 21315
-    const restored = (await trial.run({ ref: 'L1', op: 'restore', rows: [2] }, signal)) as Record<string, unknown>;
+    const restored = approveTrial(await trial.run({ ref: 'L1', op: 'restore', rows: [2] }, signal));
     expect(restored).toMatchObject({ changed: true, totalFen: 21315 });
 
-    const reset = (await trial.run({ ref: 'L1', op: 'reset' }, signal)) as Record<string, unknown>;
+    const reset = approveTrial(await trial.run({ ref: 'L1', op: 'reset' }, signal));
     expect(reset).toMatchObject({ changed: true, totalFen: 23955, excluded: [], linkedRefundsExcluded: [] });
 
-    const resetAgain = (await trial.run({ ref: 'L1', op: 'reset' }, signal)) as Record<string, unknown>;
+    const resetAgain = approveTrial(await trial.run({ ref: 'L1', op: 'reset' }, signal));
     expect(resetAgain).toMatchObject({ changed: false, totalFen: 23955 });
 
     // 验证 Dexie 原表未改
@@ -176,9 +181,9 @@ describe('agent-lite query_ledger & ledger_trial', () => {
 
     await expect(trial.run({ ref: 'L1', op: 'exclude', rows: [1] }, signal)).rejects.toBeInstanceOf(LiteToolError);
 
-    const g1Excl = (await trial.run({ ref: 'L1', group: 1, op: 'exclude', rows: [2] }, signal)) as Record<string, unknown>;
+    const g1Excl = approveTrial(await trial.run({ ref: 'L1', group: 1, op: 'exclude', rows: [2] }, signal));
     expect(g1Excl).toMatchObject({ group: 1, changed: true, totalFen: 19195 });
-    const g2Inspect = (await trial.run({ ref: 'L1', group: 2, op: 'inspect' }, signal)) as Record<string, unknown>;
+    const g2Inspect = approveTrial(await trial.run({ ref: 'L1', group: 2, op: 'inspect' }, signal));
     expect(g2Inspect).toMatchObject({ group: 2, changed: false, totalFen: 6280 });
 
     // 中途修改数据库账单，再次试算应报错且不返回旧金额

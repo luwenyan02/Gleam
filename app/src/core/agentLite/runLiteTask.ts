@@ -1,8 +1,9 @@
 import type { ActionProposal } from '../actionProposal';
 import { nativeToolEndpoint, restoreToolMode } from '../aiChatOptions';
 import { formatModelDestination } from '../aiModels';
-import type { DeliveryLevel, DeliveryRecord } from '../deliveryState';
+import { deliveryOnStop, trackDelivery, type DeliveryLevel, type DeliveryRecord } from '../deliveryState';
 import { isObject } from '../mcpSchema';
+import { taskQueryTool } from '../ledgerPlan';
 import { assertModelSend, oneUsePermit } from '../outbound';
 import { requestToolTurn } from '../repo/aiRepo';
 import type { QueryReview } from '../repo/ledgerPlanner';
@@ -14,6 +15,7 @@ import type { AgentOptions, ReviewChoiceOption, TaskAnswer } from '../repo/taskA
 import type { TaskData } from '../repo/taskData';
 import { AgentError, type ToolRequest } from '../taskLoop';
 import type { ChatWebSearch } from '../types';
+import { autoChoice, covers, createSessionSend, exposures, safeTotals, type AutoChoice, type SendWindow, type SessionSend } from './sessionSend';
 import { createSessionConsent, destinationKey, type SessionConsent } from './consent';
 import {
   runLiteLoop,
@@ -23,7 +25,7 @@ import {
   type LiteReviewOption,
   type LiteSource,
 } from './loop';
-import { applyMoneyCheck } from './money';
+import { applyMoneyCheck, extractCnyAmountsFen } from './money';
 import {
   canUseLiteWebSearch,
   createToolsContext,
@@ -76,9 +78,10 @@ const TOOL_STEPS: Record<string, string> = {
 };
 
 interface LiteSessionState {
-  destination: string;
+  destination: Destination;
   lifetime: AbortController;
   consent: SessionConsent;
+  send?: SessionSend;
   transcript: LiteTranscript;
   ledgerRefs: ToolsContext['ledgerRefs'];
   privateRecords: Array<{ turnCursor: number; record: TaskData }>;
@@ -90,7 +93,7 @@ const revokedFloors = new Map<string, number>();
 
 function currentSession(sessionKey: string, destination: Destination): LiteSessionState | undefined {
   const state = sessions.get(sessionKey);
-  if (!state || state.destination === destinationKey(destination)) return state;
+  if (!state || destinationKey(state.destination) === destinationKey(destination)) return state;
   resetLiteSession(sessionKey);
 }
 
@@ -98,7 +101,7 @@ function getOrCreateSession(sessionKey: string, destination: Destination): LiteS
   let state = currentSession(sessionKey, destination);
   if (!state) {
     state = {
-      destination: destinationKey(destination),
+      destination: {baseUrl:destination.baseUrl,model:destination.model},
       lifetime: new AbortController(),
       consent: createSessionConsent(destination),
       transcript: createLiteTranscript(),
@@ -109,6 +112,32 @@ function getOrCreateSession(sessionKey: string, destination: Destination): LiteS
     sessions.set(sessionKey, state);
   }
   return state;
+}
+
+export function getLiteSendSources(key: string, destination: Destination): LiteSource[] {
+  return [...(currentSession(key,destination)?.send?.sources ?? [])];
+}
+
+export function getLiteSendWindow(key: string, destination: Destination): SendWindow | undefined {
+  const send = currentSession(key,destination)?.send;
+  return send && {...send.window};
+}
+
+export async function authorizeLiteSend(key: string, destination: Destination, sources: readonly LiteSource[], window: SendWindow, floor = 0) {
+  const session = getOrCreateSession(key,destination);
+  const grant = await createSessionSend(destination,sources,window);
+  session.lifetime.signal.throwIfAborted();
+  if (session.send || session.consent.grantedList(destination).length) revokeLiteSessionConsent(key,floor);
+  getOrCreateSession(key,destination).send = grant;
+}
+
+export function revokeLiteSend(key: string, source: LiteSource, floor: number) {
+  const grant = sessions.get(key)?.send;
+  if (!grant?.sources.delete(source)) return;
+  // 旧上下文、在途请求和试算可能混用多项来源。整体失效，只迁移仍有效的发送授权。
+  const destination = sessions.get(key)!.destination;
+  revokeLiteSessionConsent(key,floor);
+  if (grant.sources.size) getOrCreateSession(key,destination).send = grant;
 }
 
 export function getGrantedLiteSources(sessionKey: string, destination: Destination): LiteSource[] {
@@ -161,6 +190,8 @@ interface ApprovedGrant {
   deliveries: DeliveryRecord[];
   ledger?: QueryReview;
   level: DeliveryLevel;
+  once: boolean;
+  automatic: boolean;
 }
 
 function summarizeObservation(tool: string, value: unknown): string {
@@ -237,7 +268,11 @@ export async function runLiteTask(opts: LiteTaskOptions): Promise<TaskAnswer> {
     throw new AgentError('protocol', '当前模型能力已变化，请重试');
   }
 
-  const session = getOrCreateSession(opts.sessionKey, opts.destination);
+  let session = getOrCreateSession(opts.sessionKey, opts.destination);
+  if (session.send && !await session.send.current()) {
+    revokeLiteSessionConsent(opts.sessionKey,opts.turnCursor);
+    session = getOrCreateSession(opts.sessionKey,opts.destination);
+  }
   const turnCursor = opts.turnCursor ?? 0;
   const floor = revokedFloors.get(opts.sessionKey) ?? 0;
   if (!session.transcript.hasTurns() && opts.initialTurns?.length) {
@@ -290,15 +325,33 @@ export async function runLiteTask(opts: LiteTaskOptions): Promise<TaskAnswer> {
     },
     onDelivery: (delivery) => {
       deliveryRecords.push(delivery);
+      trackDelivery(opts.signal, delivery);
     },
   });
 
-  const tools = createLiteTools(ctx).map((tool) => ({
+  const registry = createLiteTools(ctx);
+  // 仅为已授权的只读工具声明实际可用的文字字段，不改变其他协议或全局工具定义。
+  const ledger = registry.find(tool => tool.schema.function.name === 'query_ledger');
+  if (ledger && session.send?.sources.has('ledger')) {
+    const schema = structuredClone(taskQueryTool);
+    schema.function.parameters.properties.queries.items.properties.analysis.description =
+      'summary 统计合计，audit 核对商家、账户名和脱敏备注，detail 逐笔金额或试算（另行确认）。';
+    ledger.schema = schema;
+  }
+  const tools = registry.map((tool) => ({
     ...tool,
     async run(args: Record<string, unknown>, sig: AbortSignal) {
       const name = tool.schema.function.name;
       opts.onStep?.(TOOL_STEPS[name] ?? name);
       if (name !== 'web_search') steps.push(TOOL_STEPS[name] ?? name);
+      if (tool.external && session.send?.sources.size) {
+        const ok = await opts.confirm({kind:'search',title:'允许本次联网搜索？',
+          target:formatModelDestination(opts.destination),content:String(args.query??''),
+          description:'本会话的自动发送不包括联网搜索。请核对本次检索词。',
+          accept:'允许搜索',decline:'不搜索'},sig);
+        sig.throwIfAborted();
+        if (ok !== 'yes') return {searched:false,note:'未获授权，本次没有联网搜索'};
+      }
       return await tool.run(args, sig);
     },
   }));
@@ -325,10 +378,18 @@ export async function runLiteTask(opts: LiteTaskOptions): Promise<TaskAnswer> {
       assertModelSend(opts.question);
       await guard(opts.destination, sig, opts.check);
       ctx.autoRecall = opts.autoRecall ?? (await getSetting('life.autoRecall'));
+      if (session.send && !await session.send.current()) {
+        revokeLiteSessionConsent(opts.sessionKey,turnCursor+1);
+        throw new AgentError('stale','AI 配置已变化，请重新授权');
+      }
+      if (!ctx.autoRecall && opts.autoRecall == null) session.send?.sources.delete('memory');
       let currentMemoryTexts: Set<string> | undefined;
       await session.transcript.revalidate(sig, {
         autoRecall: ctx.autoRecall,
-        onInvalidate: (src) => session.consent.revoke(src),
+        onInvalidate: (src) => {
+          session.consent.revoke(src);
+          if (src !== 'memory' || opts.autoRecall == null) session.send?.sources.delete(src);
+        },
         verifyMemory: async (memoryText, s) => {
           s.throwIfAborted();
           if (!currentMemoryTexts) {
@@ -342,36 +403,42 @@ export async function runLiteTask(opts: LiteTaskOptions): Promise<TaskAnswer> {
     };
     ctx.check = () => beforeModelRequest(linkedController.signal);
 
-    const requestScope = { allowedSources: opts.allowedSources };
+    const requestScope = { allowedSources: opts.allowedSources, inheritedSources: turnSources };
 
     const request = async (loopMessages: unknown[], loopTools: unknown[], sig: AbortSignal) => {
       // loopMessages[0] 为占位系统提示词，由 transcript.buildRequestMessages 组装跨轮过滤后的上下文
       const currentTurnSlice = loopMessages.slice(1) as Array<Record<string, unknown>>;
 
-      // 出站前核验本轮全部已获准工具载荷：确保原件未变更且消息体与核对快照完全一致
-      for (const msg of currentTurnSlice) {
-        if (msg.role !== 'tool' || typeof msg.tool_call_id !== 'string') continue;
+      // 只对实际待发送的一次性内容使用核对许可。已发送的日记和逐笔金额不在后续步骤重放。
+      const outbound = currentTurnSlice.map(msg => {
+        if (msg.role !== 'tool' || typeof msg.tool_call_id !== 'string') return msg;
         const grant = approvedGrants.get(msg.tool_call_id);
-        if (!grant) continue;
-        if (typeof msg.content !== 'string' || msg.content !== grant.payloadJson) {
-          throw new AgentError('stale', '待发送内容与核对结果不一致，请重新查询');
+        return grant?.once && grant.deliveries.some(d=>d.phase==='delivered')
+          ? {...msg,content:JSON.stringify({withheld:true,note:'该结果已核对一次，本次未重复发送'})} : msg;
+      });
+      const verifyCurrent = async () => {
+        for (const msg of currentTurnSlice) {
+          if (msg.role !== 'tool' || typeof msg.tool_call_id !== 'string') continue;
+          const grant = approvedGrants.get(msg.tool_call_id);
+          if (!grant) continue;
+          if (msg.content !== grant.payloadJson || (grant.automatic &&
+              grant.sourceKeys.some(src=>!session.send?.sources.has(src)))) {
+            throw new AgentError('stale', '待发送内容或授权已变化，请重新查询');
+          }
+          try { await grant.verify(sig); }
+          catch (err) {
+            sig.throwIfAborted();
+            for (const src of grant.sourceKeys) {
+              session.consent.revoke(src);
+              session.send?.sources.delete(src);
+            }
+            throw new AgentError('stale',err instanceof Error ? err.message : '本机原记录已变更，请重新查询');
+          }
         }
-        try {
-          await grant.verify(sig);
-        } catch (err) {
-          sig.throwIfAborted();
-          for (const src of grant.sourceKeys) session.consent.revoke(src);
-          throw new AgentError('stale', err instanceof Error && err.message ? err.message : '本机原记录已变更，请重新查询');
-        }
-      }
-
-      const built = session.transcript.buildRequestMessages(
-        systemPrompt,
-        currentTurnSlice,
-        opts.destination,
-        60_000,
-        requestScope,
-      );
+      };
+      await verifyCurrent();
+      const build = () => session.transcript.buildRequestMessages(systemPrompt, outbound, opts.destination, 60_000, requestScope);
+      const built = build();
       opts.onStep?.(loopTools.length ? '思考下一步' : '整理回复');
       sig.throwIfAborted();
 
@@ -383,7 +450,11 @@ export async function runLiteTask(opts: LiteTaskOptions): Promise<TaskAnswer> {
         tools: loopTools,
         parallel: false,
         signal: sig,
-        check: () => beforeModelRequest(sig),
+        check: async () => {
+          await beforeModelRequest(sig);
+          await verifyCurrent();
+          if (JSON.stringify(build()) !== JSON.stringify(built)) throw new AgentError('stale','历史资料已变化，请重新查询');
+        },
         beforeSubmit: () => {
           sig.throwIfAborted();
           if (!consumePermit()) {
@@ -421,6 +492,7 @@ export async function runLiteTask(opts: LiteTaskOptions): Promise<TaskAnswer> {
     const authorize = async (source: LiteSource, sig: AbortSignal, detail?: LiteReadDetail): Promise<boolean> => {
       if (allowedSet && !allowedSet.has(source)) return false;
       const scope = detail?.scope ?? 'bounded';
+      if (covers(session.send,source,detail?.periods)) return true;
       if (session.consent.isGranted(source, opts.destination, scope)) return true;
       const description =
         scope === 'all'
@@ -451,14 +523,10 @@ export async function runLiteTask(opts: LiteTaskOptions): Promise<TaskAnswer> {
       return false;
     };
 
-    const reviewStep = async (
-      pending: LitePendingReview[],
-      sig: AbortSignal,
-    ): Promise<{ action: 'send'; approved: Map<string, unknown> } | { action: 'local_only' }> => {
-      sig.throwIfAborted();
+    const reviewManual = async (
+      pending: LitePendingReview[], sig: AbortSignal, chosenByCall: Map<string, LiteReviewOption>,
+    ) => {
       let ans: 'yes' | 'no' | false;
-      const chosenByCall = new Map<string, LiteReviewOption>();
-
       if (pending.length === 1) {
         const item = pending[0];
         const options = item.pkg.options;
@@ -480,7 +548,11 @@ export async function runLiteTask(opts: LiteTaskOptions): Promise<TaskAnswer> {
             target: formattedTarget,
             summary: selected.fieldSummary,
             content: JSON.stringify(selected.payload, null, 2),
-            description: '确认后发给当前模型；点「只看本机」不外发。',
+            description: item.pkg.sourceKeys.includes('diary')
+              ? '含日记，仅本次发送。选择「只看本机」不会发送。'
+              : item.pkg.record.ledger && !safeTotals(item.pkg.record.ledger,selected.payload)
+              ? '可能含单笔金额，请单独确认本次发送。'
+              : '仅本次发送给当前模型。选择「只看本机」不会发送。',
             accept: selected.acceptLabel,
             decline: '只看本机',
             ...(choices
@@ -558,7 +630,44 @@ export async function runLiteTask(opts: LiteTaskOptions): Promise<TaskAnswer> {
 
       sig.throwIfAborted();
 
-      if (ans !== 'yes') {
+      return ans === 'yes';
+    };
+
+    const reviewStep = async (
+      pending: LitePendingReview[],
+      sig: AbortSignal,
+    ): Promise<{ action: 'send'; approved: Map<string, unknown> } | { action: 'local_only' }> => {
+      sig.throwIfAborted();
+      const chosenByCall = new Map<string, LiteReviewOption>();
+      const automatic = new Map<string, AutoChoice>();
+      const reviews: LitePendingReview[][] = [];
+      const ordinary: LitePendingReview[] = [];
+      const prior = [...(session.send?.totals ?? [])];
+      for (const item of pending) {
+        const choice = await autoChoice(session.send,item.pkg,prior);
+        if (choice) {
+          prior.push(...(choice.totals??[]));
+          automatic.set(item.callId,choice);
+          chosenByCall.set(item.callId,choice.option);
+        } else if (item.pkg.sourceKeys.some(s=>s==='diary'||s==='ledger')) {
+          reviews.push([item]);
+        } else ordinary.push(item);
+      }
+      if (session.send && reviews.some(([item])=>item.pkg.sourceKeys.includes('ledger'))) {
+        // 同批存在须单独批准的账单时，不能先假定用户会选哪一级明细。
+        for (const item of pending) {
+          if (!item.pkg.sourceKeys.includes('ledger')) continue;
+          if (automatic.delete(item.callId)) reviews.push([item]);
+        }
+        prior.length = session.send.totals.length;
+        for (const item of pending) {
+          if (item.pkg.record.ledger) prior.push(...exposures(item.pkg.record.ledger));
+        }
+      }
+      if (ordinary.length) reviews.push(ordinary);
+      // 同一步先收齐所有确认，再统一生效。任一选择“只看本机”均不提交本步任何结果。
+      for (const review of reviews) {
+        if (await reviewManual(review,sig,chosenByCall)) continue;
         for (const item of pending) {
           item.pkg.onLocalOnly?.();
           for (const src of item.pkg.sourceKeys) turnSources.add(src);
@@ -572,16 +681,23 @@ export async function runLiteTask(opts: LiteTaskOptions): Promise<TaskAnswer> {
       for (const item of pending) {
         try {
           await item.pkg.record.verify(sig);
+          await automatic.get(item.callId)?.verify?.();
         } catch (err) {
           sig.throwIfAborted();
-          for (const src of item.pkg.sourceKeys) session.consent.revoke(src);
+          for (const src of item.pkg.sourceKeys) { session.consent.revoke(src); session.send?.sources.delete(src); }
           throw new AgentError('stale', err instanceof Error && err.message ? err.message : '本机原记录已变更，请重新查询');
         }
       }
 
+      if (session.send) session.send.totals=prior;
       const approved = new Map<string, unknown>();
       for (const item of pending) {
-        const chosen = chosenByCall.get(item.callId) ?? item.pkg.options[0];
+        const chosen = chosenByCall.get(item.callId);
+        if (!chosen) throw new AgentError('stale','缺少本次发送确认');
+        const approvedAuto = automatic.get(item.callId);
+        const singleUse = item.pkg.sourceKeys.includes('diary') || item.pkg.toolName === 'ledger_trial' ||
+          (item.pkg.sourceKeys.includes('ledger') && (!item.pkg.record.ledger || chosen.id === 'detail' ||
+            !safeTotals(item.pkg.record.ledger, chosen.payload)));
         const beforeLen = deliveryRecords.length;
         item.pkg.onApproved?.(chosen);
         const addedDeliveries = deliveryRecords.slice(beforeLen);
@@ -589,8 +705,13 @@ export async function runLiteTask(opts: LiteTaskOptions): Promise<TaskAnswer> {
         approved.set(item.callId, chosen.payload);
         approvedGrants.set(item.callId, {
           payloadJson,
-          verify: item.pkg.record.verify,
-          hasSensitiveDetail: chosen.hasSensitiveDetail,
+          verify: async s => {
+            await item.pkg.record.verify(s);
+            await approvedAuto?.verify?.();
+          },
+          automatic: !!approvedAuto,
+          once: singleUse,
+          hasSensitiveDetail: chosen.hasSensitiveDetail || singleUse,
           sourceKeys: [...item.pkg.sourceKeys],
           periods: [...item.pkg.periods],
           deliveries: addedDeliveries,
@@ -599,7 +720,7 @@ export async function runLiteTask(opts: LiteTaskOptions): Promise<TaskAnswer> {
         });
         for (const src of item.pkg.sourceKeys) turnSources.add(src);
         turnPeriods.push(...item.pkg.periods);
-        if (chosen.hasSensitiveDetail) turnHasSensitiveDetail = true;
+        if (chosen.hasSensitiveDetail || singleUse) turnHasSensitiveDetail = true;
       }
       return { action: 'send', approved };
     };
@@ -639,7 +760,7 @@ export async function runLiteTask(opts: LiteTaskOptions): Promise<TaskAnswer> {
     }
 
     if (loopRes.status === 'stopped' || linkedController.signal.aborted) {
-      return { reply: '', steps, sources: [], records: [], cancelled: true };
+      return { reply: deliveryOnStop(opts.signal), steps, sources: [], records: [], cancelled: true, deliveryRecords };
     }
 
     // 把本轮新生成的观察元信息与 callId 关联，供后续轮次失效复核使用
@@ -653,12 +774,17 @@ export async function runLiteTask(opts: LiteTaskOptions): Promise<TaskAnswer> {
           verify: grant.verify,
           summaryText: summarizeObservation(obs.tool, obs.value),
           hasSensitiveDetail: grant.hasSensitiveDetail,
+          verifiedTotals: obs.tool === 'query_ledger' && grant.level === 'summary' &&
+            grant.deliveries.some(d=>d.phase==='delivered') && isObject(obs.value) && Array.isArray(obs.value.groups)
+            ? obs.value.groups.flatMap(g=>isObject(g) && isObject(g.summary)
+              ? Object.entries(g.summary).flatMap(([k,v])=>['expenseFen','incomeFen','loanFen','transferFen'].includes(k) &&
+                  typeof v==='number' && Number.isSafeInteger(v) ? [v] : [])
+              : [])
+            : undefined,
         };
       } else if (!obs.isError && obs.tool === 'ledger_trial') {
         const ref = isObject(obs.value) && typeof obs.value.ref === 'string' ? obs.value.ref : undefined;
         const refEntry = ref ? session.ledgerRefs.get(ref) : undefined;
-        const isDetailTrial = refEntry?.approvedLevel === 'detail';
-        if (isDetailTrial) turnHasSensitiveDetail = true;
         turnSources.add('ledger');
         turnToolMeta[obs.callId] = {
           toolName: obs.tool,
@@ -669,7 +795,7 @@ export async function runLiteTask(opts: LiteTaskOptions): Promise<TaskAnswer> {
               }
             : undefined,
           summaryText: summarizeObservation(obs.tool, obs.value),
-          hasSensitiveDetail: isDetailTrial,
+          hasSensitiveDetail: false,
         };
       } else {
         turnToolMeta[obs.callId] = {
@@ -737,9 +863,15 @@ export async function runLiteTask(opts: LiteTaskOptions): Promise<TaskAnswer> {
       };
     }
 
-    const historicalObs = session.transcript.getValidToolValues(opts.destination, requestScope);
+    const localTotals = new Set<number>();
+    const historicalObs = session.transcript.getValidToolValues(opts.destination, requestScope, localTotals);
     const baseReply = loopRes.reply || (loopRes.status === 'budget' ? '已达到本轮步数或时间上限，以上为目前核对到的结果。' : '本次未返回正文回答。');
+    if (localTotals.size && extractCnyAmountsFen(baseReply).some(fen => localTotals.has(fen) || localTotals.has(-fen))) {
+      turnSources.add('ledger');
+      turnHasSensitiveDetail = true;
+    }
     const checked = applyMoneyCheck({
+      localTotals,
       reply: baseReply,
       userQuestion: opts.question,
       observations: [...historicalObs, ...loopRes.observations.filter((o: LiteObservation) => !o.isError)],
@@ -760,7 +892,7 @@ export async function runLiteTask(opts: LiteTaskOptions): Promise<TaskAnswer> {
     });
     for (const record of ctx.records) session.privateRecords.push({ turnCursor, record });
 
-    const usedSessionLocalData = session.consent.grantedList(opts.destination).length > 0 || session.privateRecords.length > 0;
+    const usedSessionLocalData = turnSources.size > 0 || session.consent.grantedList(opts.destination).length > 0 || session.privateRecords.length > 0;
     return {
       reply: checked.reply,
       steps,

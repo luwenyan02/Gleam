@@ -50,7 +50,8 @@ def run(page, width):
     page.locator('[data-life-chat-retry]').click()
     # 新用户默认开启，无需再经过生活 AI 主开关。
     expect(page.locator('#dialog-scrim.show')).to_have_count(0)
-    expect(page.locator('#life-chat-status')).to_contain_text('尚未配置 AI 接口')
+    expect(page.locator('#life-chat-status')).to_contain_text('当前 AI 接口缺少密钥')
+    expect(page.locator('[data-chat-config-error]')).to_have_text('配置 AI 接口')
     expect(page.locator('[data-chat-config-error]')).to_be_enabled()
     page.locator('[data-chat-config-error]').click()
     page.locator('#ai-key').fill('synthetic-test-key')

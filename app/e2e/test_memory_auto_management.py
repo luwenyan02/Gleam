@@ -5,7 +5,7 @@ from urllib.parse import urlsplit
 
 from playwright.sync_api import expect, sync_playwright
 from test_browser_usability import assert_usable
-from test_life_ai import URL, configure, read_rows
+from test_life_ai import URL, configure, read_rows, set_life_ai_enabled
 
 OUT = Path(__file__).parents[2] / '.tmp/tests/e2e/memory-auto-management'
 
@@ -127,12 +127,52 @@ def run(page, width):
     fold.locator('summary').click()
 
     # 2. 历史对话冷启动整理：扫描普通对话，跳过账单/敏感词，拦截 AI 幻觉出的金额与手机号
+    if width in (360, 390):
+        # 同一恢复后的关闭状态下，缺密钥与一次性存储故障必须分开处理。
+        set_life_ai_enabled(page, False)
+        page.evaluate('''fail => {
+          const read = Storage.prototype.getItem;
+          Storage.prototype.getItem = function(key) {
+            if (key !== 'gleam-secret:ai.apiKey') return read.call(this, key);
+            Storage.prototype.getItem = read;
+            if (fail) throw new Error('synthetic-secret-store-error');
+            return null;
+          };
+        }''', width == 390)
     sp.locator('[data-memory-organize]').click()
+    dialog = page.locator('#dialog-scrim.show')
+    if width in (360, 390):
+        status = sp.locator('[data-memory-review-status]')
+        retry = sp.locator('[data-memory-review-retry]')
+        expect(status).to_contain_text('缺少密钥' if width == 360 else '暂时无法读取 AI 配置或密钥')
+        expect(sp.locator('[data-memory-review-config]')).to_be_visible(visible=width == 360)
+        expect(dialog).not_to_be_visible()
+        assert sp.evaluate('el => el.scrollWidth <= el.clientWidth + 1')
+        assert sp.locator('.mp-review button:visible, .mp-candidate').evaluate_all(
+            'els => els.every(el => el.offsetWidth >= 44 && el.offsetHeight >= 44)')
+        assert not payloads
+        retry.click()
+        expect(dialog).to_contain_text('开启生活 AI？')
+        expect(dialog).to_contain_text('常用账户名')
+        expect(dialog).to_contain_text('test-model')
+        expect(dialog).to_contain_text('https://life-ai.invalid/v1')
+        expect(dialog).not_to_contain_text('synthetic-test-key')
+        page.wait_for_timeout(250)
+        assert_usable(page, '#dialog-scrim.show')
+        page.screenshot(path=str(OUT / f'enable-{width}.png'), animations='disabled')
+        dialog.locator('[data-act="cancel"]').click()
+        expect(status).to_contain_text('生活 AI 已关闭。本机')
+        assert not payloads
+        assert not next(r for r in read_rows(page, 'settings') if r['key'] == 'life.aiEnabled')['value']
+        retry.click()
+        dialog.locator('[data-act="ok"]').click()
     candidates = sp.locator('.mp-candidate')
     expect(candidates).to_have_count(2)
     expect(sp.locator('[data-memory-review-status]')).to_contain_text('已拦截 2 条含金额或敏感内容')
     assert sp.evaluate('el => el.scrollWidth <= el.clientWidth + 1')
 
+    assert len(payloads) == 1
+    assert next(r for r in read_rows(page, 'settings') if r['key'] == 'life.aiEnabled')['value']
     sent_raw = json.dumps(payloads[-1], ensure_ascii=False)
     assert '微信零钱' in sent_raw and '招商信用卡' in sent_raw
     assert '567800' not in sent_raw and '5000000' not in sent_raw
@@ -182,8 +222,16 @@ def run(page, width):
         page.wait_for_timeout(200)
         page.screenshot(path=str(OUT / f'page-{width}.png'), animations='disabled')
 
+    if width in (360, 390):
+        set_life_ai_enabled(page, False)
     sp.locator('[data-memory-consolidate]').click()
+    if width in (360, 390):
+        expect(dialog).to_contain_text('已有记忆')
+        expect(dialog).not_to_contain_text('常用账户名')
+        expect(dialog).not_to_contain_text('普通聊天')
+        dialog.locator('[data-act="ok"]').click()
     expect(sp.locator('.mp-candidate')).to_have_count(1)
+    assert len(payloads) == 2
     expect(sp.locator('.mp-diff-old')).to_contain_text('已将其加入心愿清单')
     expect(sp.locator('.mp-candidate-text')).to_have_text('对手工银饰制作课程感兴趣')
     if width in (360, 390):

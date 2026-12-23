@@ -1,3 +1,4 @@
+import {deliveryOnStop} from '../../core/deliveryState';
 import {getLifeNote} from '../../core/repo/lifeRepo';
 import {requestToolTurn,ToolSupportError} from '../../core/repo/aiRepo';
 import {runLiteTask,resetLiteSession,type LitePriorChatTurn} from '../../core/agentLite/runLiteTask';
@@ -390,6 +391,8 @@ export function startChatReply(
     } catch (error) {
       reply.error = error;
       const stopped=signal.aborted||options.agent?.stopSignal?.aborted||error instanceof DOMException&&error.name==='AbortError';
+      const notice = deliveryOnStop(signal);
+      if (notice) draft.chatReply!.content = [draft.chatReply!.content,notice].filter(Boolean).join('\n');
       draft.chatReply!.status = stopped ? 'stopped' : 'failed';
       // 只保留用户发起且确实中断的任务。检查点和失败原因均不参与后续回读。
       if(failedQuestion&&failedQuestion===draft.messages[messageIndex]&&!draft.aiExcluded){

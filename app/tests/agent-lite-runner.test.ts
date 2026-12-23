@@ -106,7 +106,7 @@ describe('agent-lite runLiteTask runner', () => {
     expect(sysPrompt).toContain('groups[].expenseFen');
     expect(sysPrompt).toContain('不要自行心算并输出工具未提供的差额');
 
-    // 第 2 轮复用同一会话与模型：不再弹读授，且因 L1 已获准逐笔可连续执行 inspect + exclude
+    // 继续沿用读取许可，每次重新发送试算明细仍须单独确认。
     const req2 = vi
       .fn()
       .mockResolvedValueOnce({ tool_calls: [tc('c2', 'ledger_trial', { ref: 'L1', op: 'inspect' })] })
@@ -125,7 +125,7 @@ describe('agent-lite runLiteTask runner', () => {
       requestFn: req2,
     });
 
-    expect(confirm).toHaveBeenCalledTimes(2);
+    expect(confirm.mock.calls.map(([info]) => info.kind)).toEqual(['read', 'result', 'result', 'result']);
     expect(ans2.liteTrials).toHaveLength(1);
     expect(ans2.liteTrials![0]).toMatchObject({
       ref: 'L1',

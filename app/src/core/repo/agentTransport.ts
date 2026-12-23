@@ -36,6 +36,7 @@ function compatibleMessages(input:ToolRequest):unknown[] {
 
 type Render=(rows:DisplayRow[])=>string;
 type Verify=(groups:unknown)=>void;
+type TransportRequest=ToolRequest & {onDelivered?:()=>void};
 function decodeText(raw:string,native:boolean,index:number,onReady?:(ready:boolean)=>void,input?:ToolRequest,render?:Render,verify?:Verify){
   if(typeof raw!=='string'||raw.length>12000)throw new AgentError('format','模型回复格式无效');
   const text=raw.trim().replace(/^```(?:json)?\s*([\s\S]*?)\s*```$/i,'$1');
@@ -89,7 +90,7 @@ export function agentTransport(destination:Destination,onDelta?:(text:string)=>v
     if(endpoint()!==native)throw new AgentError('stale','工具协议已变化，请重新确认任务');
   };
   let count=0;
-  return async(input:ToolRequest)=>{
+  return async(input:TransportRequest)=>{
     checkProtocol();
     const guard=input.check;
     input={...input,check:async()=>{await guard?.();checkProtocol();}};
@@ -122,6 +123,7 @@ export function agentTransport(destination:Destination,onDelta?:(text:string)=>v
         checkProtocol();
         return compatible(input);
       }
+      input.onDelivered?.();
       checkProtocol();
       if(!isObject(output))throw new AgentError('format','模型回复格式无效');
       if(Array.isArray(output.tool_calls)&&output.tool_calls.length>3)
@@ -136,17 +138,19 @@ export function agentTransport(destination:Destination,onDelta?:(text:string)=>v
     return compatible(input);
   };
 
-  async function compatible(input:ToolRequest) {
+  async function compatible(input:TransportRequest) {
     const messages=compatibleMessages(input);
     if(JSON.stringify(messages).length>60000)throw new AgentError('budget','本次内容过长，请缩小范围');
     // 结构化指令和包含本机观察的答复必须等完整响应、授权及原件复核后才能展示。
     const stream=onDelta&&input.tools.length>0&&count===1&&!input.messages.some(m=>isObject(m)&&m.role==='tool');
     const raw=await requestAiChat({messages,expectedDestination:destination,signal:input.signal,
       privateContent:true,jsonDecision:input.tools.length>0,requireComplete:true,beforeSend:input.check,
+      beforeSubmit:input.beforeSubmit,onSubmitting:input.onSubmitting,
       onDelta:stream?text=>{
         if(!input.signal.aborted&&text.trim()&&!/^[<{[\x60~"]/.test(text.trimStart())&&!hasProtocolMarkup(text))onDelta(text);
       }:undefined,
     });
+    input.onDelivered?.();
     checkProtocol();
     return decodeText(raw,false,count,onReady,input,render,verify);
   }

@@ -89,6 +89,7 @@
 .mp-clear-btn[hidden]{display:none}
 
 /* 编辑器 & 候选审核视图 */
+.mp-ai-confirm{white-space:pre-line;overflow-wrap:anywhere;max-height:50vh;overflow-y:auto}
 .mp-editor,.mp-review{padding:14px;display:flex;flex-direction:column;gap:10px}
 .mp-editor[hidden],.mp-review[hidden]{display:none}
 .mp-bar{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}

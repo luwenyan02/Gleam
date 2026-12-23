@@ -1,6 +1,7 @@
 import 'fake-indexeddb/auto';
-import { beforeEach, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { db } from '../src/core/db';
+import { secretStore } from '../src/core/secretStore';
 import { setSetting } from '../src/core/repo/settingsRepo';
 import { listPersonalMemories, savePersonalMemory, deletePersonalMemory } from '../src/core/repo/personalMemoryRepo';
 import { getLifeDraft, newLifeChatDraft, saveLifeDraft } from '../src/core/repo/lifeDraftRepo';
@@ -20,8 +21,10 @@ beforeEach(async () => {
   await setSetting('life.aiEnabled',true);
   await setSetting('ai.baseUrl',destination.baseUrl);
   await setSetting('ai.model',destination.model);
+  await secretStore.set('ai.apiKey', 'synthetic-companion-key');
   ai.mockReset().mockResolvedValue(reply);
 });
+afterEach(() => secretStore.remove('ai.apiKey'));
 async function draft(content:string) {
   const d = await newLifeChatDraft('chat:session:'+crypto.randomUUID());
   d.messages.push({role:'user',content});

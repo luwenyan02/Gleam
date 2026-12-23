@@ -14,6 +14,7 @@ export interface MoneyTrialInfo {
 }
 
 export interface MoneyCheckInput {
+  localTotals?: ReadonlySet<number>;
   reply: string;
   userQuestion: string;
   observations: ReadonlyArray<{ tool: string; args: unknown; value: unknown }>;
@@ -132,7 +133,7 @@ function addFenValues(value: unknown, allowed: Set<number>): void {
 }
 
 export function applyMoneyCheck(input: MoneyCheckInput): MoneyCheckResult {
-  const allowed = new Set<number>();
+  const allowed = new Set(input.localTotals);
   const allowedUnparsed = new Set<string>();
   for (const obs of input.observations) {
     addFenValues(obs.value, allowed);

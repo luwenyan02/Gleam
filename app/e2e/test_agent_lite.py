@@ -205,6 +205,63 @@ def run(browser, width):
         assert page.evaluate('document.documentElement.scrollWidth <= innerWidth + 1'), (width, tag)
         assert chat.locator('#life-chat-messages').evaluate('el => el.scrollWidth <= el.clientWidth + 1'), (width, tag)
 
+    # 授权不自动勾选，选定后仅在当前聊天中生效，不把日记、逐笔金额混入自动发送。
+    expect(chat.locator('[data-agent-dest]')).to_contain_text('阿里百炼 · qwen4-max')
+    chat.locator('[data-chat-task]').click()
+    sheet.locator('[data-scope-source=diary]').click()
+    expect(sheet.locator('[data-session-send]')).to_be_hidden()
+    for source in ['ledger','habits','plans','memory','wish']:
+        sheet.locator(f'[data-scope-source={source}]').click()
+    toggle = sheet.locator('[data-session-send]')
+    expect(toggle).not_to_be_checked()
+    toggle.check()
+    expect(sheet.locator('[data-send-options]')).to_contain_text('逐笔金额仍需单独确认')
+    expect(sheet.locator('[data-send-recipient]')).to_contain_text('qwen4-max')
+    expect(sheet.locator('[data-send-range]')).to_have_value('month')
+    OUT.mkdir(parents=True, exist_ok=True)
+    page.wait_for_timeout(260)
+    assert_usable(page, '#sheet.open')
+    page.screenshot(path=str(OUT / f'auto-{width}.png'), animations='disabled')
+    sheet.locator('[data-scope-apply]').click()
+    pill = chat.locator('[data-lite-revoke-consent]')
+    expect(pill).to_contain_text('自动发送')
+    expect(pill).to_contain_text('自动发送 5 项')
+    assert '日记' not in pill.get_attribute('aria-label')
+    habit = tc('h0','query_habits',{'from':'2026-11-01','to':'2026-11-30','terms':[]})
+    for i in range(2):
+        text=f'已完成打卡查询 {i+1}'
+        push_script([{'tool_calls':[habit]},{'content':text}])
+        send('看一下打卡进度')
+        expect(chat.locator('.life-chat-bubble.assistant').last).to_contain_text(text)
+        assert '晨跑' in requests[-1]['payload']['messages'][-1]['content']
+    check_layout('auto')
+    page.screenshot(path=str(OUT / f'active-{width}.png'), animations='disabled')
+    n=len(requests)
+    push_script([{'tool_calls':[tc('q0','query_ledger',{'queries':[{'from':'2026-11-02','to':'2026-11-02','types':['expense'],'where':[]}]})]}])
+    send('看看当天花费')
+    expect(sheet).to_contain_text('单笔金额')
+    sheet.locator('[data-task-no]').click()
+    expect(chat.locator('.life-chat-bubble.assistant').last).to_contain_text('仅在本机')
+    assert len(requests)==n+1
+    push_script([{'tool_calls':[tc('d0','query_life',{'from':'2026-11-01','to':'2026-11-30','terms':['陶艺'],'sources':['diary']})]}])
+    send('读一下陶艺日记')
+    approve_once('日记')
+    expect(sheet).to_contain_text('含日记')
+    sheet.locator('[data-task-no]').click()
+    expect(chat.locator('[data-life-chat-stop]')).to_be_hidden()
+    assert len(requests)==n+2
+    assert all('青瓷釉料' not in r['raw'] and '11025' not in r['raw'] for r in requests)
+    chat.locator('[data-chat-task]').click()
+    sheet.locator('[data-send-remove=habits]').click()
+    expect(pill).to_contain_text('自动发送 4 项')
+    assert '打卡' not in pill.get_attribute('aria-label')
+    assert '账单' in pill.get_attribute('aria-label')
+    sheet.locator('[data-task-close]').click()
+    chat.locator('[data-chat-start]').click()
+    expect(pill).to_be_hidden()
+    expect(chat.locator('[data-agent-dest]')).to_contain_text('qwen4-max')
+    requests.clear()
+
     # 1. 两轮试算排除（同会话不重复读授，结果核对切逐笔后，inspect + exclude 卡片显示「试算已调整」）
     expect(chat.locator('[data-agent-dest]')).to_contain_text('阿里百炼 · qwen4-max')
     expect(chat.locator('[data-agent-dest]')).not_to_contain_text('dashscope.aliyuncs.com')
@@ -233,6 +290,8 @@ def run(browser, width):
         {'content': '已排除第 2 笔和第 4 笔（含关联退款），剩余 165.55 元。'},
     ])
     send('去掉台灯和保鲜盒后剩多少？')
+    approve_result('账单试算')  # 查看逐笔明细
+    approve_result('账单试算')  # 重新发送排除后的试算明细
     expect(chat.locator('.life-chat-bubble.assistant').last).to_contain_text('165.55 元')
     card = chat.locator('[data-lite-trial-card="adjusted"]').last
     expect(card).to_be_visible()

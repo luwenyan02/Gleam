@@ -1,6 +1,7 @@
 import 'fake-indexeddb/auto';
-import { beforeEach, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { db } from '../src/core/db';
+import { secretStore } from '../src/core/secretStore';
 import { setSetting } from '../src/core/repo/settingsRepo';
 import { savePersonalMemory, deletePersonalMemory } from '../src/core/repo/personalMemoryRepo';
 import { grantMemoryTurn, rankMemories } from '../src/core/repo/memoryTurn';
@@ -17,8 +18,10 @@ beforeEach(async () => {
   await db.delete(); await db.open();
   for (const [key, value] of [['ai.baseUrl',dest.baseUrl],['ai.model',dest.model]] as const) await setSetting(key,value);
   await setSetting('life.aiEnabled', true);
+  await secretStore.set('ai.apiKey', 'synthetic-companion-key');
   ai.mockReset().mockResolvedValue('又是那只小猫吗？');
 });
+afterEach(() => secretStore.remove('ai.apiKey'));
 
 it('本机按当前话题推荐记忆，不改变用户的存储顺序', async () => {
   const cat = await savePersonalMemory('江边有只橘猫，我给它叫团子。');

@@ -107,6 +107,11 @@ export async function recheck(previous:QueryReview, edit:TrialEdit={op:'inspect'
     signal?.throwIfAborted();
     // 只生成本机卡片，没有线上分析授权。每次编辑都能退回未改动的原清单。
     const review:QueryReview={...original,projection:'',results,audit:undefined,sentMode:undefined};
+    const last=previous.delivery;
+    if(previous.priorTrialDeliveries||last?.groupIndex!=null){
+      review.priorTrialDeliveries=previous.priorTrialDeliveries?.slice()??[];
+      if(last?.groupIndex!=null)review.priorTrialDeliveries[last.groupIndex]=last;
+    }
     trials.set(review,{original,rows,removed,days});
     return review;
   });

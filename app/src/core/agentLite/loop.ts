@@ -13,6 +13,7 @@ export class LiteToolError extends Error {
 }
 
 export interface LiteReadDetail {
+  periods?: Array<{from:string;to:string}>;
   scope: ReadScopeKind;
   description: string;
 }

@@ -5,9 +5,8 @@ import { openPickList } from '../../shared/pickList';
 import { formatFen } from '../../core/money';
 import { esc } from '../../core/esc';
 import { monthKey, shiftMonthKey } from '../../core/period';
-import { getLifeAiDestination } from '../../core/repo/lifeAiRepo';
+import { enableLifeAi, requireLifeAiConfig } from '../../core/repo/lifeAiStatus';
 import { approveLifeLedgerReview, getLifeLedgerReview, isAggregateLedgerMode, windowScope, lifeLedgerReviewText, suggestLifeLedgerScope, recentLifeLedgerScope, type LifeLedgerGrant, type LifeLedgerReview, type LifeLedgerScope, lifeLedgerReviewCount } from '../../core/repo/lifeLedgerContextRepo';
-import { getSetting, setSetting } from '../../core/repo/settingsRepo';
 import { openMonthWheel } from '../../shared/dateTimeWheel';
 import { closeSheet, openSheet } from '../shell/sheet';
 
@@ -36,8 +35,8 @@ export interface ConfirmedLifeLedger {
 
 /** 月份与汇总始终先在设备上预览；本次确认不成为后续请求的长期授权。 */
 export async function confirmLifeLedgerAi(question: string, signal: AbortSignal, options: { scope?: LifeLedgerScope; onScopeChange?: (scope: LifeLedgerScope) => void } = {}): Promise<ConfirmedLifeLedger | false> {
-  const [destination, initialScope, enabled] = await Promise.all([
-    getLifeAiDestination(), options.scope ? Promise.resolve({ ...options.scope }) : suggestLifeLedgerScope(question), getSetting('life.aiEnabled'),
+  const [{ destination, kind }, initialScope] = await Promise.all([
+    requireLifeAiConfig(), options.scope ? Promise.resolve({ ...options.scope }) : suggestLifeLedgerScope(question),
   ]);
   await restoreToolMode(destination);
   if (signal.aborted) return false;
@@ -82,7 +81,7 @@ export async function confirmLifeLedgerAi(question: string, signal: AbortSignal,
           <p class="sub">只发送上面的问题和汇总，适用服务方的数据处理规则。重试或重新回答需再次确认。</p>
           <p class="sub" data-ledger-error role="status"></p>
         </div>
-        <div class="life-ledger-actions"><button class="btn ghost" data-ledger-cancel>先不发送</button><button class="btn primary" data-ledger-approve disabled>${enabled ? '同意并发送' : '启用 AI 并发送'}</button></div>`;
+        <div class="life-ledger-actions"><button class="btn ghost" data-ledger-cancel>先不发送</button><button class="btn primary" data-ledger-approve disabled>${kind === 'ready' ? '同意并发送' : '启用 AI 并发送'}</button></div>`;
       const preview = el.querySelector<HTMLElement>('[data-ledger-preview]')!;
       const error = el.querySelector<HTMLElement>('[data-ledger-error]')!;
       const approve = el.querySelector<HTMLButtonElement>('[data-ledger-approve]')!;
@@ -184,7 +183,7 @@ export async function confirmLifeLedgerAi(question: string, signal: AbortSignal,
         const selected = review;
         approve.disabled = true;
         try {
-          if (!enabled) await setSetting('life.aiEnabled', true);
+          if (kind === 'disabled') await enableLifeAi(destination, signal);
           if (settled || signal.aborted) return;
           finish({ ledgerGrant: approveLifeLedgerReview(selected, destination, {agent}), review: selected, expectedDestination: destination });
         } catch { if (!settled) { error.textContent = '暂时无法启用 AI，请重试'; approve.disabled = false; } }

@@ -39,8 +39,8 @@ export interface AiParsedBill {
 
 /** API 未配置（baseUrl/model/apiKey 任一缺失）专用错误，UI 捕获后引导去设置页 */
 export class AiConfigError extends Error {
-  constructor() {
-    super('尚未配置 AI 接口，请到「设置 → AI 记账」填写 API 地址与 Key');
+  constructor(message = '尚未配置 AI 接口，请到「设置 → AI 记账」填写 API 地址与 Key') {
+    super(message);
     this.name = 'AiConfigError';
   }
 }

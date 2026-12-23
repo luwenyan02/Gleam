@@ -10,6 +10,7 @@ import { savePersonalMemory, deletePersonalMemory } from '../src/core/repo/perso
 import { applyMoneyCheck } from '../src/core/agentLite/money';
 import { createLiteTranscript } from '../src/core/agentLite/transcript';
 import { createLiteTools, createToolsContext } from '../src/core/agentLite/tools';
+import type { LiteReviewPackage } from '../src/core/agentLite/loop';
 import { runLiteTask, resetLiteSession } from '../src/core/agentLite/runLiteTask';
 import { BailianVoiceSession } from '../src/core/bailianVoiceSession';
 import { saveService, deleteService, getExtensions } from '../src/core/repo/extensionRepo';
@@ -88,9 +89,12 @@ describe('v2.1 agent-lite 金额/试算、单条记忆复核、SSE 与语音/扩
     const detailOpt = pkg.options.find((o) => o.id === 'detail')!;
     pkg.onApproved?.(detailOpt);
     const qOut = detailOpt.payload;
-    const rOut = (await ledgerTrial.run({
+    const trial = (await ledgerTrial.run({
       ref: qOut.ref, group: 1, op: 'exclude', rows: [1],
-    }, ctrl.signal)) as { totalFen: number; originalTotalFen: number };
+    }, ctrl.signal)) as LiteReviewPackage;
+    expect(trial.options[0]).toMatchObject({ id: 'detail', hasSensitiveDetail: true });
+    trial.onApproved!(trial.options[0]);
+    const rOut = trial.options[0].payload as { totalFen: number; originalTotalFen: number };
 
     expect(rOut.originalTotalFen).toBe(200_000);
     expect(rOut.totalFen).toBe(150_000);

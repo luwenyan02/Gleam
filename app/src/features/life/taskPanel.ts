@@ -1,5 +1,6 @@
 import type { ReviewChoiceOption } from '../../core/repo/taskAgent';
 import {scopes,type Scope} from '../../core/agentTurn';
+import {sendableSources, type SendWindow} from '../../core/agentLite/sessionSend';
 import type {LiteSource} from '../../core/agentLite/loop';
 import {discover} from '../../core/agentCatalog';
 import {loadCatalog} from '../../core/repo/agentRegistry';
@@ -15,8 +16,11 @@ import { chatIcon } from './chatIcons';
 import './taskPanel.css';
 
 export type TaskMode={scope?:Scope;id?:string;sources?:LiteSource[];name:string};
-export type TaskChoice=TaskMode|'catalog'|'draft'|'action'|'settings'|'normal';
-export interface TaskMenuOptions{hasMode:boolean;selectedSources?:readonly LiteSource[];includePlans?:boolean}
+export type TaskChoice=(TaskMode & {sendRange?:'today'|'month'|'all'})|'catalog'|'draft'|'action'|'settings'|'normal';
+export interface TaskMenuOptions{
+  hasMode:boolean;selectedSources?:readonly LiteSource[];includePlans?:boolean;
+  target?:string;autoWindow?:SendWindow;memoryOff?:boolean;autoSources?:readonly LiteSource[];revoke?:(source:LiteSource)=>void;
+}
 const DATA_SOURCE_OPTIONS:ReadonlyArray<{id:LiteSource;label:string}>=[
   {id:'ledger',label:'账单'},
   {id:'wish',label:'心愿'},
@@ -58,6 +62,11 @@ export async function taskMenu(signal:AbortSignal,options:boolean|TaskMenuOption
   const initialSelected=(opts.selectedSources??[]).filter(id=>sourceChoices.some(s=>s.id===id));
   const selected=new Set<LiteSource>(initialSelected);
   const hadSelectedSources=initialSelected.length>0;
+  const activeSend = sourceChoices.filter(s=>opts.autoSources?.includes(s.id));
+  const period=opts.autoWindow;
+  const windowLabel=period && activeSend.some(s=>s.id==='ledger'||s.id==='habits')
+    ? (period.from==='all'?'截至 '+period.to:period.from===period.to?period.to:period.from+' 至 '+period.to) : '';
+  const canSend=(s:LiteSource)=>sendableSources.includes(s)&&!(s==='memory'&&opts.memoryOff);
   return panel<TaskChoice>('交给拾光',signal,`<div class="sheet-scroll task-options">
     <div class="task-sec-head">
       <h4>限定本次资料范围</h4>
@@ -66,13 +75,29 @@ export async function taskMenu(signal:AbortSignal,options:boolean|TaskMenuOption
     <div class="scope-chips" role="group" aria-label="限定本次资料范围">
       ${sourceChoices.map(src=>`<button type="button" class="chip scope-chip${selected.has(src.id)?' active':''}" data-scope-source="${src.id}" aria-pressed="${selected.has(src.id)}">${src.label}</button>`).join('')}
     </div>
+    <div class="scope-send" data-send-section hidden>
+      <label><input type="checkbox" data-session-send>本会话允许读取并自动发送所选资料</label>
+      <div data-send-options hidden>
+        <small data-send-recipient></small>
+        <label data-send-dates>账单与打卡
+          <select data-send-range aria-label="账单与打卡的授权时间">
+            <option value="today">今天</option><option value="month" selected>本月至今</option><option value="all">全部历史</option>
+          </select>
+        </label>
+        <small data-send-fields>账单可发汇总、商家、账户名和脱敏备注。</small>
+        <small>日记、逐笔金额仍需单独确认。</small>
+      </div>
+    </div>
     <div class="scope-bar">
       <span class="scope-summary" data-scope-summary></span>
       <button type="button" class="btn primary scope-apply" data-scope-apply></button>
     </div>
+    ${activeSend.length?`<div class="scope-active" data-send-active><h4>本会话自动发送 · 点按撤回</h4>
+      ${windowLabel?`<small>账单与打卡 · ${esc(windowLabel)}</small>`:''}
+      ${activeSend.map(s=>`<button type="button" class="chip" data-send-remove="${s.id}" aria-label="撤回${s.label}自动发送">${s.label} ×</button>`).join('')}</div>`:''}
     <h4>快捷操作</h4>
     ${option('拾光代办','完成心愿、关联账单或保存日程安排','check','data-assistant-action')}
-    ${option('综合分析任务','可使用个人技能和 MCP 服务，跨资料分析','spark','data-task-general')}
+    ${option('综合分析任务','使用个人技能和 MCP 服务分析资料','spark','data-task-general')}
     ${active.length?'<h4>我的技能</h4>':''}
     ${active.map(s=>option(s.name,s.description,'idea',`data-task-select="${esc(s.id)}"`)).join('')}
     ${hasMode?option('恢复默认对话','取消本次范围或任务限定','chat','data-task-reset'):''}
@@ -89,10 +114,25 @@ export async function taskMenu(signal:AbortSignal,options:boolean|TaskMenuOption
     </details></div>`,(el,finish)=>{
     const summaryEl=el.querySelector<HTMLElement>('[data-scope-summary]')!;
     const applyBtn=el.querySelector<HTMLButtonElement>('[data-scope-apply]')!;
+    const toggle=el.querySelector<HTMLInputElement>('[data-session-send]')!;
+    const range=el.querySelector<HTMLSelectElement>('[data-send-range]')!;
     const syncScopeBar=()=>{
       const ordered=sourceChoices.filter(s=>selected.has(s.id));
-      if(ordered.length){
-        summaryEl.textContent='仅读：'+ordered.map(s=>s.label).join('、');
+      const eligible=ordered.filter(s=>canSend(s.id));
+      const available=!!opts.target&&eligible.length>0;
+      el.querySelector<HTMLElement>('[data-send-section]')!.hidden=!available;
+      if(!available)toggle.checked=false;
+      el.querySelector<HTMLElement>('[data-send-options]')!.hidden=!toggle.checked;
+      el.querySelector<HTMLElement>('[data-send-dates]')!.hidden=!selected.has('ledger')&&!selected.has('habits');
+      el.querySelector<HTMLElement>('[data-send-fields]')!.hidden=!selected.has('ledger');
+      el.querySelector<HTMLElement>('[data-send-recipient]')!.textContent='发给 '+opts.target;
+      if(toggle.checked){
+        applyBtn.disabled=false;
+        summaryEl.textContent='自动发送：'+eligible.map(s=>s.label).join('、');
+        applyBtn.textContent='确认授权';
+      }else if(ordered.length){
+        summaryEl.textContent='仅读：'+ordered.map(s=>s.label).join('、')+
+          (el.querySelector('[data-send-remove]')?'（将关闭自动发送）':'');
         applyBtn.disabled=false;
         applyBtn.textContent=`确定范围（${ordered.length}）`;
       }else if(hadSelectedSources){
@@ -105,9 +145,19 @@ export async function taskMenu(signal:AbortSignal,options:boolean|TaskMenuOption
         applyBtn.textContent='确定范围';
       }
     };
+    toggle.onchange=syncScopeBar;
+    el.querySelectorAll<HTMLButtonElement>('[data-send-remove]').forEach(btn=>btn.onclick=()=>{
+      opts.revoke?.(btn.dataset.sendRemove as LiteSource);
+      btn.remove();
+      if(!el.querySelector('[data-send-remove]'))el.querySelector('[data-send-active]')?.remove();
+      if(!el.querySelector('[data-send-remove=ledger],[data-send-remove=habits]'))el.querySelector('[data-send-active] small')?.remove();
+      toggle.checked=false;
+      syncScopeBar();
+    });
     el.querySelectorAll<HTMLButtonElement>('[data-scope-source]').forEach(btn=>{
       btn.onclick=()=>{
         const id=btn.dataset.scopeSource as LiteSource;
+        toggle.checked=false;
         const on=!selected.has(id);
         if(on)selected.add(id);else selected.delete(id);
         btn.classList.toggle('active',on);
@@ -117,7 +167,8 @@ export async function taskMenu(signal:AbortSignal,options:boolean|TaskMenuOption
     });
     applyBtn.onclick=()=>{
       const ordered=sourceChoices.filter(s=>selected.has(s.id));
-      if(ordered.length)finish({sources:ordered.map(s=>s.id),name:ordered.map(s=>s.label).join('、')});
+      if(ordered.length)finish({sources:ordered.map(s=>s.id),name:ordered.map(s=>s.label).join('、'),
+        ...(toggle.checked?{sendRange:range.value==='all'?'all':range.value==='today'?'today':'month'}:{})});
       else if(hadSelectedSources)finish('normal');
     };
     syncScopeBar();

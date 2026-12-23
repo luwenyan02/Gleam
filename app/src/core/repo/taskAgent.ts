@@ -31,7 +31,8 @@ import {objectIndex,bindObject,type ObjectList} from './agentObjects';
 import {contextTools, type PriorTurn} from './agentContext';
 import {rememberExcerpts,quotedExcerpts} from './agentHistoryCards';
 
-import type { DeliveryRecord } from '../deliveryState';
+import { ledgerDelivery, lifeDeliveryScope, lifeFields, trackDelivery, type DeliveryRecord } from '../deliveryState';
+import { safeTotals } from '../agentLite/sessionSend';
 
 export interface ReviewChoiceOption {
   id: string;
@@ -121,6 +122,8 @@ export async function runPersonalTask(opts:AgentOptions):Promise<TaskAnswer> {
   assertModelSend(question);
   const result:TaskAnswer={reply:'',steps:[],sources:[],records:[]};
   const approved:ApprovedResult[]=[];
+  type Grant={delivery:DeliveryRecord;once:boolean;ledger:TaskData['ledger']};
+  const grants=new Map<string,Grant>();
   const newExternalResults:{ref:string;name:string;args:TaskArgs;text:string}[]=[];
   let localDirectory='';
   let matches:Capability[]|undefined;
@@ -268,29 +271,37 @@ export async function runPersonalTask(opts:AgentOptions):Promise<TaskAnswer> {
       if(projection()!==version)throw new AgentError('stale','资料投影已变化，请重新核对。');
     };
     const content=JSON.stringify(record.payload);
+    const delivery:DeliveryRecord={label:record.label,level:'local',phase:'local-only'};
+    (result.deliveryRecords??=[]).push(delivery);
+    if(record.ledger)record.ledger.delivery=delivery;
     if(content.length>28000){
-      if(record.ledger)record.ledger.delivery={label:record.label,level:'local',phase:'local-only'};
       result.localOnly=true;
       result.showResults=true;
       return {stop:'本机结果较多，先展示核对结果。请缩小范围后再分析。'};
     }
-    if(!await confirm({kind:'result',title:record.label+' · 交给模型分析？',target,content,description:record.local.slice(0,280)+'\n本次只向模型发送下方结果。'+(content.includes('"numberRef"')?'数字代号不含原值。若用于查询，请在服务弹窗中核对具体数字。':'')+
+    const life=lifeDeliveryScope(record.payload);
+    const sensitive=lifeFields(life);
+    if(!await confirm({kind:'result',title:record.label+' · 交给模型分析？',target,content,description:record.local.slice(0,280)+'\n本次只向模型发送下方结果。'+(sensitive?'含'+sensitive+'。':'')+(content.includes('"numberRef"')?'数字代号不含原值。若用于查询，请在服务弹窗中核对具体数字。':'')+
       (content.includes('"quantities"')?'数量原值仅在本机用于核算。':'')+
       (content.includes('"codeRef"')?'编号代号不含原值，调用服务前请核对实际参数。':''),accept:'同意并继续',decline:'只看本机'},s)){
-      if(record.ledger)record.ledger.delivery={label:record.label,level:'local',phase:'local-only'};
       result.localOnly=true;
       result.showResults=true;
       return {stop:'已保留本机结果，没有发送这组数据。'};
-    }
-    if(record.ledger){
-      record.ledger.delivery={label:record.label,level:'summary',phase:'confirmed',destination:target};
     }
     const payload=record.payload;
     const empty=Array.isArray(payload)
       ?payload.length>0&&payload.every(p=>isObject(p)&&p.status==='empty'&&p.recordDays==null)
       :isObject(payload)&&Array.isArray(payload.items)&&!payload.items.length&&!payload.memoryOff;
     const value={source:record.label,content:payload,...(hasOmissions(payload)?{partial:true}:empty?{empty:true}:{})};
-    return observe(value,record);
+    const observation=observe(value,record);
+    const {ledger}=record;
+    Object.assign(delivery,ledger?ledgerDelivery(record.label,target,payload):
+      {label:record.label,destination:target,phase:'confirmed',level:sensitive?'detail':'summary',life} satisfies DeliveryRecord);
+    const groups=Array.isArray(payload)?payload.map(g=>isObject(g)&&'summary' in g?g:{summary:g}):[];
+    const once=!!sensitive || !!ledger&&(delivery.level==='detail'||!safeTotals(ledger,{groups}));
+    trackDelivery(signal,delivery);
+    grants.set(observation.value.ref,{delivery,once,ledger});
+    return observation;
   };
   // 混合统计省略共同日期时不能把其中一项静默扩大到全历史。独立长期资料不受此约束。
   const mixedStats=()=>!!scope&&[...scope].filter(id=>datedResources.has(id)).length>1;
@@ -835,23 +846,30 @@ export async function runPersonalTask(opts:AgentOptions):Promise<TaskAnswer> {
       index.multiple?'清单可用 {"items":[{"ref":"回执编号","text":"含对象名称的单行结论"}]}，按数组顺序编号。':'',
       approved.length&&plan.objectives>1?'多目标用 {"answer":"结论","evidence":[["E1"],["E2"]]}，按目标顺序列依据，可共享回执。':'',
     ].filter(Boolean).join('\n');
-    // 尚在确定来源时逐步决策，得到业务工具定义后才向兼容通道提供组合语法。
-    const pendingLedgerDeliveries=result.records
-      .map(r=>r.ledger)
-      .filter((l):l is NonNullable<typeof l>=>!!l?.delivery&&l.delivery.phase==='confirmed');
+    // 同一回执只授权一次的日记和逐笔金额，不随工具历史反复发送。保留调用配对和引用号。
+    const pending:Grant[]=[];
+    const history=input.messages.slice(1).map(message=>{
+      if(!isObject(message)||message.role!=='tool'||typeof message.content!=='string')return message;
+      const receipt:unknown=JSON.parse(message.content);
+      if(!isObject(receipt)||typeof receipt.ref!=='string')return message;
+      const {ref,status}=receipt;
+      const grant=grants.get(ref);
+      if(!grant)return message;
+      if(grant.delivery.phase==='confirmed'){pending.push(grant);return message;}
+      if(!grant.once)return message;
+      return {...message,content:JSON.stringify({ref,status,withheld:true})};
+    });
     const output=await request({...input,batchable:unlocked.size||recordsOpen?input.batchable:[],
       onSubmitting:()=>{
-        for(const l of pendingLedgerDeliveries){
-          if(l.delivery?.phase==='confirmed') l.delivery.phase='attempted';
+        for(const {delivery} of pending)delivery.phase='attempted';
+      },
+      onDelivered:()=>{
+        for(const {delivery,ledger} of pending){
+          delivery.phase='delivered';
+          if(ledger&&delivery.level!=='local')ledger.sentMode=delivery.level;
         }
       },
-      messages:[{role:'system',content:prompt},...input.messages.slice(1)]});
-    for(const l of pendingLedgerDeliveries){
-      if(l.delivery&&(l.delivery.phase==='confirmed'||l.delivery.phase==='attempted')){
-        l.delivery.phase='delivered';
-        l.sentMode='summary';
-      }
-    }
+      messages:[{role:'system',content:prompt},...history]});
     modelAnswered=typeof output.content==='string'&&!(Array.isArray(output.tool_calls)&&output.tool_calls.length);
     return output;
   };

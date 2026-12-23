@@ -11,7 +11,7 @@ import { recheck, trialFor } from './ledgerRecheck';
 import { executeQueries, type QueryResult } from './ledgerExecutor';
 import { assertLifeLedgerReviewFresh,lifeLedgerPeriods,type LifeLedgerReview } from './lifeLedgerContextRepo';
 import { dayKey } from './entryRepo';
-import type { DeliveryRecord } from '../deliveryState';
+import { ledgerDelivery, trackDelivery, type DeliveryRecord } from '../deliveryState';
 import { getActiveAiConfig } from './aiProviderRepo';
 export interface QueryReview {
   request:LedgerRequest;
@@ -25,6 +25,8 @@ export interface QueryReview {
   sentMode?:AnalysisMode;
   /** 精确记录本份账单的实际外发阶段（不猜测、不在发请求前提前宣称已送达）。 */
   delivery?:DeliveryRecord;
+  /** 多组独立试算时，沿用同一份查询各组最近一次试算的实际状态。 */
+  priorTrialDeliveries?:DeliveryRecord[];
 }
 export interface QueryGrant {readonly kind:'query_ledger'}
 const pending=new WeakMap<QueryReview,string>();
@@ -126,15 +128,17 @@ export function approveQuery(review:QueryReview,send:boolean,mode:AnalysisMode='
   if(send && mode!=='summary' && !review.results.some(r=>r.totalRows)) throw new Error('本次没有可分析的账单明细');
   const payload=send===true && review.results.some(hasQueryData) ? evidencePreview(review,mode) : undefined;
   const cloned=structuredClone(review);
-  cloned.delivery=payload
-    ? {
-        label:'本机查询',
-        level:mode,
-        phase:'confirmed',
-        ...(mode==='detail'?{detailCount:payload.size}:{}),
-        destination:formatModelDestination(cloned.destination),
-      }
-    : {label:'本机查询',level:'local',phase:'local-only'};
+  const destination=formatModelDestination(cloned.destination);
+  if(!payload)cloned.delivery={label:'本机查询',level:'local',phase:'local-only'};
+  else if(mode==='audit'){
+    const batches=payload.batches.map(batch=>{
+      const counts=review.results.map(()=>0);
+      // 同一组相同线索去重后只提交一次，以实际批次为准。
+      for(const cluster of batch)counts[cluster.members[0].query]++;
+      return {phase:'confirmed' as const,counts};
+    });
+    cloned.delivery={label:'本机查询',level:'audit',phase:'confirmed',destination,batches};
+  }else cloned.delivery=ledgerDelivery('本机查询',destination,JSON.parse(payload.bodies[0]));
   grants.set(grant,{review:cloned,mode,payload});
   return grant;
 }
@@ -233,8 +237,8 @@ async function auditCandidates(
   verify:Guard,
   signal?:AbortSignal,
   onStep?:(step:string)=>void,
-  onSubmitting?:()=>void,
-  onDelivered?:()=>void,
+  onSubmitting?:(batch:number)=>void,
+  onDelivered?:(batch:number)=>void,
 ){
   const decisions=review.results.map(r=>new Array<QueryAudit['rows'][number]>(r.rows.length));
   for(const [i,batch] of payload.batches.entries()){
@@ -249,13 +253,13 @@ async function auditCandidates(
         signal?.throwIfAborted();
         if(!consume()) throw new Error(stale);
       },
-      onSubmitting,
+      onSubmitting:()=>onSubmitting?.(i),
       requireComplete:true,
       expectedDestination:review.destination,
       privateContent:true,
       messages:[{role:'system',content:auditPrompt},{role:'user',content:body}],
     });
-    onDelivered?.();
+    onDelivered?.(i);
     const byKey=parseDecisions(raw,batch.map(g=>g.key));
     for(const group of batch){
       const decision=byKey.get(group.key)!;
@@ -295,20 +299,18 @@ export async function finishQuery(grant:QueryGrant,question:string,target:Destin
   const local=review.results.map((r,i)=>(review.results.length>1?'第 '+(i+1)+' 组 · ':'')+localSummary(review.plans[i],r)).join('\n\n');
   let reply=local || (review.request.source==='records'?recordClarification:clarification);
   if(payload){
-    if(!review.delivery) {
-      review.delivery={
-        label:'本机查询',
-        level:mode,
-        phase:'confirmed',
-        ...(mode==='detail'?{detailCount:payload.size}:{}),
-        destination:formatModelDestination(destination),
-      };
-    }
-    const markAttempted=()=>{
-      if(review.delivery && review.delivery.phase==='confirmed') review.delivery.phase='attempted';
+    const delivery=review.delivery!;
+    trackDelivery(signal,delivery);
+    const markAttempted=(i=0)=>{
+      if(delivery.batches)delivery.batches[i].phase='attempted';
+      delivery.phase='attempted';
     };
-    const markDelivered=()=>{
-      if(review.delivery) review.delivery.phase='delivered';
+    const markDelivered=(i=0)=>{
+      if(delivery.batches){
+        delivery.batches[i].phase='delivered';
+        if(delivery.batches.some(batch=>batch.phase!=='delivered'))return;
+      }
+      delivery.phase='delivered';
       review.sentMode=mode;
     };
     try{

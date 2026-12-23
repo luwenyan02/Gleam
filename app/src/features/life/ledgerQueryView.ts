@@ -176,13 +176,13 @@ function queryDetails(q:LedgerPlan,r:QueryResult,disabled:boolean){
   return financeInsightsHtml(r.insights,disabled)+breakdown(q,r)+bills;
 }
 
-function resolveReviewDelivery(review:QueryReview):Pick<DeliveryRecord,'level'|'phase'|'detailCount'>|undefined{
-  if(review.delivery) return review.delivery;
-  if(review.sentMode){
-    const detailCount=review.sentMode==='detail'
-      ? review.results.reduce((sum,r)=>sum+r.rows.length,0)
-      : undefined;
-    return {level:review.sentMode,phase:'delivered',detailCount};
+function resolveReviewDelivery(review:QueryReview,index:number):Omit<DeliveryRecord,'label'>|undefined{
+  if(review.delivery?.groupIndex===index)return review.delivery;
+  const original=trialFor(review)?.original??review;
+  const delivery=review.priorTrialDeliveries?.[index]??original.delivery;
+  if(delivery)return delivery;
+  if(original.sentMode){
+    return {level:original.sentMode,phase:'delivered'};
   }
   return undefined;
 }
@@ -192,14 +192,14 @@ export function queryResultsHtml(message:LifeChatMessage,index:number,disabled:b
   if(!review) return '';
   const task=taskEvidence.get(message);
   const liteTrials=task?.liteTrials;
-  const deliveryText=formatDeliveryStatus(resolveReviewDelivery(review));
   const turnDeliverySummary=task?.deliveryRecords && task.deliveryRecords.length>1
     ? formatTurnDeliverySummary(task.deliveryRecords)
     : '';
   return review.results.map((r,i)=>{
+    const deliveryText=formatDeliveryStatus(resolveReviewDelivery(review,i),i);
     const q=review.plans[i],audit=review.audit?.[i];
     const trial=trialFor(review);
-    const liteTrial=liteTrials?.find(t=>t.group===i+1);
+    const liteTrial=liteTrials?.find(t=>t.group===i+1&&t.review.plans===review.plans);
     const action=!trial && latest && i===review.results.length-1 && review.results.some(x=>x.totalRows>0) && !audit;
     const title=liteTrial?(liteTrial.changed?'本机试算 · 试算已调整':'本机试算 · 仅查看 · 未调整')+(review.results.length>1?' · 第 '+(i+1)+' 组':''):trial?'本机试算'+(review.results.length>1?' · 第 '+(i+1)+' 组':''):review.results.length>1?'第 '+(i+1)+' 组':audit?'账单复核结果':q.records?'拾光记录':'本机查询';
     const heading=trial || q.records&&!audit?title:title+' · '+r.totalRows+' 条记录';

@@ -8,6 +8,7 @@ export interface ToolRecordMeta {
   verify?: (signal?: AbortSignal) => Promise<void>;
   summaryText?: string;
   hasSensitiveDetail?: boolean;
+  verifiedTotals?: number[];
 }
 
 export interface TurnMeta {
@@ -19,6 +20,7 @@ export interface TurnMeta {
 }
 
 export interface BuildRequestScope {
+  inheritedSources?: Set<LiteSource>;
   allowedSources?: readonly LiteSource[];
 }
 
@@ -77,6 +79,7 @@ export interface LiteTranscript {
   getValidToolValues(
     destination: Destination,
     currentScope?: BuildRequestScope,
+    localTotals?: Set<number>,
   ): Array<{ tool: string; args: unknown; value: unknown }>;
   hasTurns(): boolean;
   clear(): void;
@@ -244,6 +247,7 @@ export function createLiteTranscript(): LiteTranscript {
         ? new Set<LiteSource>(currentScope.allowedSources)
         : undefined;
       const historyMsgs: Array<Record<string, unknown>> = [];
+      const provenance = new Map<number, StoredTurn>();
       const destExposedLocalData = new Set<string>();
 
       for (const turn of turns) {
@@ -306,6 +310,7 @@ export function createLiteTranscript(): LiteTranscript {
               historyMsgs.push({ role: 'assistant', content: SCOPE_RESTRICTED_ASSISTANT_PLACEHOLDER });
               continue;
             }
+            provenance.set(historyMsgs.length, turn);
             historyMsgs.push(structuredClone(m));
           }
         }
@@ -324,10 +329,16 @@ export function createLiteTranscript(): LiteTranscript {
         startIdx += historyMsgs[startIdx]?.role === 'user' && historyMsgs[startIdx + 1]?.role === 'assistant' ? 2 : 1;
         out = buildOut();
       }
+      // 仅继承实际放入上下文的助手回复来源。复述不会变成可跨范围复用的普通文字。
+      for (const [index, turn] of provenance) {
+        if (index < startIdx) continue;
+        for (const src of turn.meta.sources) currentScope?.inheritedSources?.add(src);
+        if (turn.meta.hadMemoryPrefix) currentScope?.inheritedSources?.add('memory');
+      }
       return out;
     },
 
-    getValidToolValues(destination, currentScope) {
+    getValidToolValues(destination, currentScope, localTotals) {
       const currentKey = destinationKey(destination);
       const allowedSet = currentScope?.allowedSources?.length
         ? new Set<LiteSource>(currentScope.allowedSources)
@@ -335,8 +346,16 @@ export function createLiteTranscript(): LiteTranscript {
       const values: Array<{ tool: string; args: unknown; value: unknown }> = [];
       for (const turn of turns) {
         if (turn.destKey !== currentKey) continue;
-        if (turn.meta.hadLocalOnly || turn.meta.invalidated || turn.meta.hadSensitiveDetail) continue;
+        if (turn.meta.hadLocalOnly || turn.meta.invalidated) continue;
         if (allowedSet && turn.meta.sources.some((src) => !allowedSet.has(src))) continue;
+        if (turn.meta.hadSensitiveDetail) {
+          // 本机对照允许使用仍有效的已确认合计。该集合不参与请求构建，也不含逐笔行。
+          for (const meta of Object.values(turn.toolMeta)) {
+            if (meta.stale || !meta.verify) continue;
+            for(const amount of meta.verifiedTotals ?? []) localTotals?.add(amount);
+          }
+          continue;
+        }
         for (const msg of turn.messages) {
           if (msg.role !== 'tool' || typeof msg.tool_call_id !== 'string' || typeof msg.content !== 'string') continue;
           const meta = turn.toolMeta[msg.tool_call_id];

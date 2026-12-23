@@ -4,7 +4,9 @@ import { db } from '../src/core/db';
 import { getSetting, setSetting } from '../src/core/repo/settingsRepo';
 
 const mocks = vi.hoisted(() => ({ destination: vi.fn(), confirm: vi.fn() }));
-vi.mock('../src/core/repo/lifeAiRepo', () => ({ getLifeAiDestination: mocks.destination }));
+vi.mock('../src/core/repo/aiProviderRepo', () => ({
+  getActiveAiConfig: async () => ({ apiKey: 'synthetic-key', ...await mocks.destination() }),
+}));
 vi.mock('../src/features/shell/dialog', () => ({ confirmDialog: mocks.confirm }));
 vi.mock('../src/core/chatWebSearch', () => ({ webSearchEndpoint: () => undefined }));
 import * as consent from '../src/features/life/lifeAiConsent';
@@ -62,9 +64,18 @@ it('启用确认等待中取消请求，即使后来点确认也不启用或发�
   expect(await getSetting('life.aiEnabled')).toBe(false);
 });
 
-it('配置不可用时继续返回配置错误，不弹内容确认或启用AI', async () => {
-  mocks.destination.mockRejectedValue(new Error('请先配置 AI'));
-  await expect(consent.getLifeChatDestination(signal())).rejects.toThrow('请先配置 AI');
+it('缺少凭据时聊天和独立素材整理均返回配置错误，不启用生活 AI', async () => {
+  mocks.destination.mockResolvedValue({ ...destination, apiKey: '' });
+  const missing = { name: 'AiConfigError', message: '当前 AI 接口缺少密钥' };
+  await expect(consent.getLifeChatDestination(signal())).rejects.toMatchObject(missing);
+  await expect(consent.confirmLifeAi('本次选中的虚构记录', signal())).rejects.toMatchObject(missing);
+  expect(mocks.confirm).not.toHaveBeenCalled();
+  expect(await getSetting('life.aiEnabled')).toBe(false);
+});
+
+it('读取凭据失败时提示重试，不显示原始错误或启用 AI', async () => {
+  mocks.destination.mockRejectedValue(new Error('synthetic-secret-store-error'));
+  await expect(consent.getLifeChatDestination(signal())).rejects.toThrow('暂时无法读取 AI 配置或密钥');
   expect(mocks.confirm).not.toHaveBeenCalled();
   expect(await getSetting('life.aiEnabled')).toBe(false);
 });

@@ -1,7 +1,7 @@
 import {localOnly} from '../../core/outbound';
 import {turnScope,scopes} from '../../core/agentTurn';
 import {taskEvidence} from './lifeChatSession';
-import {getGrantedLiteSources,resetLiteSession,revokeLiteSessionConsent} from '../../core/agentLite/runLiteTask';
+import {authorizeLiteSend,getLiteSendWindow,getLiteSendSources,revokeLiteSend,getGrantedLiteSources,resetLiteSession,revokeLiteSessionConsent} from '../../core/agentLite/runLiteTask';
 import {nativeToolEndpoint,restoreToolMode} from '../../core/aiChatOptions';
 import {formatModelDestination} from '../../core/aiModels';
 import {receipt,referredLife,recheckHistory} from './taskHistory';
@@ -253,7 +253,15 @@ function renderChat(host: HTMLElement, launch: Launch): void {
   observer.observe(document.body, { childList: true, subtree: true });
   const subpage = host.closest('.subpage');
   subpage?.addEventListener(SUBPAGE_CLOSE_EVENT, dispose, { once: true });
-  const off = on('settings-changed', () => {
+  const off = on('settings-changed', (change) => {
+    const key=(change as {key?:string})?.key;
+    if (key && ['ai.providerId','ai.baseUrl','ai.model','life.aiEnabled'].includes(key)) {
+      resetLiteSession(sessionKey);
+      paintLiteConsent();
+    }
+    if (key==='life.autoRecall') void getSetting('life.autoRecall').then(enabled=>{
+      if(!enabled&&!disposed){ revokeLiteSend(sessionKey,'memory',draft.messages.length);paintLiteConsent(); }
+    });
     void refreshRecipient();
     void getSetting('life.aiEnabled').then(enabled => {
       if (!enabled) {
@@ -327,14 +335,16 @@ function renderChat(host: HTMLElement, launch: Launch): void {
   function paintLiteConsent(){
     if(disposed)return;
     const granted=currentDestination?getGrantedLiteSources(sessionKey,currentDestination):[];
-    liteRevokeBtn.hidden=!granted.length;
-    if(granted.length){
-      const labels=granted.map(s=>LITE_SOURCE_LABELS[s]??s).join('、');
-      liteRevokeBtn.querySelector('[data-lite-consent-text]')!.textContent='已授权：'+labels;
-      liteRevokeBtn.title='本会话已授权：'+labels+'（点击撤回）';
-    }else{
-      liteRevokeBtn.title='';
-    }
+    const auto=currentDestination?getLiteSendSources(sessionKey,currentDestination):[];
+    const local=granted.filter(s=>!auto.includes(s));
+    const labels=[auto.length?'自动发送：'+auto.map(s=>LITE_SOURCE_LABELS[s]).join('、'):'',
+      local.length?'本机读取：'+local.map(s=>LITE_SOURCE_LABELS[s]).join('、'):''].filter(Boolean).join(' · ');
+    liteRevokeBtn.hidden=!labels;
+    const compact=auto.length>1||auto.length&&local.length
+      ? '自动发送 '+auto.length+' 项'+(local.length?' · 本机读取 '+local.length+' 项':'') : labels;
+    liteRevokeBtn.querySelector('[data-lite-consent-text]')!.textContent=compact;
+    liteRevokeBtn.title=labels+'（点击全部撤回）';
+    liteRevokeBtn.setAttribute('aria-label',labels+'，撤回本会话资料授权');
   }
   liteRevokeBtn.onclick=()=>{
     revokeLiteSessionConsent(sessionKey, draft.messages.length);
@@ -395,14 +405,32 @@ function renderChat(host: HTMLElement, launch: Launch): void {
   host.querySelector<HTMLButtonElement>('[data-chat-task]')!.onclick=async()=>{
     if(sending||voiceOpen||disposed||keepsake)return;
     try{
-      const includePlans=!!currentDestination && !!nativeToolEndpoint(currentDestination.baseUrl,currentDestination.model);
-      const choice=await taskMenu(panelController.signal,{hasMode:!!mode,selectedSources:mode?.sources,includePlans});
+      const dest=currentDestination;
+      const includePlans=!!dest && !!nativeToolEndpoint(dest.baseUrl,dest.model);
+      const target=includePlans&&await getSetting('life.aiEnabled') ? formatModelDestination(dest)+' · '+new URL(dest.baseUrl).host : undefined;
+      const choice=await taskMenu(panelController.signal,{hasMode:!!mode,selectedSources:mode?.sources,includePlans,target,
+        memoryOff:!await getSetting('life.autoRecall'),autoWindow:dest?getLiteSendWindow(sessionKey,dest):undefined,
+        autoSources:dest?getLiteSendSources(sessionKey,dest):[],
+        revoke(source){revokeLiteSend(sessionKey,source,draft.messages.length);paintLiteConsent();showToast('已撤回该项自动发送');}});
       if(!choice||disposed||sending)return;
       if(choice==='catalog'){await browseCatalog(panelController.signal);return;}
       if(choice==='settings')return await openExtensions();
       if(choice==='action')return await openAction(input.value.trim());
       if(choice==='draft')return await openSkillDraft({instructions:input.value.trim()||recentRecipe()});
-      selectMode(choice==='normal'?undefined:choice);
+      if(choice!=='normal'&&choice.sources){
+        const {sources,name,sendRange}=choice;
+        if(sendRange&&dest&&target){
+          if(dest!==currentDestination)throw new Error('AI 设置已变化，请重新选择');
+          const to=dayKey(Date.now());
+          const from=sendRange==='all'?'all':sendRange==='month'?to.slice(0,7)+'-01':to;
+          await authorizeLiteSend(sessionKey,dest,sources,{from,to},draft.messages.length);
+          if(disposed){resetLiteSession(sessionKey);return;}
+        }else if(dest&&getLiteSendSources(sessionKey,dest).length){
+          revokeLiteSessionConsent(sessionKey,draft.messages.length);
+          showToast('已关闭本会话自动发送');
+        }
+        selectMode({sources,name});
+      }else selectMode(choice==='normal'?undefined:choice);
     }catch(error){showToast(error instanceof Error?error.message:'任务暂不可用');}
   };
   const related = host.querySelector<HTMLInputElement>('[data-chat-linked]');
@@ -472,7 +500,8 @@ function renderChat(host: HTMLElement, launch: Launch): void {
     offAutoMemory();
     for (const url of messagePhotoUrls.values()) URL.revokeObjectURL(url);
     messagePhotoUrls.clear();
-    if (!replyTask?.running) resetLiteSession(sessionKey);
+    if (!replyTask?.running || (currentDestination && getLiteSendSources(sessionKey,currentDestination).length))
+      resetLiteSession(sessionKey);
     if (!saved) void persist(!!replyTask?.running).catch(() => {});
   }
 

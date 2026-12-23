@@ -35,10 +35,11 @@ import {
   undoAutoMemoryBatch,
   type PersonalMemory,
 } from '../../core/repo/personalMemoryRepo';
+import type { LifeAiDestination } from '../../core/repo/lifeAiStatus';
 import { getSetting, setSetting } from '../../core/repo/settingsRepo';
 import { on } from '../../core/store';
 import { confirmDialog } from '../shell/dialog';
-import { registerSubpage, SUBPAGE_CLOSE_EVENT } from '../shell/router';
+import { openSubpage, registerSubpage, SUBPAGE_CLOSE_EVENT } from '../shell/router';
 import { showToast } from '../shell/toast';
 import './personalMemoryPage.css';
 
@@ -58,6 +59,18 @@ const OP_LABELS: Record<OrganizedMemoryCandidate['op'], string> = {
 };
 
 type ReviewMode = 'organize' | 'consolidate';
+
+function confirmMemoryAi(mode: ReviewMode, destination: LifeAiDestination): Promise<boolean> {
+  const material = mode === 'consolidate' ? '已有记忆' : '筛选后的近期普通聊天、已有记忆和常用账户名';
+  const details = document.createElement('p');
+  details.className = 'sub mp-ai-confirm';
+  details.textContent = `${destination.model} · ${destination.baseUrl}\n本次会发送${material}。整理建议由你确认后保存，自动设置保持不变。`;
+  return confirmDialog({
+    title: '开启生活 AI？', details,
+    okText: mode === 'consolidate' ? '开启并去重' : '开启并整理',
+    cancelText: '仅用本机',
+  });
+}
 
 function failure(error: unknown): void {
   showToast(error instanceof Error ? error.message : '记忆操作失败，请稍后重试');
@@ -101,6 +114,7 @@ function renderMemoryPage(el: HTMLElement): void {
         <button type="button" class="btn compact ghost" data-memory-review-cancel>返回</button>
       </div>
       <p class="sub" data-memory-review-status role="status"></p>
+      <button type="button" class="btn compact ghost" data-memory-review-config hidden>前往 AI 配置</button>
       <div class="mp-candidate-list" data-memory-review-list></div>
       <div class="mp-bar">
         <button type="button" class="btn compact ghost" data-memory-review-retry hidden>重新扫描</button>
@@ -182,6 +196,7 @@ function renderMemoryPage(el: HTMLElement): void {
   const reviewStatus = review.querySelector<HTMLElement>('[data-memory-review-status]')!;
   const reviewList = review.querySelector<HTMLElement>('[data-memory-review-list]')!;
   const reviewCancel = review.querySelector<HTMLButtonElement>('[data-memory-review-cancel]')!;
+  const reviewConfig = review.querySelector<HTMLButtonElement>('[data-memory-review-config]')!;
   const reviewRetry = review.querySelector<HTMLButtonElement>('[data-memory-review-retry]')!;
   const reviewApply = review.querySelector<HTMLButtonElement>('[data-memory-review-apply]')!;
   const organizeBtn = el.querySelector<HTMLButtonElement>('[data-memory-organize]')!;
@@ -414,6 +429,7 @@ function renderMemoryPage(el: HTMLElement): void {
     reviewList.innerHTML = '';
     reviewApply.hidden = true;
     reviewRetry.hidden = true;
+    reviewConfig.hidden = true;
     reviewTitle.textContent = mode === 'consolidate' ? '去重瘦身' : '整理聊天';
     reviewRetry.textContent = mode === 'consolidate' ? '重新扫描' : '重新整理';
     reviewStatus.textContent = mode === 'consolidate'
@@ -425,38 +441,31 @@ function renderMemoryPage(el: HTMLElement): void {
     reviewController = controller;
 
     try {
-      if (mode === 'consolidate') {
-        const res = await consolidateExistingMemories({ signal: controller.signal });
-        if (disposed || controller.signal.aborted) return;
-        candidates = res.candidates;
-        reviewRetry.hidden = false;
-        if (!candidates.length) {
-          reviewStatus.textContent = res.note ?? '现有记忆已经很精炼，暂未发现可合并或清理的条目。';
-          paintCandidates();
-          return;
-        }
-        const modeTip = res.mode === 'local' ? '（本机规则）' : '';
-        const filteredTip = res.filteredCount ? `，已拦截 ${res.filteredCount} 条异常建议` : '';
-        reviewStatus.textContent = `已检查 ${res.totalCount} 条记忆，发现 ${candidates.length} 项瘦身建议${modeTip}${filteredTip}，勾选后应用。`;
-        paintCandidates();
+      const options = {
+        signal: controller.signal,
+        confirmEnable: (destination: LifeAiDestination) => confirmMemoryAi(mode, destination),
+      };
+      const res = mode === 'consolidate'
+        ? await consolidateExistingMemories(options)
+        : await organizeMemoriesFromHistory(options);
+      if (disposed || controller.signal.aborted) return;
+      candidates = res.candidates;
+      reviewRetry.hidden = false;
+      reviewConfig.hidden = !res.configureAi;
+      const source = res.mode === 'local' ? '本机' : 'AI';
+      const reason = res.note ? res.note + '。' : '';
+      if ('totalCount' in res) {
+        const filtered = res.filteredCount ? `，已拦截 ${res.filteredCount} 条异常建议` : '';
+        reviewStatus.textContent = res.totalCount < 2 && res.note ? res.note
+          : candidates.length ? `${reason}${source}检查了 ${res.totalCount} 条记忆，发现 ${candidates.length} 项建议${filtered}，勾选后应用。`
+          : `${reason}${source}暂未发现可合并或清理的记忆。`;
       } else {
-        const res = await organizeMemoriesFromHistory({ signal: controller.signal });
-        if (disposed || controller.signal.aborted) return;
-        candidates = res.candidates;
-        reviewRetry.hidden = false;
-        if (!candidates.length) {
-          reviewStatus.textContent = res.note
-            ?? (res.scannedTurns
-              ? `已扫描近期 ${res.scannedTurns} 轮对话，暂未发现新的长期记忆。`
-              : '近期还没有可整理的普通对话。');
-          paintCandidates();
-          return;
-        }
-        const filteredTip = res.filteredCount ? `，已拦截 ${res.filteredCount} 条含金额或敏感内容` : '';
-        const modeTip = res.mode === 'local' ? '（本机规则提炼）' : '';
-        reviewStatus.textContent = `从近期 ${res.scannedTurns} 轮对话整理出 ${candidates.length} 条建议${modeTip}${filteredTip}，勾选后保存。`;
-        paintCandidates();
+        const filtered = res.filteredCount ? `，已拦截 ${res.filteredCount} 条含金额或敏感内容` : '';
+        reviewStatus.textContent = !res.scannedTurns && res.note ? res.note
+          : candidates.length ? `${reason}${source}从近期 ${res.scannedTurns} 轮对话整理出 ${candidates.length} 条建议${filtered}，勾选后保存。`
+          : `${reason}${source}扫描了 ${res.scannedTurns} 轮对话，暂未发现新的长期记忆。`;
       }
+      paintCandidates();
     } catch (error) {
       if (disposed || controller.signal.aborted) return;
       reviewRetry.hidden = false;
@@ -580,6 +589,7 @@ function renderMemoryPage(el: HTMLElement): void {
   organizeBtn.onclick = () => { void startReview('organize'); };
   consolidateBtn.onclick = () => { void startReview('consolidate'); };
   reviewCancel.onclick = closeReview;
+  reviewConfig.onclick = () => openSubpage('sp-ai-settings');
   reviewRetry.onclick = () => { void startReview(reviewMode); };
   reviewList.onchange = event => {
     const input = (event.target as HTMLElement).closest<HTMLInputElement>('[data-candidate-check]');
