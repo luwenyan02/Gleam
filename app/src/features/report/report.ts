@@ -26,7 +26,7 @@ import {
   collapseRankRows, reportSelectionToLedgerQuery,
   type ReportDimension, type ReportSelection,
 } from '../../core/ledgerQuery';
-import { openLedgerSearch } from '../search/search';
+import { openLedgerSearch } from '../search/searchLaunch';
 import { openDateWheel, openMonthWheel } from '../../shared/dateTimeWheel';
 import { showToast } from '../shell/toast';
 import { accountingMonthRange, getAccountingMonth } from '../../core/repo/periodRepo';

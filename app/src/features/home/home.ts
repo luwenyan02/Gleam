@@ -26,7 +26,7 @@ import { openEntrySheet } from '../entry/entrySheet';
 import {
   bindEntrySwipeActions, entrySwipeActionsHtml, openEntryDetail, runEntryQuickAction,
   type EntryQuickAction,
-} from '../detail/detail';
+} from '../detail/entrySwipe';
 import './home.css';
 import { getHomeLayout, HOME_SERVICES, type HomeService } from '../../core/repo/homeLayoutRepo';
 import { openPickList } from '../../shared/pickList';
@@ -35,8 +35,7 @@ import { listInAppReminders } from '../../core/notify';
 import { accountingMonthRange, getAccountingMonth, getAccountingMonthStartDay } from '../../core/repo/periodRepo';
 import { accountingMonthForTimestamp, shiftMonthKey } from '../../core/period';
 import { homeMonthSummaries, homeTimelineWindow, visibleHomeMonth, type HomeMonthSummary } from './homeTimeline';
-import { openLedgerSearch } from '../search/search';
-import { openLifeNotePreview } from '../life/lifeNotePreview';
+import { openLedgerSearch } from '../search/searchLaunch';
 
 import { bindSpendingRhythm, refreshSpendingRhythm, spendingRhythmHtml } from './spendingRhythm';
 import { bindHomeFastScroll } from './fastScroll';
@@ -162,7 +161,7 @@ function renderSkeleton(el: HTMLElement): void {
     const emptyAction = (e.target as HTMLElement).closest<HTMLElement>('[data-empty-entry]');
     if (emptyAction) { void openEntrySheet(); return; }
     const note = (e.target as HTMLElement).closest<HTMLElement>('[data-home-life-note]');
-    if (note) { openLifeNotePreview(Number(note.dataset.homeLifeNote), note); return; }
+    if (note) { void import('../life/lifeNotePreview').then((m) => m.openLifeNotePreview(Number(note.dataset.homeLifeNote), note)); return; }
     const action = (e.target as HTMLElement).closest<HTMLElement>('[data-entry-action]');
     const swipeRow = (e.target as HTMLElement).closest<HTMLElement>('[data-entry-row]');
     if (swipeRow?.dataset.swipeSuppress === 'true') return;

@@ -21,7 +21,7 @@ import {
 import { fullDateTime, typeName } from './detailShared';
 import { reimbursementDetailText } from '../reimburse/reimburse';
 import { previewReceipt, receiptThumbnail } from '../entry/receiptEditor';
-import { openEntityInsight } from '../tagmerchant/tagmerchant';
+import { openEntityInsight } from '../tagmerchant/entityInsightLaunch';
 import { openEntryLifeStory } from '../life/lifeExtras';
 
 export async function renderEntryView(body: HTMLElement): Promise<void> {

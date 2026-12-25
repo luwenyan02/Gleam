@@ -162,6 +162,7 @@ export function registerLazyPage(id: PageId, load: () => Promise<void>): void {
         await loading;
       } catch (err) {
         loading = undefined;
+        rendered.delete(id);
         throw err;
       }
     },

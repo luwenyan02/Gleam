@@ -49,6 +49,13 @@ main.viewport{position:absolute;top:var(--safe-top);bottom:calc(var(--tabbar-h) 
 .fab::after{content:"记账";position:absolute;top:56px;left:50%;transform:translateX(-50%);color:var(--primary);font-size:12px;font-weight:650;letter-spacing:.02em;white-space:nowrap}
 .fab:active{transform:scale(.92)}
 .fab svg.ic{width:24px;height:24px;stroke-width:2}
+.life-chat-dock{position:absolute;left:18px;right:18px;bottom:calc(var(--tabbar-h) + var(--safe-bottom) + 12px);z-index:39;display:flex;align-items:center;gap:11px;min-height:70px;padding:11px 13px;border:1px solid color-mix(in srgb,var(--primary) 38%,var(--border));border-radius:17px;background:var(--surface);box-shadow:var(--shadow);text-align:left;color:var(--primary)}
+.life-chat-dock[hidden]{display:none}
+.life-chat-dock:active{background:var(--accent-soft)}
+.life-chat-mark{display:flex;align-items:center;justify-content:center;flex:none;width:42px;height:42px;border-radius:13px;background:var(--primary);color:var(--on-accent);font-size:21px}
+.life-chat-copy{flex:1;min-width:0;color:var(--fg)}
+.life-chat-copy strong{display:block;font-size:15px;font-weight:650}
+.life-chat-copy>span{display:block;margin-top:4px;font-size:12px;color:var(--muted)}
 
 /* ── 通用组件 ─────────────────────── */
 .card{background:var(--surface);border:1px solid var(--border);border-radius:var(--r);padding:var(--pad);box-shadow:var(--shadow-sm);margin-bottom:calc(14px * var(--seed-density))}

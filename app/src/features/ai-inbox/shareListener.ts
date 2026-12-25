@@ -10,8 +10,6 @@
 import { Capacitor } from '@capacitor/core';
 import { CapacitorShareTarget, type ShareReceivedEvent, type SharedFile } from '@capgo/capacitor-share-target';
 import type { AiPendingItem } from '../../core/types';
-import { addAiPendingItems, saveAiAttachment } from '../../core/repo/aiRepo';
-import { notifyShareReceived } from './aiInbox';
 import { showToast } from '../shell/toast';
 
 /** 生成待识别素材项骨架 */
@@ -35,6 +33,10 @@ async function fetchSharedBlob(file: SharedFile): Promise<Blob> {
 
 /** shareReceived 事件处理：全部素材入队后打开收件箱并触发识别 */
 export async function handleShare(event: ShareReceivedEvent): Promise<void> {
+  const [{ addAiPendingItems, saveAiAttachment }, { notifyShareReceived }] = await Promise.all([
+    import('../../core/repo/aiRepo'),
+    import('./aiInbox'),
+  ]);
   const items: AiPendingItem[] = [];
   for (const text of event.texts ?? []) {
     if (text.trim()) items.push(rawItem({ rawText: text.trim() }));

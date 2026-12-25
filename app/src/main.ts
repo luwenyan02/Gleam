@@ -14,19 +14,11 @@ import { initNotifications } from './core/notify';
 import { mountShell } from './features/shell/shell';
 import { registerLazyPage, registerLazySubpage } from './features/shell/router';
 import { showToast } from './features/shell/toast';
-import { registerAccountPage } from './features/account/account';
 import { initEntry } from './features/entry/entrySheet';
 import { initHome } from './features/home/home';
-import { initDetail } from './features/detail/detail';
-import { initMine } from './features/mine/mine';
-import { initReimburse } from './features/reimburse/reimburse';
-import { initTagMerchant } from './features/tagmerchant/tagmerchant';
-import { initLife } from './features/life/life';
-import { initSearch } from './features/search/search';
 import { initShareListener } from './features/ai-inbox/shareListener';
 import { initNativeEntry } from './features/entry/nativeEntry';
 import { initNativeWidget } from './features/entry/nativeWidget';
-import { initAiInbox } from './features/ai-inbox/aiInbox';
 import { enforceAppLock } from './features/settings/lock';
 import { migrateLegacySecrets } from './core/secretStore';
 import { registerWebPwa } from './core/registerWebPwa';
@@ -46,17 +38,39 @@ async function bootstrap(): Promise<void> {
   // [R07] 本地通知：消费调度结果重排未来 7 天提醒（Web 端 no-op）
   initNotifications();
   mountShell(document.getElementById('app')!);
-  registerAccountPage();
-  registerLazyPage('page-report', () => import('./features/report/report').then((m) => m.registerReportPage()));
   initEntry();
   initHome();
-  initDetail();
-  initMine();
-  initReimburse();
-  initTagMerchant();
-  initLife();
-  initSearch();
-  initAiInbox();
+  registerLazyPage('page-acct', () => import('./features/account/account').then((m) => m.registerAccountPage()));
+  registerLazyPage('page-report', () => import('./features/report/report').then((m) => m.registerReportPage()));
+  registerLazyPage('page-life', () => import('./features/life/life').then((m) => m.initLife()));
+  registerLazyPage('page-mine', () => import('./features/mine/mine').then((m) => m.initMine()));
+
+  let detailLoader: Promise<void> | undefined;
+  const loadDetail = (): Promise<void> => {
+    detailLoader ??= import('./features/detail/detail').then((m) => m.initDetail()).catch((err) => {
+      detailLoader = undefined;
+      throw err;
+    });
+    return detailLoader;
+  };
+  registerLazySubpage('sp-entry-detail', '账单明细', loadDetail);
+  registerLazySubpage('sp-entry-view', '账单详情', loadDetail);
+  registerLazySubpage('sp-entry-refund', '添加支出退款', loadDetail);
+
+  let tagMerchantLoader: Promise<void> | undefined;
+  const loadTagMerchant = (): Promise<void> => {
+    tagMerchantLoader ??= import('./features/tagmerchant/tagmerchant').then((m) => m.initTagMerchant()).catch((err) => {
+      tagMerchantLoader = undefined;
+      throw err;
+    });
+    return tagMerchantLoader;
+  };
+  registerLazySubpage('sp-tags', '标签与商家', loadTagMerchant);
+  registerLazySubpage('sp-entity-insight', '标签详情', loadTagMerchant);
+
+  registerLazySubpage('sp-reimburse', '报销管理', () => import('./features/reimburse/reimburse').then((m) => m.initReimburse()));
+  registerLazySubpage('sp-search', '搜索', () => import('./features/search/search').then((m) => m.initSearch()));
+  registerLazySubpage('sp-ai-inbox', 'AI 记账收件箱', () => import('./features/ai-inbox/aiInbox').then((m) => m.initAiInbox()));
   registerLazySubpage('sp-budget', '预算中心', () => import('./features/budget/budget').then((m) => m.initBudget()));
   registerLazySubpage('sp-credit', '信用卡账单', () => import('./features/credit/credit').then((m) => m.initCredit()));
   registerLazySubpage('sp-recurring', '周期账', () => import('./features/recurring/recurring').then((m) => m.initRecurring()));

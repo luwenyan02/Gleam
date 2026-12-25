@@ -23,7 +23,7 @@ import { openMonthWheel } from '../../shared/dateTimeWheel';
 import type { Category } from '../../core/types';
 import { accountingMonthRange, getAccountingMonth } from '../../core/repo/periodRepo';
 import { accountingRangeProgress, formatAccountingRange } from '../../core/period';
-import { openLedgerSearch } from '../search/search';
+import { openLedgerSearch } from '../search/searchLaunch';
 
 /* ── 模块状态 ── */
 let body: HTMLElement | undefined;

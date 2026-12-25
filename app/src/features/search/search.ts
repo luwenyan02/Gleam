@@ -8,7 +8,7 @@ import { nextLocalDayStart } from '../../core/queryValidation';
  */
 import './search.css';
 import { filterSearchSummary, searchExtraSummaries, SUMMARY_LABELS, type SearchSummaryFilter } from './searchSummary';
-import { openEntityInsight } from '../tagmerchant/tagmerchant';
+import { openEntityInsight } from '../tagmerchant/entityInsightLaunch';
 import { expandCategoryIds, parseAmountRange, validateDateRange } from '../../core/queryValidation';
 import { iconHtml } from '../../assets/icons';
 import { categoryDisplayMap } from '../../core/categoryIcons';
@@ -25,13 +25,12 @@ import {
   type BatchEntryOperation, type BatchEntryPreview, type BatchEntryResult,
 } from '../../core/repo/batchEntryRepo';
 import { getSetting, setSetting } from '../../core/repo/settingsRepo';
-import { registerSubpage, openSubpage, closeSubpage, switchPage, SUBPAGE_CLOSE_EVENT } from '../shell/router';
+import { registerSubpage, closeSubpage, switchPage, SUBPAGE_CLOSE_EVENT } from '../shell/router';
 import { showToast } from '../shell/toast';
 import { confirmDialog } from '../shell/dialog';
 import { on } from '../../core/store';
-import { openEntryDetail } from '../detail/detail';
 import {
-  bindEntrySwipeActions, entrySwipeActionsHtml, runEntryQuickAction, type EntryQuickAction,
+  bindEntrySwipeActions, entrySwipeActionsHtml, openEntryDetail, runEntryQuickAction, type EntryQuickAction,
 } from '../detail/entrySwipe';
 import { type Account, type Category, type Entry, type EntryType, type LifeNote, type Tag } from '../../core/types';
 import {
@@ -44,8 +43,9 @@ import { ledgerItems, type LedgerItem } from '../../core/ledgerEvents';
 import { manageOverlay } from '../../shared/overlay';
 import { entryRowText } from '../detail/entryRowText';
 import { sheetPick } from '../detail/detailShared';
-import { focusLifeRecord } from '../life/life';
 import { createSearchWindow, restoreSearchAnchor, searchAnchor, type SearchWindowBlock } from './searchWindow';
+import { consumePendingLedgerSearch } from './searchLaunch';
+export { openLedgerSearch, openAccountSearch } from './searchLaunch';
 
 let body: HTMLElement | undefined;
 let searchToken = 0;
@@ -88,14 +88,6 @@ function invalidateSearch(): void {
   ++searchToken;
 }
 
-interface PendingLedgerSearch {
-  query: LedgerQuery;
-  title?: string;
-  accountScope?: number;
-}
-
-let pendingLedgerSearch: PendingLedgerSearch | undefined;
-
 function updateBatchControls(): void {
   const subpage = body?.closest<HTMLElement>('.subpage');
   const button = subpage?.querySelector<HTMLButtonElement>('#sr-batch');
@@ -118,18 +110,6 @@ function batchPreviewText(preview: BatchEntryPreview): string {
     ? `；跳过 ${preview.skipped.length} 笔（${[...reasons].map(([reason, count]) => `${reason} ${count} 笔`).join('，')}）`
     : '';
   return `可处理 ${preview.processableIds.length} 笔${skipped}`;
-}
-
-/** 从报表或账户页进入携带相同条件的统一明细查询。 */
-export function openLedgerSearch(query: LedgerQuery, title?: string): void {
-  pendingLedgerSearch = { query, title };
-  openSubpage('sp-search');
-}
-
-/** 账户详情内搜索始终限定该账户，日期和其他条件仍可调整。 */
-export function openAccountSearch(accountId: number, name: string): void {
-  pendingLedgerSearch = { query: { accountIds: [accountId] }, title: `${name} · 搜索`, accountScope: accountId };
-  openSubpage('sp-search');
 }
 
 const FIELD_LABELS: Record<FieldMode, string> = {
@@ -580,8 +560,7 @@ export function initSearch(): void {
       disposeResultWindow();
       invalidateSearch();
       body = el;
-      const preset = pendingLedgerSearch;
-      pendingLedgerSearch = undefined;
+      const preset = consumePendingLedgerSearch();
       // 重置状态
       dateRange = 'all';
       customFrom = null;
@@ -1012,9 +991,11 @@ export function initSearch(): void {
         if (entryRow) openEntryDetail(Number(entryRow.dataset.eid));
         else if (nid) {
           const noteRow = t.closest<HTMLElement>('[data-nid]')!;
-          focusLifeRecord(Number(nid), Number(noteRow.dataset.noteAt));
-          closeSubpage();
-          switchPage('page-life');
+          void import('../life/life').then((m) => {
+            m.focusLifeRecord(Number(nid), Number(noteRow.dataset.noteAt));
+            closeSubpage();
+            switchPage('page-life');
+          });
         }
       });
 
