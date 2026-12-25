@@ -1,10 +1,8 @@
 import {deliveryOnStop} from '../../core/deliveryState';
 import {getLifeNote} from '../../core/repo/lifeRepo';
-import {requestToolTurn,ToolSupportError} from '../../core/repo/aiRepo';
-import {runLiteTask,resetLiteSession,type LitePriorChatTurn} from '../../core/agentLite/runLiteTask';
-import {nativeToolEndpoint,restoreToolMode} from '../../core/aiChatOptions';
-import {runPersonalTask,type AgentOptions,type TaskAnswer} from '../../core/repo/taskAgent';
-import {getExtensions} from '../../core/repo/extensionRepo';
+import {resetLiteSession,type LitePriorChatTurn} from '../../core/agentLite/runLiteTask';
+import type {AgentOptions,TaskAnswer} from '../../core/repo/taskAgent';
+import {dispatchAgentTurn} from './lifeChatDispatch';
 import {isolated,canReviewText,newTurn,waitingForInput} from '../../core/agentTurn';
 import {localOnly} from '../../core/outbound';
 import type {PriorTurn} from '../../core/repo/agentContext';
@@ -284,36 +282,29 @@ export function startChatReply(
           }
           if(memory)await assertTurnFresh(memory);
         };
-        await restoreToolMode(destination);
         const user=draft.messages[messageIndex];
         if(user.unanswered&&!regenerate&&!memory&&!hasMaterial(user)&&!options.ledgerAnalysis&&!options.photos?.length&&
           !localOnly(question)&&!draft.aiExcluded)failedQuestion=user;
         const memoryText = memory ? formatMemoryTurnText(memory) : undefined;
-        // 普通聊天默认走本机智能体。显式综合任务和指定技能仍需完整的扩展目录。
-        if (agent.auto !== false && !agent.skillId && nativeToolEndpoint(destination.baseUrl, destination.model)) {
-          let requests = 0;
-          try {
-            return await runLiteTask({
-              ...agent, signal, sessionKey:draft.key, turnCursor:messageIndex, regenerate,
-              question, destination, check, memory:memoryText, initialTurns:litePlainChatHistory(before),
-              onStep:input.onAgentStep, onSearch:input.onSearch,
-              autoRecall:!memoryAllowed || options.skipRecall ? false : undefined,
-              requestFn:(target,request) => {
-                requests++;
-                return requestToolTurn(target,request);
-              },
-            });
-          } catch (error) {
-            if (requests!==1 || !(error instanceof ToolSupportError && error.unsupported)) throw error;
-            signal.throwIfAborted();
-            agent.stopSignal?.throwIfAborted();
-            resetLiteSession(draft.key);
-            reply.agentNotice='当前模型不支持部分工具，已自动调整。';
-          }
-        }
-        const assets=await getExtensions();
-        return runPersonalTask({...agent,question,signal,destination,check,assets,history,memory:memoryText,
-          manualMemory:memory?.automatic===false,onDelta:input.onDelta,onStep:input.onAgentStep});
+        return dispatchAgentTurn({
+          sessionKey: draft.key,
+          turnCursor: messageIndex,
+          regenerate,
+          question,
+          destination,
+          signal,
+          agent,
+          check,
+          history,
+          initialTurns: litePlainChatHistory(before),
+          memoryText,
+          manualMemory: memory?.automatic === false,
+          autoRecall: !memoryAllowed || options.skipRecall ? false : undefined,
+          onDelta: input.onDelta!,
+          onStep: input.onAgentStep!,
+          onSearch: input.onSearch!,
+          onFallbackNotice: notice => { reply.agentNotice = notice; },
+        });
       };
       const task=agent?await runAgent():undefined;
       failedQuestion=undefined;
