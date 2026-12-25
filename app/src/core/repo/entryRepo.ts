@@ -314,6 +314,22 @@ export async function refundableAmount(originalEntryId: number): Promise<number>
   return Math.max(0, original.amount - refunded - reimbursed);
 }
 
+/** 批量汇总指定原支出当前有效的退款总额（分），供报销中心与结清抽屉复用 */
+export async function refundedAmountsByEntries(originalEntryIds: number[]): Promise<Map<number, number>> {
+  const uniqueIds = [...new Set(originalEntryIds.filter((id) => Number.isSafeInteger(id)))];
+  const sums = new Map<number, number>();
+  if (!uniqueIds.length) return sums;
+  const refunds = await db.entries
+    .where('refundOfEntryId').anyOf(uniqueIds)
+    .and((row) => row.deletedAt === 0 && row.refundFlag === true)
+    .toArray();
+  for (const row of refunds) {
+    if (row.refundOfEntryId == null) continue;
+    sums.set(row.refundOfEntryId, (sums.get(row.refundOfEntryId) ?? 0) + row.amount);
+  }
+  return sums;
+}
+
 export interface CreateRefundInput {
   originalEntryId: number;
   amount: number;
