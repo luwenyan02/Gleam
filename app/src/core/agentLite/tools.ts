@@ -1383,8 +1383,7 @@ export function createLiteTools(ctx: ToolsContext): LiteTool[] {
       const totalFen = pickTrialTotalFen(nextReview.results[groupIdx].summary);
       const originalTotalFen = pickTrialTotalFen(trial.original.results[groupIdx].summary);
 
-      ctx.ledgerRefs.set(ref, { ...entry, review: nextReview });
-      ctx.turnTrials.set(key, {
+      const trialSnapshot: LiteTrialSnapshot = {
         ref,
         group: g,
         changed: turnChanged,
@@ -1393,7 +1392,7 @@ export function createLiteTools(ctx: ToolsContext): LiteTool[] {
         totalFen,
         originalTotalFen,
         review: nextReview,
-      });
+      };
 
       const base = { ref, group: g, op, changed, totalFen, originalTotalFen };
       const payload = approvedRows
@@ -1418,6 +1417,8 @@ export function createLiteTools(ctx: ToolsContext): LiteTool[] {
         : summary.count;
       if (!approvedRows && !afterRemoved.size && (group.totalFen ?? 0) === totalFen && totalFen === originalTotalFen &&
           (groupTotalRows === 0 || (plan.types.length === 1 && minContributors > 1))) {
+        ctx.ledgerRefs.set(ref, { ...entry, review: nextReview });
+        ctx.turnTrials.set(key, trialSnapshot);
         recordDelivery('summary');
         return payload;
       }
@@ -1445,8 +1446,15 @@ export function createLiteTools(ctx: ToolsContext): LiteTool[] {
           ...(approvedRows ? { detailCount: approvedRows.length } : {}),
           hasSensitiveDetail: true,
         }],
-        onApproved: (chosen) => recordDelivery(chosen.id),
-        onLocalOnly: () => recordDelivery('local'),
+        onApproved: (chosen) => {
+          ctx.ledgerRefs.set(ref, { ...entry, review: nextReview });
+          ctx.turnTrials.set(key, trialSnapshot);
+          recordDelivery(chosen.id);
+        },
+        onLocalOnly: () => {
+          ctx.turnTrials.set(key, trialSnapshot);
+          recordDelivery('local');
+        },
       };
       return pkg;
     },

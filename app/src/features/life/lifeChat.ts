@@ -170,6 +170,11 @@ export async function openLifeChat(options: { noteId?: number } = {}): Promise<v
   } catch (error) { showToast(error instanceof Error ? error.message : '对话暂时打不开'); }
 }
 
+const LITE_RESET_SETTING_KEYS = new Set(['ai.providerId', 'ai.baseUrl', 'ai.model', 'ai.apiKey', 'life.aiEnabled']);
+export function shouldResetLiteOnSettingChange(key?: string): boolean {
+  return !!key && LITE_RESET_SETTING_KEYS.has(key);
+}
+
 function renderChat(host: HTMLElement, launch: Launch): void {
   const { draft, sessionVersion } = launch;
   let existing = launch.existing;
@@ -255,7 +260,7 @@ function renderChat(host: HTMLElement, launch: Launch): void {
   subpage?.addEventListener(SUBPAGE_CLOSE_EVENT, dispose, { once: true });
   const off = on('settings-changed', (change) => {
     const key=(change as {key?:string})?.key;
-    if (key && ['ai.providerId','ai.baseUrl','ai.model','life.aiEnabled'].includes(key)) {
+    if (shouldResetLiteOnSettingChange(key)) {
       resetLiteSession(sessionKey);
       paintLiteConsent();
     }
@@ -393,8 +398,15 @@ function renderChat(host: HTMLElement, launch: Launch): void {
     taskBadge.querySelector('span')!.textContent=value?'本次 · '+value.name:'';
     input.focus();
   }
+  function clearAutoSendIfActive(){
+    if(currentDestination&&getLiteSendSources(sessionKey,currentDestination).length){
+      revokeLiteSessionConsent(sessionKey,draft.messages.length);
+      paintLiteConsent();
+      showToast('已关闭本会话自动发送');
+    }
+  }
   if(launch.task)selectMode({name:'综合任务'});
-  taskBadge.onclick=()=>selectMode();
+  taskBadge.onclick=()=>{ clearAutoSendIfActive(); selectMode(); };
   const recentRecipe=()=>{
     const pair=draft.messages.filter(m=>!m.unanswered).slice(-2);
     return pair.map(m=>m.content).join('\n\n').slice(0,16000);
@@ -430,7 +442,10 @@ function renderChat(host: HTMLElement, launch: Launch): void {
           showToast('已关闭本会话自动发送');
         }
         selectMode({sources,name});
-      }else selectMode(choice==='normal'?undefined:choice);
+      }else{
+        clearAutoSendIfActive();
+        selectMode(choice==='normal'?undefined:choice);
+      }
     }catch(error){showToast(error instanceof Error?error.message:'任务暂不可用');}
   };
   const related = host.querySelector<HTMLInputElement>('[data-chat-linked]');
