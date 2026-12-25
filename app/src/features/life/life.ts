@@ -16,10 +16,11 @@ import { ledgerEntriesInRange } from '../../core/repo/statsRepo';
 import { getSetting } from '../../core/repo/settingsRepo';
 import { summarizeLedgerEntries } from '../../core/ledgerQuery';
 import {
-  addAttachment, addHabit, addLifeNote, checkHabit, deleteHabit, getAttachment,
+  addAttachment, addHabit, addLifeNote, checkHabit, deleteAttachments, deleteHabit, getAttachment,
   habitStreak, isCheckedToday, listHabits, listLifeNotes, renameHabit,
   softDeleteLifeNote, purgeLifeNote, uncheckHabit, updateLifeNote, type NewLifeNote,
 } from '../../core/repo/lifeRepo';
+import { MAX_RECEIPT_BYTES } from '../../core/repo/entryAttachmentRepo';
 import { registerPage } from '../shell/router';
 import { openSheet, closeSheet } from '../shell/sheet';
 import { showToast } from '../shell/toast';
@@ -484,16 +485,24 @@ function openNoteForm(kind: 'diary' | 'photo', edit?: LifeNote): void {
 
       el.querySelector('#lf-file')?.addEventListener('change', (e) => {
         const input = e.target as HTMLInputElement;
+        let skipped = 0;
         for (const f of input.files ?? []) {
+          if (f.size <= 0 || f.size > MAX_RECEIPT_BYTES) {
+            skipped += 1;
+            continue;
+          }
           files.push(f);
           const url = URL.createObjectURL(f);
           previews.push(url);
           el.querySelector('#lf-photos')!.insertAdjacentHTML('afterbegin', `<img src="${url}" alt="${esc(f.name)}">`);
         }
+        if (skipped > 0) showToast('已跳过空文件或超过 10 MB 的照片');
         input.value = '';
       });
 
+      let saving = false;
       async function save(): Promise<void> {
+        if (saving) return;
         const title = el.querySelector<HTMLInputElement>('#lf-title')!.value.trim();
         const body = el.querySelector<HTMLTextAreaElement>('#lf-body')!.value.trim();
         const patch: Partial<NewLifeNote> = { title: title || undefined, body: body || undefined };
@@ -510,22 +519,36 @@ function openNoteForm(kind: 'diary' | 'photo', edit?: LifeNote): void {
           }
           if (!title && !body) { showToast('写点什么再记下来吧'); return; }
         }
-        if (edit) {
-          await updateLifeNote(edit.id, patch);
-          closeSheet();
-          showToast('已保存修改');
+        if (kind === 'photo' && !edit && !files.length) {
+          showToast('先选几张照片');
           return;
         }
-        if (kind === 'photo') {
-          if (!files.length) { showToast('先选几张照片'); return; }
-          const refs: number[] = [];
-          for (const f of files) refs.push(await addAttachment(f, f.name));
-          await addLifeNote({ kind: 'photo', ...patch, photoRefs: refs, occurredAt: Date.now() });
-        } else {
-          await addLifeNote({ kind: 'diary', ...patch, occurredAt: Date.now() });
+        saving = true;
+        const saveBtn = el.querySelector<HTMLButtonElement>('[data-act="save"]');
+        if (saveBtn) saveBtn.disabled = true;
+        const refs: number[] = [];
+        try {
+          if (edit) {
+            await updateLifeNote(edit.id, patch);
+            closeSheet();
+            showToast('已保存修改');
+            return;
+          }
+          if (kind === 'photo') {
+            for (const f of files) refs.push(await addAttachment(f, f.name));
+            await addLifeNote({ kind: 'photo', ...patch, photoRefs: refs, occurredAt: Date.now() });
+          } else {
+            await addLifeNote({ kind: 'diary', ...patch, occurredAt: Date.now() });
+          }
+          closeSheet();
+          showToast(kind === 'photo' ? '照片已记下 · 也会出现在首页时间线' : '日记已记下 · 也会出现在首页时间线');
+        } catch (err) {
+          if (refs.length) await deleteAttachments(refs).catch(() => {});
+          showToast(err instanceof Error ? err.message : '保存失败，请稍后重试');
+        } finally {
+          saving = false;
+          if (saveBtn) saveBtn.disabled = false;
         }
-        closeSheet();
-        showToast(kind === 'photo' ? '照片已记下 · 也会出现在首页时间线' : '日记已记下 · 也会出现在首页时间线');
       }
     },
   });

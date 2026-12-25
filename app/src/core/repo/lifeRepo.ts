@@ -8,7 +8,7 @@ import { db, now, stamp } from '../db';
 import { emitAfterCommit as emit } from './transactionEvents';
 import type { Attachment, Entry, Habit, HabitCheck, LifeNote } from '../types';
 import { dayKey } from './entryRepo';
-import { collectUnreferencedAttachments } from './entryAttachmentRepo';
+import { collectUnreferencedAttachments, MAX_RECEIPT_BYTES } from './entryAttachmentRepo';
 
 /** 新建生活记录输入（deletedAt 由仓库补 0） */
 export type NewLifeNote = Omit<LifeNote, 'id' | 'createdAt' | 'updatedAt' | 'deletedAt'>;
@@ -118,7 +118,16 @@ export async function getEarliestLifeNoteDate(): Promise<number | undefined> {
  * 存入照片 Blob，返回附件 id（写入 LifeNote.photoRefs 由调用方负责）。
  */
 export async function addAttachment(blob: Blob, name?: string, thumbnail?: string): Promise<number> {
+  if (blob.size <= 0 || blob.size > MAX_RECEIPT_BYTES) {
+    throw new Error('单张照片须在 10 MB 以内');
+  }
   return db.attachments.add(stamp({ mime: blob.type || 'application/octet-stream', name, size: blob.size, blob, thumbnail }) as Attachment);
+}
+
+/** 清理写入中途失败遗留的未关联附件 */
+export async function deleteAttachments(ids: number[]): Promise<void> {
+  if (!ids.length) return;
+  await db.attachments.bulkDelete(ids);
 }
 
 /** 读取附件 */

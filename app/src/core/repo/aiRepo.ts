@@ -17,7 +17,7 @@ import { listCategories } from './categoryRepo';
 import { listAccounts } from './accountRepo';
 import { assertImageModel, chatOptions, jsonDecisionOptions, nativeToolEndpoint, normalizeHttpsAiBaseUrl, rememberToolMode, toolProbeEndpoint } from '../aiChatOptions';
 import { ConnectionTestError, formatConnectionTestHttpError, readBoundedText } from '../aiConnectionError';
-import { collectUnreferencedAttachments } from './entryAttachmentRepo';
+import { collectUnreferencedAttachments, MAX_RECEIPT_BYTES } from './entryAttachmentRepo';
 import { requestWebSearchChat, searchInstructions, webSearchEndpoint } from '../chatWebSearch';
 import { extractSseEvents } from '../sse';
 import { fetchAiStream } from '../aiStreamTransport';
@@ -995,6 +995,9 @@ export async function resetStuckRecognizing(): Promise<number> {
 
 /** 存入截图 Blob 到 attachments 表，返回附件 id（AiPendingItem.attachmentId 持有引用） */
 export async function saveAiAttachment(blob: Blob, name?: string): Promise<number> {
+  if (blob.size <= 0 || blob.size > MAX_RECEIPT_BYTES) {
+    throw new Error('单张截图须在 10 MB 以内');
+  }
   return db.attachments.add(stamp({ mime: blob.type || 'application/octet-stream', name, size: blob.size, blob }) as Attachment);
 }
 

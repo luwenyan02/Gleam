@@ -167,7 +167,17 @@ async function readZipEntryText(
  * @param dump backupRepo.exportAll() 结果
  * @param password 可选口令；传入时输出加密包
  */
-export async function buildSkbak(dump: TableDump, password?: string): Promise<Blob> {
+export async function buildSkbak(
+  dump: TableDump,
+  password?: string,
+  limits: SkbakParseLimits = {},
+): Promise<Blob> {
+  const maxManifestBytes = limits.maxManifestBytes ?? DEFAULT_SKBAK_LIMITS.maxManifestBytes;
+  const maxDataJsonBytes = limits.maxDataJsonBytes ?? DEFAULT_SKBAK_LIMITS.maxDataJsonBytes;
+  const maxAttachmentBytes = limits.maxAttachmentBytes ?? DEFAULT_SKBAK_LIMITS.maxAttachmentBytes;
+  const maxTotalBytes = limits.maxTotalBytes ?? DEFAULT_SKBAK_LIMITS.maxTotalBytes;
+  const mb = (bytes: number) => Math.max(1, Math.round(bytes / (1024 * 1024)));
+
   const JSZip = await loadJSZip();
   // attachments 剥离 blob：行内 blob 置空，Blob 单独存 attachments/{id}
   const atts = (dump.attachments ?? []) as Attachment[];
@@ -187,13 +197,40 @@ export async function buildSkbak(dump: TableDump, password?: string): Promise<Bl
     });
   }
   const dataJson = JSON.stringify(dataDump);
+  const dataJsonBytes = new TextEncoder().encode(dataJson).byteLength;
+  if (dataJsonBytes > maxDataJsonBytes) {
+    throw new Error(`备份数据体积超过 ${mb(maxDataJsonBytes)} MB 安全上限，无法生成可恢复的备份包`);
+  }
+  let totalUncompressed = dataJsonBytes;
+  if (totalUncompressed > maxTotalBytes) {
+    throw new Error(`备份数据与附件总体积超过 ${mb(maxTotalBytes)} MB 恢复上限，无法生成可恢复的完整备份`);
+  }
+  for (const a of atts) {
+    const size = a.blob?.size ?? a.size;
+    if (size > maxAttachmentBytes) {
+      throw new Error(`单份附件体积超过 ${mb(maxAttachmentBytes)} MB 安全上限，无法生成可恢复的备份包，请清理超大照片后重试`);
+    }
+    totalUncompressed += size;
+    if (totalUncompressed > maxTotalBytes) {
+      throw new Error(`备份数据与附件总体积超过 ${mb(maxTotalBytes)} MB 恢复上限，请先清理部分照片或导出账本报表`);
+    }
+  }
+
   // 串行读取附件计算哈希，避免移动端大账本打包时 Promise.all 并发把全部图片同时读入内存。
   const zip = new JSZip();
   const folder = zip.folder('attachments')!;
   const attachmentChecksums: Record<string, string> = {};
   const canStreamBlob = typeof FileReader !== 'undefined';
+  let actualTotal = dataJsonBytes;
   for (const a of atts) {
     const buf = await a.blob.arrayBuffer();
+    if (buf.byteLength > maxAttachmentBytes) {
+      throw new Error(`单份附件体积超过 ${mb(maxAttachmentBytes)} MB 安全上限，无法生成可恢复的备份包，请清理超大照片后重试`);
+    }
+    actualTotal += buf.byteLength;
+    if (actualTotal > maxTotalBytes) {
+      throw new Error(`备份数据与附件总体积超过 ${mb(maxTotalBytes)} MB 恢复上限，请先清理部分照片或导出账本报表`);
+    }
     attachmentChecksums[String(a.id)] = await sha256Hex(buf);
     const compression = isCompressedImageMime(a.mime) ? 'STORE' : 'DEFLATE';
     folder.file(String(a.id), canStreamBlob ? a.blob : new Uint8Array(buf), { compression });
@@ -207,8 +244,13 @@ export async function buildSkbak(dump: TableDump, password?: string): Promise<Bl
     checksum: await sha256Hex(dataJson),
     attachmentChecksums,
   };
+  const manifestJson = JSON.stringify(manifest, null, 2);
+  const manifestBytes = new TextEncoder().encode(manifestJson).byteLength;
+  if (manifestBytes > maxManifestBytes || actualTotal + manifestBytes > maxTotalBytes) {
+    throw new Error(`备份数据与附件总体积超过 ${mb(maxTotalBytes)} MB 恢复上限，请先清理部分照片或导出账本报表`);
+  }
 
-  zip.file('manifest.json', JSON.stringify(manifest, null, 2), { compression: 'DEFLATE' });
+  zip.file('manifest.json', manifestJson, { compression: 'DEFLATE' });
   zip.file('data.json', dataJson, { compression: 'DEFLATE' });
   const zipBlob = await zip.generateAsync({ type: 'blob', compression: 'DEFLATE' });
   if (!password) return zipBlob;
