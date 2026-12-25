@@ -31,8 +31,14 @@ import { openDateWheel, openMonthWheel } from '../../shared/dateTimeWheel';
 import { showToast } from '../shell/toast';
 import { accountingMonthRange, getAccountingMonth } from '../../core/repo/periodRepo';
 import { formatAccountingRange, shiftMonthKey } from '../../core/period';
+import {
+  buildReportTrendBuckets,
+  formatWeekPeriodLabel,
+  shiftCustomPeriodRange,
+  type ReportPeriodKind,
+} from './reportPeriod';
 
-type Period = 'week' | 'month' | 'year' | 'custom';
+type Period = ReportPeriodKind;
 
 /** 排行/环形图统一行结构（amount 为分） */
 interface RankRow {
@@ -97,8 +103,6 @@ let selectedAccountingMonth = '';
 let followsCurrentAccountingMonth = true;
 let activeRange: { from: number; to: number } | undefined;
 
-const DAY = 86400000;
-
 /** 账户组 → 展示图标（与原型 ACCT_ICONS 语义一致） */
 const GROUP_ICONS: Record<Account['group'], string> = {
   cash: 'ic-wallet',
@@ -124,12 +128,7 @@ async function currentRange(): Promise<{ from: number; to: number }> {
 
 /** 周期标签：'8月2日 – 8月8日' / '2026年8月' / '2026年' */
 function periodLabel(range: { from: number; to: number }): string {
-  if (period === 'week') {
-    const { from, to } = range;
-    const a = new Date(from);
-    const b = new Date(to - DAY);
-    return `${a.getMonth() + 1}月${a.getDate()}日 – ${b.getMonth() + 1}月${b.getDate()}日`;
-  }
+  if (period === 'week') return formatWeekPeriodLabel(range);
   if (period === 'year') return `${anchor.getFullYear()}年`;
   if (period === 'custom' && customRange) {
     const from = new Date(customRange.from);
@@ -143,8 +142,7 @@ function periodLabel(range: { from: number; to: number }): string {
 /** 周期前后翻页（dir = ±1） */
 async function shiftPeriod(dir: 1 | -1): Promise<void> {
   if (period === 'custom' && customRange) {
-    const span = customRange.to - customRange.from;
-    customRange = { from: customRange.from + dir * span, to: customRange.to + dir * span };
+    customRange = shiftCustomPeriodRange(customRange, dir);
     anchor = new Date(customRange.from);
     pendingAnim = 'all';
     void refresh();
@@ -169,31 +167,7 @@ async function shiftPeriod(dir: 1 | -1): Promise<void> {
 /* ── 数据装载 ── */
 
 function trendBuckets(range: { from: number; to: number }): { label: string; from: number; to: number }[] {
-  if (period === 'year') {
-    return Array.from({ length: 12 }, (_, month) => ({
-      label: `${month + 1}月`,
-      from: new Date(anchor.getFullYear(), month, 1).getTime(),
-      to: new Date(anchor.getFullYear(), month + 1, 1).getTime(),
-    }));
-  }
-  const days = Math.max(1, Math.ceil((range.to - range.from) / DAY));
-  const bucketDays = period === 'week' ? 1 : Math.max(1, Math.ceil(days / (period === 'month' ? 5 : 10)));
-  const buckets: { label: string; from: number; to: number }[] = [];
-  for (let from = range.from; from < range.to;) {
-    const next = new Date(from);
-    next.setDate(next.getDate() + bucketDays);
-    const to = Math.min(range.to, next.getTime());
-    const first = new Date(from);
-    const last = new Date(to - 1);
-    const label = bucketDays === 1
-      ? `${first.getMonth() + 1}/${first.getDate()}`
-      : first.getMonth() === last.getMonth()
-        ? `${first.getDate()}–${last.getDate()}日`
-        : `${first.getMonth() + 1}/${first.getDate()}–${last.getMonth() + 1}/${last.getDate()}`;
-    buckets.push({ label, from, to });
-    from = to;
-  }
-  return buckets;
+  return buildReportTrendBuckets(period, anchor, range);
 }
 
 /** 装载当前周期全部数据（汇总 + 趋势 + 三维排行） */

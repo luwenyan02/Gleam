@@ -37,13 +37,22 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+async function expectReject(promise: Promise<unknown>): Promise<Error> {
+  try {
+    await promise;
+  } catch (e) {
+    return e as Error;
+  }
+  throw new Error('Expected promise to reject');
+}
+
 describe('测试连接诊断错误提示', () => {
   it('HTTP 401 明确提示密钥无效，且不回显响应正文或输出控制台告警', async () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue(
       jsonError(401, { error: { code: 'invalid_api_key', message: `Incorrect key ${SENTINEL} ${CONFIG.apiKey}` } }),
     ));
-    const err = await testAiConnection(CONFIG).catch((e: unknown) => e as Error);
+    const err = await expectReject(testAiConnection(CONFIG));
     expect(err).toBeInstanceOf(Error);
     expect(err.message).toContain('401');
     expect(err.message).toContain('API Key');
@@ -62,7 +71,7 @@ describe('测试连接诊断错误提示', () => {
     ];
     for (const [body, keywords] of cases) {
       vi.stubGlobal('fetch', vi.fn().mockResolvedValue(jsonError(403, body)));
-      const err = await testAiConnection(CONFIG).catch((e: unknown) => e as Error);
+      const err = await expectReject(testAiConnection(CONFIG));
       for (const word of keywords) expect(err.message).toContain(word);
       expect(err.message).not.toContain(SENTINEL);
       expect(err.message).not.toContain('UnknownVendorCode_XYZ');
@@ -74,13 +83,13 @@ describe('测试连接诊断错误提示', () => {
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue(
       jsonError(404, { error: { code: 'model_not_found', message: `missing ${SENTINEL}` } }),
     ));
-    const modelErr = await testAiConnection(CONFIG).catch((e: unknown) => e as Error);
+    const modelErr = await expectReject(testAiConnection(CONFIG));
     expect(modelErr.message).toContain('404');
     expect(modelErr.message).toContain('模型');
     expect(modelErr.message).not.toContain(SENTINEL);
 
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(`Not Found ${SENTINEL}`, { status: 404 })));
-    const genericErr = await testAiConnection(CONFIG).catch((e: unknown) => e as Error);
+    const genericErr = await expectReject(testAiConnection(CONFIG));
     expect(genericErr.message).toContain('404');
     expect(genericErr.message).toContain('模型');
     expect(genericErr.message).toContain('API 地址');
@@ -91,7 +100,7 @@ describe('测试连接诊断错误提示', () => {
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue(
       jsonError(400, { error: { code: 'unsupported_parameter', message: `temperature unsupported ${SENTINEL}` } }),
     ));
-    const paramErr = await testAiConnection(CONFIG).catch((e: unknown) => e as Error);
+    const paramErr = await expectReject(testAiConnection(CONFIG));
     expect(paramErr.message).toContain('400');
     expect(paramErr.message).toContain('参数');
     expect(paramErr.message).not.toContain(SENTINEL);
@@ -99,7 +108,7 @@ describe('测试连接诊断错误提示', () => {
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue(
       jsonError(400, { error: { code: 'model_not_found', message: SENTINEL } }),
     ));
-    const modelErr = await testAiConnection(CONFIG).catch((e: unknown) => e as Error);
+    const modelErr = await expectReject(testAiConnection(CONFIG));
     expect(modelErr.message).toContain('400');
     expect(modelErr.message).toContain('模型');
     expect(modelErr.message).not.toContain(SENTINEL);
@@ -107,7 +116,7 @@ describe('测试连接诊断错误提示', () => {
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue(
       jsonError(400, { code: 'AllocationQuota.FreeTierOnly', message: SENTINEL }),
     ));
-    const quotaErr = await testAiConnection(CONFIG).catch((e: unknown) => e as Error);
+    const quotaErr = await expectReject(testAiConnection(CONFIG));
     expect(quotaErr.message).toContain('400');
     expect(quotaErr.message).toContain('免费额度');
     expect(quotaErr.message).not.toContain(SENTINEL);
@@ -117,7 +126,7 @@ describe('测试连接诊断错误提示', () => {
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue(
       jsonError(429, { error: { code: 'rate_limit_exceeded', message: SENTINEL } }),
     ));
-    const rateErr = await testAiConnection(CONFIG).catch((e: unknown) => e as Error);
+    const rateErr = await expectReject(testAiConnection(CONFIG));
     expect(rateErr.message).toContain('429');
     expect(rateErr.message).toContain('限流');
     expect(rateErr.message).not.toContain(SENTINEL);
@@ -125,19 +134,19 @@ describe('测试连接诊断错误提示', () => {
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue(
       jsonError(429, { error: { code: 'insufficient_quota', message: SENTINEL } }),
     ));
-    const quotaErr = await testAiConnection(CONFIG).catch((e: unknown) => e as Error);
+    const quotaErr = await expectReject(testAiConnection(CONFIG));
     expect(quotaErr.message).toContain('429');
     expect(quotaErr.message).toContain('配额');
     expect(quotaErr.message).not.toContain(SENTINEL);
 
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(SENTINEL, { status: 402 })));
-    const balErr = await testAiConnection(CONFIG).catch((e: unknown) => e as Error);
+    const balErr = await expectReject(testAiConnection(CONFIG));
     expect(balErr.message).toContain('402');
     expect(balErr.message).toContain('余额');
     expect(balErr.message).not.toContain(SENTINEL);
 
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(SENTINEL, { status: 503 })));
-    const srvErr = await testAiConnection(CONFIG).catch((e: unknown) => e as Error);
+    const srvErr = await expectReject(testAiConnection(CONFIG));
     expect(srvErr.message).toContain('503');
     expect(srvErr.message).not.toContain(SENTINEL);
   });
@@ -146,19 +155,19 @@ describe('测试连接诊断错误提示', () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     const hugeBody = `<html>${'x'.repeat(20_000)}${SENTINEL}${CONFIG.apiKey}</html>`;
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(hugeBody, { status: 403 })));
-    const hugeErr = await testAiConnection(CONFIG).catch((e: unknown) => e as Error);
+    const hugeErr = await expectReject(testAiConnection(CONFIG));
     expect(hugeErr.message).toContain('403');
     expect(hugeErr.message).not.toContain(SENTINEL);
     expect(hugeErr.message).not.toContain(CONFIG.apiKey);
 
     vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new TypeError(`Failed to fetch ${CONFIG.baseUrl} ${SENTINEL}`)));
-    const netErr = await testAiConnection(CONFIG).catch((e: unknown) => e as Error);
+    const netErr = await expectReject(testAiConnection(CONFIG));
     expect(netErr.message).toContain('网络连接失败');
     expect(netErr.message).not.toContain(SENTINEL);
     expect(netErr.message).not.toContain(CONFIG.baseUrl);
 
     vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new Error(`Unexpected bridge leak ${CONFIG.apiKey} ${SENTINEL}`)));
-    const rawErr = await testAiConnection(CONFIG).catch((e: unknown) => e as Error);
+    const rawErr = await expectReject(testAiConnection(CONFIG));
     expect(rawErr.message).toContain('连接失败');
     expect(rawErr.message).not.toContain(SENTINEL);
     expect(rawErr.message).not.toContain(CONFIG.apiKey);

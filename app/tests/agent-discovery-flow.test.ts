@@ -15,8 +15,8 @@ const offer=(name:string,args:object)=>model.mockResolvedValueOnce(JSON.stringif
 const token=()=>crypto.randomUUID().slice(0,8);
 const confirm=vi.fn(async(_r:ReviewRequest):Promise<'yes'|'no'>=>'yes');
 const run=async(auto=true,target=destination)=>runPersonalTask({question:token(),auto,assets:await getExtensions(),today:'2026-11-11',
-  signal:new AbortController().signal,destination:target,confirm,origin:async()=>undefined,check:async()=>{}});
-const actions=(i:number)=>model.mock.calls[i][0].messages[0].content;
+  signal:new AbortController().signal,destination:target,confirm,origin:async()=>false,check:async()=>{}});
+const actions=(i:number)=>(model.mock.calls[i][0].messages[0] as {content:string}).content;
 const approvals=()=>confirm.mock.calls.map(([r])=>r.kind);
 beforeEach(async()=>{
   setNativeTools(destination,false); // 复用兼容协议的模拟回复

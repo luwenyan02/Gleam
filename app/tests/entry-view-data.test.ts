@@ -17,7 +17,7 @@ it('只读取当前账单的分类父级、账户、商家、标签、来源及�
     { ...stamp, id: 1, name: '交通', kind: 'expense', icon: 'ic-bus', sortOrder: 1 },
     { ...stamp, id: 2, name: '公交', kind: 'expense', parentId: 1, icon: 'ic-bus', sortOrder: 2 },
   ]);
-  await db.accounts.put({ ...stamp, id: 1, name: '虚构隐藏账户', group: 'cash', hidden: true, balance: 100, sortOrder: 1 });
+  await db.accounts.put({ ...stamp, id: 1, name: '虚构隐藏账户', group: 'cash', hidden: true, countInNetWorth: true, balance: 100, sortOrder: 1 });
   await db.merchants.put({ ...stamp, id: 1, name: '虚构商家', useCount: 1 });
   await db.tags.bulkPut([{ ...stamp, id: 1, name: 'B' }, { ...stamp, id: 2, name: 'A' }]);
   await db.entryTags.bulkPut([{ id: 1, entryId: 1, tagId: 1 }, { id: 2, entryId: 1, tagId: 2 }, { id: 3, entryId: 1, tagId: 999 }, { id: 4, entryId: 1, tagId: 1 }]);
@@ -48,7 +48,7 @@ it('退款索引只取当前原单的有效退款，保留负额冲回且按时�
 });
 
 it('转账及借贷仅读取实际两侧账户，不重复加载同一账户', async () => {
-  await db.accounts.bulkPut([1, 2, 3].map(id => ({ ...stamp, id, name: `虚构账户${id}`, group: 'cash' as const, hidden: false, balance: 100, sortOrder: id })));
+  await db.accounts.bulkPut([1, 2, 3].map(id => ({ ...stamp, id, name: `虚构账户${id}`, group: 'cash' as const, hidden: false, countInNetWorth: true, balance: 100, sortOrder: id })));
   await db.entries.put(entry({ type: 'transfer', fromAccountId: 1, toAccountId: 2 }));
   expect((await getEntryViewData(1))!.accounts.map(account => account.id)).toEqual([1, 2]);
   await db.entries.put(entry({ type: 'loan', loanKind: 'collect', accountId: 1, fromAccountId: 1, toAccountId: 3 }));

@@ -3,7 +3,7 @@ import { localVoiceRequest, voiceEndpoint } from '../server/voiceBridge';
 import type { IncomingMessage } from 'node:http';
 
 function request(origin: string, host = 'localhost:5173', address = '127.0.0.1', marker = '1') {
-  return { headers: { origin, host, 'x-gleam-voice': marker }, socket: { remoteAddress: address } } as Pick<IncomingMessage, 'headers' | 'socket'>;
+  return { headers: { origin, host, 'x-gleam-voice': marker }, socket: { remoteAddress: address } } as unknown as Pick<IncomingMessage, 'headers' | 'socket'>;
 }
 it('仅接受同源本机请求，拒绝外站、伪造域名与局域网访问', () => {
   expect(localVoiceRequest(request('http://localhost:5173'))).toBe(true);

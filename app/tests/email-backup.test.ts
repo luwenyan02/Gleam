@@ -48,7 +48,7 @@ describe('Android QQ SMTP 备份', () => {
     await expect(sendEmailBackup(cfg, auth, new Blob(['SKBAK1E:' + 'x'.repeat(64)]), 'a.skbak', 'id')).rejects.toThrow('先检查收件箱');
   });
   it('备份剔除 SMTP 授权码和旧服务配置', () => {
-    const dump = Object.fromEntries(TABLE_NAMES.map(n => [n, []])) as TableDump;
+    const dump = Object.fromEntries(TABLE_NAMES.map(n => [n, []])) as unknown as TableDump;
     dump.settings = [{ key: 'cloud.email.authCode', value: auth }, { key: 'cloud.email.token', value: 'old-private' }, { key: 'cloud.email', value: { ...cfg, authCode: auth, endpoint: 'https://old-private.test' } }];
     const clean = sanitizeDumpForBackup(dump);
     expect(JSON.stringify(clean)).not.toContain(auth);

@@ -48,7 +48,7 @@ describe('备份口令门槛与设备锁 PIN 加固', () => {
     expect(exported.settings.some((r) => (r as { key: string }).key === 'security.webauthn')).toBe(false);
 
     // 外部旧包携带其他设备的 PIN/WebAuthn
-    const foreign = Object.fromEntries(TABLE_NAMES.map((n) => [n, []])) as TableDump;
+    const foreign = Object.fromEntries(TABLE_NAMES.map((n) => [n, []])) as unknown as TableDump;
     foreign.settings = [
       { key: 'security.pin', value: { hash: 'foreign-hash', salt: 'foreign-salt' }, updatedAt: 1 },
       { key: 'security.webauthn', value: { credId: 'foreign-cred' }, updatedAt: 1 },

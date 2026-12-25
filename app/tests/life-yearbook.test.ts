@@ -16,7 +16,7 @@ const collection = (items: Keepsake[], extra?: Partial<KeepsakeCollection>): Kee
   ({ items, hideAmounts: false, hidden: [], removed: [], bills: new Map(), ...extra });
 const ref = (id: number) => ({ id, createdAt: id });
 const bill = (id: number, fen: number, patch: Partial<WishBill> = {}): WishBill => ({
-  ...ref(id), amount: fen, fen, type: 'expense', date: '2026-01-04', kind: '支出', label: '车费', detail: '', ...patch,
+  ...ref(id), occurredAt: +new Date(2026, 0, 4), updatedAt: id, amount: fen, fen, type: 'expense', date: '2026-01-04', kind: '支出', label: '车费', detail: '', ...patch,
 });
 
 it('补勾按实际体验日期跨年，免费体验入选，日期未知仅单列且不产生年度金额', () => {

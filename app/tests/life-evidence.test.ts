@@ -218,7 +218,7 @@ it('长列表投影优先保留同一条明确关联的两端，不丢失已查�
 });
 
 it('可按账单标签、商家和父分类追查关联，合并重复命中，不匹配账户名',async()=>{
-  await db.accounts.add({...stamp,id:1,name:'青瓷账户',balance:100,group:'cash',sortOrder:1,hidden:false});
+  await db.accounts.add({...stamp,id:1,name:'青瓷账户',balance:100,group:'cash',sortOrder:1,hidden:false,countInNetWorth:true});
   await db.categories.bulkAdd([{...stamp,id:2,name:'青瓷',icon:'',sortOrder:1,kind:'expense'},
     {...stamp,id:3,name:'学习',parentId:2,icon:'',sortOrder:2,kind:'expense'}]);
   await db.merchants.add({...stamp,id:4,name:'青瓷学苑',useCount:1});

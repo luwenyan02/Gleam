@@ -6,7 +6,7 @@ import { restoreAll, TABLE_NAMES, type TableDump } from '../src/core/repo/backup
 import { parseSkbak, SKBAK_SCHEMA_VERSION } from '../src/features/backup/skbak';
 
 function emptyDump(): TableDump {
-  return Object.fromEntries(TABLE_NAMES.map((name) => [name, []])) as TableDump;
+  return Object.fromEntries(TABLE_NAMES.map((name) => [name, []])) as unknown as TableDump;
 }
 
 async function sha256Hex(text: string): Promise<string> {

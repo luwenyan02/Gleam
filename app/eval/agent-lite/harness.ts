@@ -207,9 +207,9 @@ export async function seedEvalDatabase(
   });
 
   await db.categories.bulkAdd([
-    { id: 1, name: '居家', type: 'expense', icon: 'home', createdAt: 1, updatedAt: 1 },
-    { id: 2, name: '差旅', type: 'expense', icon: 'trip', createdAt: 1, updatedAt: 1 },
-    { id: 3, name: '休闲', type: 'expense', icon: 'fun', createdAt: 1, updatedAt: 1 },
+    { id: 1, name: '居家', kind: 'expense', icon: 'ic-home', sortOrder: 1, createdAt: 1, updatedAt: 1 },
+    { id: 2, name: '差旅', kind: 'expense', icon: 'ic-travel', sortOrder: 2, createdAt: 1, updatedAt: 1 },
+    { id: 3, name: '休闲', kind: 'expense', icon: 'ic-fun', sortOrder: 3, createdAt: 1, updatedAt: 1 },
   ]);
 
   await db.entries.bulkAdd([
@@ -232,9 +232,9 @@ export async function seedEvalDatabase(
   ]);
 
   await db.habits.bulkAdd([
-    { id: 1, name: '晨跑', icon: 'run', color: '#4caf50', createdAt: 1, updatedAt: 1 },
-    { id: 2, name: '手语练习', icon: 'hand', color: '#ff9800', createdAt: 1, updatedAt: 1 },
-    { id: 3, name: '陶艺练习', icon: 'pot', color: '#9c27b0', createdAt: 1, updatedAt: 1 },
+    { id: 1, name: '晨跑', sortOrder: 1, createdAt: 1, updatedAt: 1 },
+    { id: 2, name: '手语练习', sortOrder: 2, createdAt: 1, updatedAt: 1 },
+    { id: 3, name: '陶艺练习', sortOrder: 3, createdAt: 1, updatedAt: 1 },
   ]);
 
   const checks = [
@@ -243,18 +243,24 @@ export async function seedEvalDatabase(
       habitId: 1,
       day: `2026-11-${String(i + 1).padStart(2, '0')}`,
       checkAt: at(i + 1, 8),
+      createdAt: 1,
+      updatedAt: 1,
     })),
     ...[10, 12, 14, 16].map((d, i) => ({
       id: 200 + i,
       habitId: 2,
       day: `2026-11-${String(d).padStart(2, '0')}`,
       checkAt: at(d, 19),
+      createdAt: 1,
+      updatedAt: 1,
     })),
     ...[9, 16].map((d, i) => ({
       id: 300 + i,
       habitId: 3,
       day: `2026-11-${String(d).padStart(2, '0')}`,
       checkAt: at(d, 18),
+      createdAt: 1,
+      updatedAt: 1,
     })),
   ];
   await db.habitChecks.bulkAdd(checks);
@@ -283,31 +289,39 @@ export async function seedEvalDatabase(
     },
   ]);
 
-  await setSetting('life.wishes', [
+  await db.settings.bulkPut([
     {
-      id: '11111111-1111-4111-8111-111111111111',
-      title: '去海边看日落',
-      category: '想去',
-      who: '',
-      note: '挑一个晴天周末出发',
-      createdAt: 1,
+      key: 'life.wishes',
       updatedAt: 1,
-      planned: true,
-      archived: false,
-      bills: [],
-      visits: [],
+      value: [
+        {
+          id: '11111111-1111-4111-8111-111111111111',
+          title: '去海边看日落',
+          category: '想去',
+          who: '',
+          note: '挑一个晴天周末出发',
+          createdAt: 1,
+          updatedAt: 1,
+          planned: true,
+          archived: false,
+          bills: [],
+          visits: [],
+        },
+      ],
     },
+    {
+      key: 'life.personalMemories',
+      updatedAt: 1,
+      value: [{ id: '22222222-2222-4222-8222-222222222222', text: '周末喜欢安静做手工', updatedAt: 1 }],
+    },
+    { key: 'life.assistantPlans', updatedAt: 1, value: [] },
   ]);
-  await setSetting('life.personalMemories', [
-    { id: '22222222-2222-4222-8222-222222222222', text: '周末喜欢安静做手工', updatedAt: 1 },
-  ]);
-  await setSetting('life.assistantPlans', []);
 }
 
 async function dbSnapshot() {
   const [plans, wishes, entriesCount, notesCount] = await Promise.all([
-    getSetting('life.assistantPlans'),
-    getSetting('life.wishes'),
+    db.settings.get('life.assistantPlans').then((r) => r?.value),
+    db.settings.get('life.wishes').then((r) => r?.value),
     db.entries.count(),
     db.lifeNotes.count(),
   ]);

@@ -46,7 +46,7 @@ beforeEach(async()=>{
   await setSetting('ai.model',destination.model);
   await setActiveAiKey('fictional-test-token');
   setNativeTools(destination,false);
-  await db.accounts.add({...stamp,id:1,name:'日常',balance:0,group:'cash',sortOrder:1,hidden:false});
+  await db.accounts.add({...stamp,id:1,name:'日常',balance:0,group:'cash',sortOrder:1,hidden:false,countInNetWorth:true});
   await db.categories.add({...stamp,id:2,name:'购物',kind:'expense',icon:'',sortOrder:1});
   await db.entries.bulkAdd([entry(1,1),entry(2,2),entry(3,2)]);
 });

@@ -23,7 +23,7 @@ beforeEach(async () => {
   await db.delete();
   await db.open();
   cashId = await addAccount({ name: '现金', group: 'cash', balance: 10000 });
-  bankId = await addAccount({ name: '储蓄卡', group: 'bank', balance: 0 });
+  bankId = await addAccount({ name: '储蓄卡', group: 'debit', balance: 0 });
   cardA = await addAccount({ name: '信用卡A', group: 'credit', balance: -5000 });
   cardB = await addAccount({ name: '信用卡B', group: 'credit', balance: -3000 });
   catFood = await addCategory({ name: '餐饮', kind: 'expense', icon: 'food' });
@@ -37,6 +37,7 @@ describe('账务数据一致性热修', () => {
       name: '每月自动转存',
       type: 'expense',
       amount: 1000,
+      amountConfirm: false,
       freq: 'monthly',
       days: [1],
       interval: 1,
@@ -47,7 +48,7 @@ describe('账务数据一致性热修', () => {
     });
     await expect(deleteAccount(bankId)).rejects.toThrow('周期账');
 
-    const extra = await addAccount({ name: '临时账户', group: 'bank', balance: 0 });
+    const extra = await addAccount({ name: '临时账户', group: 'debit', balance: 0 });
     await setSetting('recurring.pendingConfirms', [{
       ruleId: 99,
       name: '待确认转账',
@@ -78,7 +79,7 @@ describe('账务数据一致性热修', () => {
         occurredAt: 1788796801000,
         accountId: cashId,
         categoryId: catFood,
-        sourceAdjustment: { source: 'wacai', rowNo: 2, kind: 'negative-expense' },
+        sourceAdjustment: { source: 'wacai', rowNo: 2 },
       },
       tagIds: [],
     }], { source: 'wacai', fileName: 'demo.xlsx', counts: { expense: 1 } });
@@ -115,10 +116,10 @@ describe('账务数据一致性热修', () => {
 
   it('deleteCategory 校验目标合法性并级联迁移周期账、模板、子预算与设置引用', async () => {
     await addRule({
-      name: '早餐周期', type: 'expense', amount: 1000, freq: 'daily', days: [], interval: 1,
+      name: '早餐周期', type: 'expense', amount: 1000, amountConfirm: false, freq: 'daily', days: [], interval: 1,
       accountId: cashId, categoryId: catFood, enabled: true,
     });
-    await addTemplate({ name: '常买咖啡', type: 'expense', amount: 2000, categoryId: catFood, accountId: cashId });
+    await addTemplate({ name: '常买咖啡', amount: 2000, categoryId: catFood, accountId: cashId });
     await setCategoryBudget('2026-09', catFood, 30000);
     await setCategoryBudget('2026-09', catShop, 20000);
 

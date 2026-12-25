@@ -26,7 +26,7 @@ function setup() {
     commitTestedKey: vi.fn(() => { const pending = deferred(); commits.push(pending); return pending.promise; }),
     testConnection: vi.fn(), start: vi.fn(), stop: vi.fn(), setKey: vi.fn(), clearKey: vi.fn(),
     cancel: vi.fn(async () => {}), addListener: vi.fn(async () => ({ remove: vi.fn(async () => {}) })),
-  } as unknown as NativeSpeechPlugin;
+  } as unknown as NativeSpeechPlugin & { setKey: ReturnType<typeof vi.fn>; clearKey: ReturnType<typeof vi.fn> };
   const changed = vi.fn();
   const committed = vi.fn();
   const controller = new BailianVoiceCandidateTest(bridge, changed, committed);

@@ -22,7 +22,7 @@ describe('agent-lite query_records, query_habits, query_life & draft_action', ()
     await setSetting('life.autoRecall', true);
     await setSetting('ai.baseUrl', destination.baseUrl);
     await setSetting('ai.model', destination.model);
-    await db.categories.add({ id: 1, name: '手作课程', type: 'expense', icon: 'book', createdAt: 1, updatedAt: 1 });
+    await db.categories.add({ id: 1, name: '手作课程', kind: 'expense', icon: 'ic-book', sortOrder: 1, createdAt: 1, updatedAt: 1 });
     await db.entries.bulkAdd([
       {
         id: 1,
@@ -53,10 +53,10 @@ describe('agent-lite query_records, query_habits, query_life & draft_action', ()
         note: '陶艺部分退款',
       },
     ]);
-    await db.habits.add({ id: 10, name: '陶艺练习', icon: 'pot', color: '#888', createdAt: 1, updatedAt: 1 });
+    await db.habits.add({ id: 10, name: '陶艺练习', sortOrder: 1, createdAt: 1, updatedAt: 1 });
     await db.habitChecks.bulkAdd([
-      { id: 1, habitId: 10, day: '2026-11-05', checkAt: +new Date(2026, 10, 5, 18) },
-      { id: 2, habitId: 10, day: '2026-11-12', checkAt: +new Date(2026, 10, 12, 18) },
+      { id: 1, habitId: 10, day: '2026-11-05', checkAt: +new Date(2026, 10, 5, 18), createdAt: 1, updatedAt: 1 },
+      { id: 2, habitId: 10, day: '2026-11-12', checkAt: +new Date(2026, 10, 12, 18), createdAt: 1, updatedAt: 1 },
     ]);
     await db.lifeNotes.bulkAdd([
       {
@@ -81,7 +81,7 @@ describe('agent-lite query_records, query_habits, query_life & draft_action', ()
         aiExcluded: true,
       },
     ]);
-    await setSetting('life.personalMemories', [{ id: 'm1', text: '周末喜欢安静做手工', updatedAt: 1 }]);
+    await db.settings.put({ key: 'life.personalMemories', updatedAt: 1, value: [{ id: 'm1', text: '周末喜欢安静做手工', updatedAt: 1 }] });
   });
 
   it('query_records 按本地日去重统计跨来源活动并扣除关联退款', async () => {
@@ -185,7 +185,7 @@ describe('agent-lite query_records, query_habits, query_life & draft_action', ()
 
   it('query_life browse 标注心愿 linkedBillCount 且不读账本；mode="linked" 默认剥离逐笔备注、切明细带出脱敏备注与 linkedTotals', async () => {
     const stamp = +new Date(2026, 11, 13, 12);
-    await db.accounts.put({ id: 1, name: '1-中信信用卡', group: 'credit', balance: 0, hidden: false, sortOrder: 1, createdAt: 1, updatedAt: 1 });
+    await db.accounts.put({ id: 1, name: '1-中信信用卡', group: 'credit', balance: 0, hidden: false, countInNetWorth: true, sortOrder: 1, createdAt: 1, updatedAt: 1 });
     await db.categories.put({ id: 2, name: '买菜原料', kind: 'expense', icon: 'cart', sortOrder: 2, createdAt: 1, updatedAt: 1 });
     await db.categories.put({ id: 3, name: '利息', kind: 'income', icon: 'coin', sortOrder: 3, createdAt: 1, updatedAt: 1 });
     await db.entries.bulkAdd([
@@ -229,25 +229,29 @@ describe('agent-lite query_records, query_habits, query_life & draft_action', ()
         note: '利息',
       },
     ]);
-    await setSetting('life.wishes', [
-      {
-        id: '00000000-0000-4000-8000-000000000101',
-        title: '雪中悍刀行',
-        category: '追剧',
-        who: '',
-        note: '',
-        createdAt: stamp,
-        updatedAt: stamp,
-        planned: true,
-        archived: false,
-        bills: [
-          { id: 101, createdAt: 1010 },
-          { id: 102, createdAt: 1020 },
-          { id: 103, createdAt: 1030 },
-        ],
-        visits: [],
-      },
-    ]);
+    await db.settings.put({
+      key: 'life.wishes',
+      updatedAt: stamp,
+      value: [
+        {
+          id: '00000000-0000-4000-8000-000000000101',
+          title: '雪中悍刀行',
+          category: '追剧',
+          who: '',
+          note: '',
+          createdAt: stamp,
+          updatedAt: stamp,
+          planned: true,
+          archived: false,
+          bills: [
+            { id: 101, createdAt: 1010 },
+            { id: 102, createdAt: 1020 },
+            { id: 103, createdAt: 1030 },
+          ],
+          visits: [],
+        },
+      ],
+    });
 
     const ctx = createToolsContext({ today: '2026-12-18', question: '我的心愿清单有哪些关联？', destination });
     const tools = new Map(createLiteTools(ctx).map((t) => [t.schema.function.name, t]));
@@ -327,13 +331,17 @@ describe('agent-lite query_records, query_habits, query_life & draft_action', ()
 
   it('query_plans 只读返回分组排序后的安排、默认不含备注、切换明细含备注，且不泄露内部 id', async () => {
     const t = +new Date(2026, 11, 18, 10);
-    await setSetting('life.assistantPlans', [
-      { id: '00000000-0000-4000-8000-000000000011', sessionKey: 'chat:new', title: '阅读计划', date: '2026-12-28', note: '晚间读两章', updatedAt: t + 10 },
-      { id: '00000000-0000-4000-8000-000000000012', sessionKey: 'life:plans', title: '周日采买', date: '2026-12-20', note: '牛奶蔬菜', updatedAt: t + 2 },
-      { id: '00000000-0000-4000-8000-000000000013', sessionKey: 'life:plans', title: '整理书桌', date: '2026-12-18', note: '清理票据', updatedAt: t + 5 },
-      { id: '00000000-0000-4000-8000-000000000014', sessionKey: 'life:plans', title: '想学水彩', date: '', note: '挑颜料', updatedAt: t + 4 },
-      { id: '00000000-0000-4000-8000-000000000015', sessionKey: 'chat:old', title: '寄明信片', date: '2026-12-10', note: '给外婆', updatedAt: t + 1 },
-    ]);
+    await db.settings.put({
+      key: 'life.assistantPlans',
+      updatedAt: t,
+      value: [
+        { id: '00000000-0000-4000-8000-000000000011', sessionKey: 'chat:new', title: '阅读计划', date: '2026-12-28', note: '晚间读两章', updatedAt: t + 10 },
+        { id: '00000000-0000-4000-8000-000000000012', sessionKey: 'life:plans', title: '周日采买', date: '2026-12-20', note: '牛奶蔬菜', updatedAt: t + 2 },
+        { id: '00000000-0000-4000-8000-000000000013', sessionKey: 'life:plans', title: '整理书桌', date: '2026-12-18', note: '清理票据', updatedAt: t + 5 },
+        { id: '00000000-0000-4000-8000-000000000014', sessionKey: 'life:plans', title: '想学水彩', date: '', note: '挑颜料', updatedAt: t + 4 },
+        { id: '00000000-0000-4000-8000-000000000015', sessionKey: 'chat:old', title: '寄明信片', date: '2026-12-10', note: '给外婆', updatedAt: t + 1 },
+      ],
+    });
 
     const ctx = createToolsContext({ today: '2026-12-18', question: '我有哪些安排？', destination });
     const tools = new Map(createLiteTools(ctx).map((tool) => [tool.schema.function.name, tool]));

@@ -31,7 +31,7 @@ beforeEach(async()=>{
   await db.delete();await db.open();
   await setSetting('ai.baseUrl',destination.baseUrl); await setSetting('ai.model',destination.model);
   await secretStore.set('ai.apiKey','synthetic-only');
-  await db.accounts.put({...stamp,id:1,name:'PRIVATE_ACCOUNT',balance:10000000,group:'cash',sortOrder:1,hidden:false});
+  await db.accounts.put({...stamp,id:1,name:'PRIVATE_ACCOUNT',balance:10000000,group:'cash',sortOrder:1,hidden:false,countInNetWorth:true});
   await db.categories.put({...stamp,id:2,name:'剪发',kind:'expense',icon:'',sortOrder:0});
   await db.merchants.put({...stamp,id:1,name:'山谷美发 PRIVATE_SHOP',useCount:3});
   await db.tags.put({...stamp,id:1,name:'理发'});

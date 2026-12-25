@@ -25,7 +25,7 @@ beforeEach(async()=>{
   setNativeTools(destination,false); // 复用兼容协议的模拟回复
   vi.resetAllMocks();reviews.length=0;await db.delete();await db.open();
   await setSetting('ai.baseUrl',destination.baseUrl);await setSetting('ai.model',destination.model);
-  const tool={name:'sizes',description:'清单',enabled:true,readOnlyHint:true,
+  const tool={name:'sizes',description:'清单',enabled:true,readOnlyHint:true as const,
     inputSchema:{type:'object',additionalProperties:false,properties:{}}};
   await saveService({id:crypto.randomUUID(),name:'衣料',url:'https://example.invalid/catalog',auth:'none',enabled:true,verified:true,tools:[tool]});
 });
@@ -46,7 +46,7 @@ it.each([true,false])('重新总结单独核准有效的手选偏好，自动召
   expect(approval.kind).toBe('summary');
   expect(approval.content.includes(memory)).toBe(manual);
   expect(approval.summary?.includes(memory)).toBe(manual);
-  expect(send.mock.calls.at(-1)![0].messages.at(-1)!.content).toBe(approval.content);
+  expect((send.mock.calls.at(-1)![0].messages.at(-1) as {content:string}).content).toBe(approval.content);
   expect(answer.summaryMemoryUsed).toBe(manual);
   expect(send.mock.calls.at(-1)![0]).not.toHaveProperty('tools');
   expect(provider).toHaveBeenCalledTimes(1);

@@ -150,7 +150,7 @@ describe('共享批量账单事务', () => {
     vi.spyOn(db.entries, 'bulkPut').mockImplementation((async (entries: readonly Entry[]) => {
       await originalBulkPut([entries[0]!]);
       throw new Error('虚构批量分类写入失败');
-    }) as typeof db.entries.bulkPut);
+    }) as unknown as typeof db.entries.bulkPut);
     const events: string[] = [];
     stops.push(on('entries-changed', () => events.push('entries-changed')));
 

@@ -122,10 +122,10 @@ it('零流水但有照片生活记录时提醒备份，统计不读取正文或�
     await vi.waitFor(() => expect(nodes.get('[data-backup-reminder]')?.hidden).toBe(false));
     expect(nodes.get('[data-mine-stats]')?.textContent).toContain('0 条流水');
     for (const spy of [indexValues, indexCursor]) {
-      expect(spy.mock.contexts.filter(index => ['lifeNotes', 'attachments'].includes(index.objectStore.name))).toHaveLength(0);
+      expect((spy.mock.contexts as Array<{ objectStore: { name: string } }>).filter(index => ['lifeNotes', 'attachments'].includes(index.objectStore.name))).toHaveLength(0);
     }
     for (const spy of [storeValues, storeCursor]) {
-      expect(spy.mock.contexts.filter(store => ['lifeNotes', 'attachments'].includes(store.name))).toHaveLength(0);
+      expect((spy.mock.contexts as Array<{ name: string }>).filter(store => ['lifeNotes', 'attachments'].includes(store.name))).toHaveLength(0);
     }
   } finally { indexValues.mockRestore(); storeValues.mockRestore(); indexCursor.mockRestore(); storeCursor.mockRestore(); }
 });

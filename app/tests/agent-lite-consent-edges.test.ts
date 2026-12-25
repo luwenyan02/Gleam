@@ -21,7 +21,7 @@ beforeEach(async () => {
   await setSetting('ai.model', destination.model);
   await setActiveAiKey('synthetic-edge-key');
   setNativeTools(destination, true);
-  await db.accounts.add({ id: 1, name: '常用卡', type: 'debit', balance: 9000, createdAt: 1, updatedAt: 1 });
+  await db.accounts.add({ id: 1, name: '常用卡', group: 'debit', balance: 9000, hidden: false, countInNetWorth: true, sortOrder: 1, createdAt: 1, updatedAt: 1 });
   await db.entries.bulkAdd([1, 2].map((id) => ({
     id, type: 'expense' as const, amount: 1500 * id, accountId: 1, note: `条目${id}`,
     occurredAt: +new Date(2026, 7, id, 12), deletedAt: 0, reimburseStatus: 'none' as const, createdAt: 1, updatedAt: 1,

@@ -260,17 +260,17 @@ it('旧版路径支持从心愿列表续查 mode=linked 关联账单并带出脱
   await setSetting('life.aiEnabled',true);
   await setSetting('ai.baseUrl',destination.baseUrl);
   await setSetting('ai.model',destination.model);
-  await db.accounts.put({id:1,name:'1-招行卡',group:'debit',balance:0,hidden:false,sortOrder:1,createdAt:1,updatedAt:1});
+  await db.accounts.put({id:1,name:'1-招行卡',group:'debit',balance:0,countInNetWorth:true,hidden:false,sortOrder:1,createdAt:1,updatedAt:1});
   await db.categories.put({id:2,name:'娱乐',kind:'expense',icon:'film',sortOrder:2,createdAt:1,updatedAt:1});
   await db.entries.bulkAdd([
     {id:6101,createdAt:6101,updatedAt:6101,deletedAt:0,occurredAt:+new Date('2026-02-10T12:00:00'),amount:5299,type:'expense',reimburseStatus:'none',accountId:1,categoryId:2,note:'小象超市买螃蟹；收付款人：自己'},
     {id:6102,createdAt:6102,updatedAt:6102,deletedAt:0,occurredAt:+new Date('2026-03-01T12:00:00'),amount:7700,type:'income',reimburseStatus:'none',accountId:1,categoryId:2,note:'返现'},
   ]);
-  await setSetting('life.wishes',[{
+  await db.settings.put({key:'life.wishes',updatedAt:stamp,value:[{
     id:'00000000-0000-4000-8000-000000006100',title:'雪中悍刀行',category:'追剧',who:'',note:'',
     createdAt:stamp,updatedAt:stamp,planned:true,archived:false,
     bills:[{id:6101,createdAt:6101},{id:6102,createdAt:6102}],visits:[],
-  }]);
+  }]});
 
   const browseRecord=await readTaskData('query_life',{from:'all',to:today,terms:[],mode:'browse',sources:['wish']},
     {question:'心愿清单',today,context:[]},destination,signal);
@@ -312,7 +312,7 @@ it('旧版任务限定 allowedSources 后仅暴露所选来源工具、拦截越
     assets:await getExtensions(),confirm:async r=>{reviews.push(r);return 'yes';},origin:async()=>false,check:async()=>{},
   });
   expect(answer.reply).toContain('雪中悍刀行');
-  const firstSystem=String(request.mock.calls[0][0].messages[0]?.content??'');
+  const firstSystem=String((request.mock.calls[0][0].messages[0] as {content?:unknown}|undefined)?.content??'');
   expect(firstSystem).toContain('"代号":"query_ledger"');
   expect(firstSystem).toContain('"代号":"query_life"');
   expect(firstSystem).not.toContain('"代号":"query_habits"');

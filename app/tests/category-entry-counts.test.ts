@@ -14,7 +14,7 @@ beforeEach(async () => {
     { id: 3, name: '公交', kind: 'expense', parentId: 1 }, { id: 4, name: '停车', kind: 'expense', parentId: 1 },
     { id: 5, name: '工资', kind: 'income' }, { id: 6, name: '未使用', kind: 'expense' },
   ].map((category, sortOrder) => ({ ...category, kind: category.kind as 'expense' | 'income', icon: 'ic-tag', sortOrder, createdAt: 1, updatedAt: 1 })));
-  await db.accounts.add({ id: 1, name: '虚构现金', group: 'cash', balance: 100000, hidden: false, sortOrder: 1, createdAt: 1, updatedAt: 1 });
+  await db.accounts.add({ id: 1, name: '虚构现金', group: 'cash', balance: 100000, hidden: false, countInNetWorth: true, sortOrder: 1, createdAt: 1, updatedAt: 1 });
 });
 
 describe('分类管理账单笔数', () => {
@@ -66,8 +66,8 @@ it('只读取分类索引的主键，不载入账单正文；不同类型与删�
   const indexRead = vi.spyOn(IDBIndex.prototype, 'getAll');
   try {
     expect((await countCategoryEntries()).get(3)).toBe(1);
-    expect(read.mock.contexts.filter(store => store.name === 'entries')).toHaveLength(0);
-    expect(indexRead.mock.contexts.filter(index => index.objectStore.name === 'entries')).toHaveLength(0);
-    expect(cursor.mock.contexts.filter(index => index.objectStore.name === 'entries')).toHaveLength(0);
+    expect((read.mock.contexts as Array<{ name: string }>).filter(store => store.name === 'entries')).toHaveLength(0);
+    expect((indexRead.mock.contexts as Array<{ objectStore: { name: string } }>).filter(index => index.objectStore.name === 'entries')).toHaveLength(0);
+    expect((cursor.mock.contexts as Array<{ objectStore: { name: string } }>).filter(index => index.objectStore.name === 'entries')).toHaveLength(0);
   } finally { read.mockRestore(); cursor.mockRestore(); indexRead.mockRestore(); }
 });

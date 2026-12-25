@@ -12,7 +12,7 @@ import { readEmailAuthCode, readS3Secrets, readWebdavPassword } from '../src/fea
 import { buildSkbak, parseSkbak, sniffEncrypted } from '../src/features/backup/skbak';
 
 function emptyDump(): TableDump {
-  return Object.fromEntries(TABLE_NAMES.map((name) => [name, []])) as TableDump;
+  return Object.fromEntries(TABLE_NAMES.map((name) => [name, []])) as unknown as TableDump;
 }
 
 async function sha256Hex(text: string): Promise<string> {

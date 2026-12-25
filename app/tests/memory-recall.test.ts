@@ -99,7 +99,7 @@ it('询问别人的偏好不能代入自己的同类记忆', async () => {
 it.each(['我不再喜欢喝冷萃咖啡了。', '我已经不喜欢喝冷萃咖啡了。', '我现在不喜欢喝冷萃咖啡。'])(
   '新会话自动保存明确更正「%s」，再次提问不引用相反的旧记忆', async correction => {
     await savePersonalMemory(fact);
-    expect(await captureLifeTurn({}, correction, Date.now())).toBe('已记住偏好');
+    expect(await captureLifeTurn({ aiExcluded: false }, correction, Date.now())).toBe('已记住偏好');
     expect(await recall(question)).toBe(correction);
     expect(await recall('我喜欢喝什么？')).toBeUndefined();
     expect(await recall('我不喜欢喝什么？')).toBe(correction);
@@ -110,7 +110,7 @@ it.each(['我不再喜欢喝冷萃咖啡了。', '我已经不喜欢喝冷萃咖
 it('否定疑问、拒绝保存及代写即使包含更正语气也不改变偏好', async () => {
   await savePersonalMemory(fact);
   for (const text of ['我不再喜欢喝冷萃咖啡了吗？', '我现在不喜欢喝冷萃咖啡，别记录。', '我已经不喜欢咖啡了。请翻译。']) {
-    expect(await captureLifeTurn({}, text, Date.now())).toBe('');
+    expect(await captureLifeTurn({ aiExcluded: false }, text, Date.now())).toBe('');
   }
   expect(await recall(question)).toBe(fact);
 });
@@ -119,10 +119,10 @@ it('逐字恢复旧偏好时复用原条目，普通重复仍忽略，关闭自�
   const original = await savePersonalMemory(fact);
   const opposite = await savePersonalMemory('我已经不喜欢喝冷萃咖啡了。');
   await setSetting('life.autoRemember', false);
-  expect(await captureLifeTurn({}, fact, Date.now())).toBe('');
+  expect(await captureLifeTurn({ aiExcluded: false }, fact, Date.now())).toBe('');
   expect(await recall(question)).toBe(opposite.text);
   await setSetting('life.autoRemember', true);
-  expect(await captureLifeTurn({}, fact, Date.now())).toBe('已记住偏好');
+  expect(await captureLifeTurn({ aiExcluded: false }, fact, Date.now())).toBe('已记住偏好');
   expect(await recall(question)).toBe(fact);
   const [restored, unchanged] = await listPersonalMemories();
   expect(restored.id).toBe(original.id);

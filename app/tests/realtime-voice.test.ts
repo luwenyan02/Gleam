@@ -57,13 +57,13 @@ it('会话确认前不发送声音，静音与结束均停止采集，转录不�
     createDataChannel() { return {}; } addTrack() { return { replaceTrack }; } async createOffer() { return this.localDescription; }
     async setLocalDescription() {} async setRemoteDescription() {} close = close;
   });
-  const fetchSpy = vi.fn(async () => new Response(JSON.stringify({ sdp: 'v=0' })));
+  const fetchSpy = vi.fn(async (_input: RequestInfo | URL, _init?: RequestInit) => new Response(JSON.stringify({ sdp: 'v=0' })));
   vi.stubGlobal('fetch', fetchSpy);
   await voice.start();
   expect(track.enabled).toBe(false);
   expect(replaceTrack).toHaveBeenLastCalledWith(null);
   event({ type: 'session.created' });
-  const session = JSON.parse(vi.mocked(channel.send).mock.calls[0][0] as string).session;
+  const session = JSON.parse(vi.mocked(channel.send).mock.calls[0][0] as unknown as string).session;
   expect(session).not.toHaveProperty('messages');
   expect(session.instructions).toContain('先识别当前意图');
   expect(session.instructions).toContain('不必每次以问题结尾');
@@ -73,7 +73,7 @@ it('会话确认前不发送声音，静音与结束均停止采集，转录不�
   expect(voice.mute()).toBe(true); expect(track.enabled).toBe(false);
   expect(voice.mute()).toBe(false); expect(track.enabled).toBe(true);
   voice.close(); expect(track.stop).toHaveBeenCalledOnce(); expect(close).toHaveBeenCalledOnce();
-  expect(JSON.parse(fetchSpy.mock.calls[0][1].body)).not.toHaveProperty('apiKey');
+  expect(JSON.parse(String(fetchSpy.mock.calls[0]?.[1]?.body ?? ''))).not.toHaveProperty('apiKey');
 });
 
 it('空闲时打断不发无效取消；回复中只取消一次', () => {
@@ -129,7 +129,7 @@ it('只有当前成功结束的完整转写可排版，取消与重复完成不�
 it('实时会话启用内置搜索与来源，搜索计量按回复隔离并拒绝打断后的迟到结果', () => {
   const { voice, event, channel, onTranscript } = setup();
   event({ type: 'session.created' });
-  const session = JSON.parse(vi.mocked(channel.send).mock.calls[0][0] as string).session;
+  const session = JSON.parse(vi.mocked(channel.send).mock.calls[0][0] as unknown as string).session;
   expect(session.enable_search).toBe(true); expect(session.search_options).toEqual({ enable_source: true });
   expect(session.tools).toBeUndefined();
   expect(session.instructions).not.toContain('当前语音未提供联网搜索工具');

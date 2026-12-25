@@ -177,11 +177,12 @@ it('复核后转查关联生活记录，只传给本机仍在试算范围的原�
   await setSetting('ai.baseUrl',source.destination.baseUrl);await setSetting('ai.model',source.destination.model);
   await secretStore.set('ai.apiKey','synthetic-only');
   try{
-    const {queryResult}=await readTaskLedger(source.request,JSON.stringify({queries:source.plans}),source.destination,new AbortController().signal);
+    const signal = new AbortController().signal;
+    const {queryResult}=await readTaskLedger(source.request,JSON.stringify({queries:source.plans}),source.destination,signal);
     const edited=await recheck(queryResult,{op:'exclude',index:3});
-    const context=await verifiedBillScope(edited,source.destination);
+    const context=await verifiedBillScope(edited,source.destination,signal);
     expect(context.ids.sort()).toEqual([1,4,5,6]);
-    await expect(verifiedBillScope(edited,{...source.destination,model:'changed'})).rejects.toThrow();
+    await expect(verifiedBillScope(edited,{...source.destination,model:'changed'},signal)).rejects.toThrow();
   }finally{await secretStore.remove('ai.apiKey');}
 });
 

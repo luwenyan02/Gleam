@@ -67,7 +67,7 @@ describe('v2.1 agent-lite 金额/试算、单条记忆复核、SSE 与语音/扩
   });
 
   it('收入类查询试算 ledger_trial 使用 incomeFen 作为 totalFen（非恒取 expenseFen=0）', async () => {
-    const cashId = await addAccount({ name: '储蓄卡', group: 'bank', balance: 500_000 });
+    const cashId = await addAccount({ name: '储蓄卡', group: 'debit', balance: 500_000 });
     const catSalary = await addCategory({ name: '工资', kind: 'income', icon: 'salary' });
     await addEntry({ type: 'income', amount: 150_000, occurredAt: Date.parse('2026-03-05T10:00:00+08:00'), accountId: cashId, categoryId: catSalary, note: '三月工资' });
     await addEntry({ type: 'income', amount: 50_000, occurredAt: Date.parse('2026-03-10T10:00:00+08:00'), accountId: cashId, categoryId: catSalary, note: '绩效奖金' });
@@ -119,6 +119,7 @@ describe('v2.1 agent-lite 金额/试算、单条记忆复核、SSE 与语音/扩
       memory: '偏爱手冲黑咖啡',
       autoRecall: true,
       signal: new AbortController().signal,
+      check: async () => {},
       confirm: async () => 'yes',
       requestFn,
     });
@@ -135,6 +136,7 @@ describe('v2.1 agent-lite 金额/试算、单条记忆复核、SSE 与语音/扩
       destination: dest,
       autoRecall: true,
       signal: new AbortController().signal,
+      check: async () => {},
       confirm: async () => 'yes',
       requestFn,
     });
@@ -200,7 +202,7 @@ describe('v2.1 agent-lite 金额/试算、单条记忆复核、SSE 与语音/扩
         start: async () => ({ sessionId: 'wrong-session-id', text: '测试' }),
         stop: async () => {},
         cancel: async () => {},
-      },
+      } as unknown as ConstructorParameters<typeof BailianVoiceSession>[0],
       {
         onState: () => {},
         onText: () => {},
@@ -209,7 +211,7 @@ describe('v2.1 agent-lite 金额/试算、单条记忆复核、SSE 与语音/扩
     );
     await session.start(
       { region: 'beijing', workspace: '', model: 'qwen3.8-omni-flash-realtime' },
-      { supported: true, hasKey: true, credentialRevision: 1 },
+      { supported: true, hasKey: true, credentialRevision: '1' },
     );
     expect(session.busy).toBe(false);
     expect(remove).toHaveBeenCalledTimes(1);

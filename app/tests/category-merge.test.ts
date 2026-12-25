@@ -14,7 +14,7 @@ beforeEach(async () => {
     { id:4,name:'礼金红包',kind:'expense',parentId:2,icon:'ic-envelope',sortOrder:4,createdAt:1,updatedAt:1 },
     { id:5,name:'工资',kind:'income',icon:'ic-brief',sortOrder:5,createdAt:1,updatedAt:1 },
   ]);
-  await db.accounts.add({id:1,name:'虚构钱包',group:'cash',balance:123456,hidden:false,sortOrder:1,createdAt:1,updatedAt:1});
+  await db.accounts.add({id:1,name:'虚构钱包',group:'cash',balance:123456,hidden:false,countInNetWorth:true,sortOrder:1,createdAt:1,updatedAt:1});
 });
 function entry(id:number,patch:Partial<Entry>={}):Entry {
   return {id,type:'expense',categoryId:3,accountId:1,amount:1000,occurredAt:100,deletedAt:0,reimburseStatus:'none',createdAt:1,updatedAt:1,...patch};

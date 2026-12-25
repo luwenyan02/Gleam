@@ -8,7 +8,7 @@ import { MAX_RECEIPT_BYTES } from '../src/core/repo/entryAttachmentRepo';
 import { buildSkbak, DEFAULT_SKBAK_LIMITS, parseSkbak } from '../src/features/backup/skbak';
 
 function emptyDump(): TableDump {
-  return Object.fromEntries(TABLE_NAMES.map((name) => [name, []])) as TableDump;
+  return Object.fromEntries(TABLE_NAMES.map((name) => [name, []])) as unknown as TableDump;
 }
 
 beforeEach(async () => {

@@ -40,7 +40,7 @@ beforeEach(async()=>{
   await db.delete();await db.open();
   await setSetting('ai.baseUrl',target.baseUrl);await setSetting('ai.model',target.model);
   await secretStore.set('ai.apiKey','synthetic-only');
-  await db.accounts.put({...stamp,id:2,name:'PRIVATE_CARD',balance:1000,group:'cash',sortOrder:1,hidden:false});
+  await db.accounts.put({...stamp,id:2,name:'PRIVATE_CARD',balance:1000,group:'cash',countInNetWorth:true,sortOrder:1,hidden:false});
   await db.categories.bulkPut([{...stamp,id:5,name:'美发服务',kind:'expense',icon:'',sortOrder:0},
     {...stamp,id:6,name:'餐饮',kind:'expense',icon:'',sortOrder:1}]);
   await db.entries.bulkPut([

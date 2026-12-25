@@ -222,7 +222,7 @@ it.each([true,false])('入口实测 auto=%s，首次与重试分别显示依赖�
       return '已核对。';
     });
     const answer=await runPersonalTask({auto,question:'核对指定条件',today,signal,destination,assets,
-      check:async()=>{},origin:async()=>undefined,confirm:async review=>{
+      check:async()=>{},origin:async()=>false,confirm:async review=>{
         if(review.kind==='service')reviews.push(review.description);
         return reviews.length===3&&!retry?'no':'yes';
       }});

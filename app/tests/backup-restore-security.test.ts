@@ -23,7 +23,7 @@ beforeEach(async () => {
 
 describe('备份恢复安全隔离与云凭据绑定', () => {
   it('restoreAll 剥离外部包中的明文密钥与云端连接配置，并阻止 migrateLegacySecrets 导入包内密钥', async () => {
-    const empty = Object.fromEntries(TABLE_NAMES.map((n) => [n, []])) as TableDump;
+    const empty = Object.fromEntries(TABLE_NAMES.map((n) => [n, []])) as unknown as TableDump;
     empty.settings = [
       { key: 'security.secretsMigrated', value: false, updatedAt: 1 },
       { key: 'ai.apiKey', value: 'sk-injected-from-file', updatedAt: 1 },
