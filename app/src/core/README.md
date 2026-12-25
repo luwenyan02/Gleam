@@ -1,6 +1,6 @@
 # 拾光 · 数据层 API 约定（src/core/）
 
-供 M1-A / M1-B / M2-C / M2-D / M3 各开发代理阅读。**UI 模块一律经 `repo/` 访问数据，禁止直接操作 `db`。**
+面向 `app/src/` 全部功能模块与维护者。**UI 模块一律经 `core/repo/` 访问数据，禁止直接操作 `db`。**
 
 ## 核心约定
 
@@ -24,6 +24,7 @@
 - 转账 / 借贷**不计收支统计**（statsRepo 已按此口径过滤）；
 - 编辑 = 回滚旧账单余额影响 + 重放新账单；软删除 = 回滚；恢复 = 重放；物理删除仅允许回收站内账单；
 - 报销到账效果（`reimburseAccountId` + `reimbursedAmount`）随原账单一起回滚/重放；
+- 同一支出的已退款总额与已报销总额受 `refunded + reimbursed ≤ amount` 互斥上限约束；
 - 对账不直接改余额：`accountRepo.reconcileAccount` 生成一笔 note 为「余额对账调整」的收入或支出账单，并保留调整前后余额（计入收支、可追溯）。
 
 ## 报销统计口径（settings `reimburse.countAsIncome`）
@@ -41,7 +42,7 @@
 `monthRange(month)` / `weekRange(ts)` / `yearRange(year)` · `rangeSummary(from, to)` · `monthSummary(month)` · `categoryBreakdown(from, to)`（小类聚合到大类） · `accountRanking(from, to)` · `tagRanking(from, to)` · `dailyAggregates(month)`（日历用） · `netWorthTrend(months=6)`（当前余额倒推） · `budgetUsage(month)`（与首页月度总览同源）
 
 ### accountRepo（账户）
-`addAccount` · `updateAccount`（禁止直接改 balance） · `deleteAccount`（有关联账单抛错） · `setAccountHidden` · `reconcileAccount(id, targetBalance)` · `getAccount` · `listAccounts(includeHidden?)` · `listAccountsByGroup()` · `getNetWorth()`（hidden 且 countInNetWorth=false 不计入）
+`addAccount` · `updateAccount`（禁止直接改 balance） · `deleteAccount`（有关联账单、周期账或待确认引用时抛错） · `setAccountHidden` · `reconcileAccount(id, targetBalance)` · `getAccount` · `listAccounts(includeHidden?)` · `listAccountsByGroup()` · `getNetWorth()`（hidden 且 countInNetWorth=false 不计入）
 
 ### categoryRepo（分类）
 `addCategory` · `updateCategory` · `moveCategory` · `deleteCategory(id, transferToId?)`（有账单引用必须转移） · `getCategory` · `listCategories(kind)` · `listExpenseTree()`
@@ -57,7 +58,7 @@
 `addTemplate` · `updateTemplate` · `deleteTemplate` · `listTemplates`
 
 ### lifeRepo（生活记录 / 习惯）
-`addLifeNote` · `updateLifeNote` · `softDeleteLifeNote` · `restoreLifeNote` · `purgeLifeNote` · `getLifeNote` · `listLifeNotes({from?, to?, kind?})` · `listDeletedLifeNotes` · `addAttachment(blob)` · `getAttachment` · `addHabit` · `renameHabit` · `deleteHabit` · `listHabits` · `checkHabit`（同日幂等） · `uncheckHabit` · `isCheckedToday` · `habitStreak`
+`addLifeNote` · `updateLifeNote` · `softDeleteLifeNote` · `restoreLifeNote` · `purgeLifeNote` · `getLifeNote` · `listLifeNotes({from?, to?, kind?})` · `listDeletedLifeNotes` · `addAttachment(blob)`（含单附件 10 MB 写入上限） · `getAttachment` · `addHabit` · `renameHabit` · `deleteHabit` · `listHabits` · `checkHabit`（同日幂等） · `uncheckHabit` · `isCheckedToday` · `habitStreak`
 
 ### trashRepo（回收站）
 `listTrash()`（账单+生活记录统一视图） · `restoreTrashItem` · `purgeTrashItem` · `emptyTrash` · `purgeExpired()`（超 30 天，scheduler 调用）
@@ -66,18 +67,17 @@
 `getSetting(key)`（未写入回落 `SETTING_DEFAULTS`） · `setSetting(key, value)` · `getAllSettings()`。键名见 `types.ts` SETTING_DEFAULTS。
 
 ### seed / scheduler
-`seedIfNeeded()`（幂等，`app.seeded` 标记）；`startScheduler()` / `catchUp()`（周期账补跑 + 回收站清理）、`onPendingConfirm(cb)`（周期账待确认通知，M2 注册）。
+`seedIfNeeded()`（幂等，`app.seeded` 标记）；`startScheduler()` / `catchUp()`（周期账补跑 + 回收站清理）、`onPendingConfirm(cb)`（周期账待确认通知，由主入口接入 UI 提示）。
 
 ## 外壳接口（src/features/shell/）
 
-- `registerPage(id, { render(el), onShow? })`：一级页（`page-home` / `page-acct` / `page-report` / `page-life` / `page-mine`），可重复注册覆盖占位；
-- `registerSubpage(id, { title, render(el), onShow? })` + `openSubpage(id)` / `closeSubpage()`：子页 id 见 `shell.ts` SUBPAGE_META（`sp-backup` / `sp-calendar` / `sp-recurring` / `sp-budget` / `sp-reimburse` / `sp-categories` / `sp-entry-detail` / `sp-trash` / `sp-home-custom` / `sp-search` / `sp-settings`）；
-- `setFabAction(fn)`：M1-A 注册「记一笔」抽屉后替换 FAB 行为；
+- `registerPage(id, { render(el), onShow? })`：一级页（`page-home` / `page-acct` / `page-report` / `page-life` / `page-mine`），支持在 `main.ts` 中按需懒加载；
+- `registerSubpage(id, { title, render(el), onShow? })` + `openSubpage(id)` / `closeSubpage()`：常用子页覆盖 `sp-backup` / `sp-calendar` / `sp-recurring` / `sp-budget` / `sp-credit` / `sp-reimburse` / `sp-categories` / `sp-entry-detail` / `sp-entry-view` / `sp-entry-refund` / `sp-trash` / `sp-home-custom` / `sp-search` / `sp-settings` / `sp-loan` / `sp-import` / `sp-ai-settings` / `sp-memory` / `sp-template-manage` / `sp-tags` / `sp-entity-insight` / `sp-ai-inbox` / `sp-life-chat` / `sp-life-review` / `sp-life-edition` / `sp-wishes` / `sp-extensions` 等；
+- `setFabAction(fn)`：在主入口绑定「记一笔」抽屉与长按语音入口；
 - 工具：`showToast(msg)` · `confirmDialog(opts)` · `openSheet({ariaLabel, render, onClose?})` / `closeSheet()`。
 
-## 已知遗留事项
+## 已知约定与边界
 
-1. 无单侧 accountId 的转账和借贷分别经 `findTransferDuplicates`、`findLoanDuplicates` 按双账户查询；借贷另包含 loanKind；
+1. 无单侧 accountId 的转账和借贷分别经 `findTransferDuplicates`、`findLoanDuplicates` 按双账户查询；借贷另包含 `loanKind`；
 2. Dexie 不能索引布尔值，`recurringRules` 的 `[enabled+nextRunAt]` 索引实际失效，`runDueRules` 已用全表 filter 兜底（规则量小，无性能问题）；
-3. 周期账 amountConfirm「待确认」仅有数据接口（`onPendingConfirm`），通知 UI 由 M2-C 实现；
-4. 备份由用户主动生成，不调度备份提醒。
+3. 备份由用户主动触发或按云备份/邮件备份配置执行，不调度独立的本机备份提醒。

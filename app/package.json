@@ -23,7 +23,6 @@
   "dependencies": {
     "@capacitor/android": "^8.5.0",
     "@capacitor/app": "^8.1.1",
-    "@capacitor/cli": "^8.5.0",
     "@capacitor/core": "^8.5.0",
     "@capacitor/filesystem": "^8.1.2",
     "@capacitor/local-notifications": "^8.3.1",
@@ -35,6 +34,7 @@
     "xlsx": "file:vendor/xlsx-0.20.3.tgz"
   },
   "devDependencies": {
+    "@capacitor/cli": "^8.5.0",
     "fake-indexeddb": "^6.2.5",
     "typescript": "^5.6.3",
     "vite": "^6.4.6",
@@ -43,10 +43,15 @@
   },
   "overrides": {
     "@xmldom/xmldom": "0.9.12",
-    "fast-uri": "3.1.8",
+    "fast-uri": "3.1.9",
+    "glob": "14.0.9",
+    "terser": "5.51.4",
+    "serialize-javascript": "7.1.6",
+    "semver@^6.3.1": "6.3.2",
     "uuid": "11.1.1",
     "@capacitor/cli": {
-      "tar": "8.1.5"
+      "tar": "8.1.5",
+      "semver": "7.8.6"
     },
     "cross-spawn": "7.1.2",
     "plist": "5.0.1"
