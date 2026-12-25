@@ -95,12 +95,22 @@ export function injectIcons(doc: Document = document): void {
   doc.body.prepend(holder);
 }
 
+const ICON_ID_SET: ReadonlySet<string> = new Set(ICON_IDS);
+
+/** 判断字符串是否为内置白名单图标 id */
+export function isValidIconId(id: unknown): id is IconId {
+  return typeof id === 'string' && ICON_ID_SET.has(id);
+}
+
 /**
  * 生成一个 `<svg class="ic"><use/></svg>` 图标的 HTML 片段。
+ * 非白名单 id 自动回退为 `ic-tag`，防止篡改备份造成属性逃逸或 HTML 注入。
  * @param id 图标 id（如 'ic-wallet'）
  * @param size 可选，覆盖默认 20px 尺寸
  */
 export function iconHtml(id: IconId | string, size?: number): string {
-  const style = size ? ` style="width:${size}px;height:${size}px"` : '';
-  return `<svg class="ic"${style} aria-hidden="true"><use href="#${id}"/></svg>`;
+  const safeId: IconId = ICON_ID_SET.has(id) ? (id as IconId) : 'ic-tag';
+  const safeSize = typeof size === 'number' && Number.isFinite(size) && size > 0 ? Math.round(size) : undefined;
+  const style = safeSize ? ` style="width:${safeSize}px;height:${safeSize}px"` : '';
+  return `<svg class="ic"${style} aria-hidden="true"><use href="#${safeId}"/></svg>`;
 }

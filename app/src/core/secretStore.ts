@@ -1,4 +1,5 @@
 import { Capacitor, registerPlugin } from '@capacitor/core';
+import { encodeBoundSecret, s3SecretScope, webdavSecretScope } from './cloudSecretScope';
 import { getSetting, setSetting } from './repo/settingsRepo';
 
 export type SecretKey =
@@ -132,11 +133,13 @@ export async function migrateLegacySecrets(): Promise<{ migrated: number; failed
     getSetting('cloud.webdav'),
     getSetting('cloud.s3'),
   ]);
+  const davScope = webdavSecretScope(webdav);
+  const s3Scope = s3SecretScope(s3);
   const result = await migrateSecretBundle({
     aiApiKey,
-    webdavPassword: webdav.password,
-    s3AccessKey: s3.accessKey,
-    s3SecretKey: s3.secretKey,
+    webdavPassword: webdav.password?.trim() && davScope ? encodeBoundSecret(davScope, webdav.password.trim()) : undefined,
+    s3AccessKey: s3.accessKey?.trim() && s3Scope ? encodeBoundSecret(s3Scope, s3.accessKey.trim()) : undefined,
+    s3SecretKey: s3.secretKey?.trim() && s3Scope ? encodeBoundSecret(s3Scope, s3.secretKey.trim()) : undefined,
   }, secretStore);
 
   await Promise.all([

@@ -21,6 +21,7 @@ import { KEEPSAKE_KEY, validateKeepsakeSettings } from '../../core/repo/keepsake
 import { validateAssistantPlans } from '../../core/repo/assistantActionRepo';
 import { WISH_KEY, validateWishes } from '../../core/repo/wishRepo';
 import { PERSONAL_MEMORY_KEY, validatePersonalMemories } from '../../core/repo/personalMemoryRepo';
+import { isValidIconId } from '../../assets/icons';
 import { EXTENSION_KEY, extensionRow, portableExtensions, type ExtensionAssets } from '../../core/extensionAssets';
 
 /** 按需加载 JSZip（仅备份/恢复时才需要） */
@@ -32,10 +33,15 @@ async function loadJSZip(): Promise<typeof JSZipType> {
 export const APP_VERSION = __APP_VERSION__;
 /** v6 的加密包明确包含扩展资产。旧客户端无法安全地再次导出这些数据。 */
 export const SKBAK_SCHEMA_VERSION = 6;
-/** 加密包头 magic（8 字节 ASCII） */
-const MAGIC = 'SKBAK1E:';
-/** PBKDF2 迭代次数（≥100k） */
-const PBKDF2_ITERATIONS = 150000;
+/** 旧版加密包头 magic（8 字节 ASCII，固定 150k PBKDF2-SHA256） */
+const MAGIC_V1 = 'SKBAK1E:';
+/** 新版可升级加密包头 magic（8B magic + 1B kdf + 1B reserved + 4B uint32BE iterations + 16B salt + 12B iv） */
+const MAGIC_V2 = 'SKBAK2E:';
+const KDF_PBKDF2_SHA256 = 1;
+const PBKDF2_ITERATIONS_V1 = 150_000;
+const PBKDF2_ITERATIONS_V2 = 600_000;
+const MIN_KDF_ITERATIONS = 100_000;
+const MAX_KDF_ITERATIONS = 5_000_000;
 
 /** manifest.json 结构 */
 export interface SkbakManifest {
@@ -59,10 +65,10 @@ async function sha256Hex(text: string | ArrayBuffer): Promise<string> {
 }
 
 /** PBKDF2(SHA-256) 派生 AES-256-GCM 密钥 */
-async function deriveKey(password: string, salt: Uint8Array): Promise<CryptoKey> {
+async function deriveKey(password: string, salt: Uint8Array, iterations: number): Promise<CryptoKey> {
   const material = await crypto.subtle.importKey('raw', new TextEncoder().encode(password), 'PBKDF2', false, ['deriveKey']);
   return crypto.subtle.deriveKey(
-    { name: 'PBKDF2', salt: salt as BufferSource, iterations: PBKDF2_ITERATIONS, hash: 'SHA-256' },
+    { name: 'PBKDF2', salt: salt as BufferSource, iterations, hash: 'SHA-256' },
     material,
     { name: 'AES-GCM', length: 256 },
     false,
@@ -255,14 +261,19 @@ export async function buildSkbak(
   const zipBlob = await zip.generateAsync({ type: 'blob', compression: 'DEFLATE' });
   if (!password) return zipBlob;
 
-  // 加密包：MAGIC + salt + iv + AES-GCM(zip)
+  // 加密包 v2：MAGIC_V2(8B) + kdf(1B) + reserved(1B) + iterations(4B BE) + salt(16B) + iv(12B) + AES-GCM(zip)
+  const kdfHeader = new Uint8Array(6);
+  const view = new DataView(kdfHeader.buffer);
+  view.setUint8(0, KDF_PBKDF2_SHA256);
+  view.setUint8(1, 0);
+  view.setUint32(2, PBKDF2_ITERATIONS_V2, false);
   const salt = crypto.getRandomValues(new Uint8Array(16));
   const iv = crypto.getRandomValues(new Uint8Array(12));
-  const key = await deriveKey(password, salt);
+  const key = await deriveKey(password, salt, PBKDF2_ITERATIONS_V2);
   const cipher = await crypto.subtle.encrypt(
     { name: 'AES-GCM', iv: iv as BufferSource }, key, await zipBlob.arrayBuffer(),
   );
-  return new Blob([new TextEncoder().encode(MAGIC), salt, iv, cipher], { type: 'application/octet-stream' });
+  return new Blob([new TextEncoder().encode(MAGIC_V2), kdfHeader, salt, iv, cipher], { type: 'application/octet-stream' });
 }
 
 /* ── 解析 ── */
@@ -345,10 +356,13 @@ function parseTableDump(text: string, manifest: SkbakManifest): TableDump {
   return value as TableDump;
 }
 
-/** 是否为加密包（前 8 字节 magic） */
+/** 是否为加密包（兼容 SKBAK1E: 与 SKBAK2E: 前 8 字节 magic） */
 export function sniffEncrypted(buf: ArrayBuffer): boolean {
   if (buf.byteLength < 8 + 16 + 12) return false;
-  return new TextDecoder().decode(buf.slice(0, 8)) === MAGIC;
+  const magic = new TextDecoder().decode(buf.slice(0, 8));
+  if (magic === MAGIC_V1) return true;
+  if (magic === MAGIC_V2) return buf.byteLength >= 8 + 6 + 16 + 12;
+  return false;
 }
 
 /**
@@ -369,11 +383,30 @@ export async function parseSkbak(
   const encrypted = sniffEncrypted(buf);
   if (encrypted) {
     if (!password) throw new Error('该备份包已加密，请输入口令');
-    const salt = new Uint8Array(buf.slice(8, 24));
-    const iv = new Uint8Array(buf.slice(24, 36));
-    const key = await deriveKey(password, salt);
+    const magic = new TextDecoder().decode(buf.slice(0, 8));
+    let iterations = PBKDF2_ITERATIONS_V1;
+    let salt: Uint8Array;
+    let iv: Uint8Array;
+    let cipherSlice: ArrayBuffer;
+    if (magic === MAGIC_V2) {
+      const view = new DataView(buf);
+      const kdfAlg = view.getUint8(8);
+      const reserved = view.getUint8(9);
+      iterations = view.getUint32(10, false);
+      if (kdfAlg !== KDF_PBKDF2_SHA256 || reserved !== 0 || iterations < MIN_KDF_ITERATIONS || iterations > MAX_KDF_ITERATIONS) {
+        throw new Error('备份包加密头损坏或参数不受支持');
+      }
+      salt = new Uint8Array(buf.slice(14, 30));
+      iv = new Uint8Array(buf.slice(30, 42));
+      cipherSlice = buf.slice(42);
+    } else {
+      salt = new Uint8Array(buf.slice(8, 24));
+      iv = new Uint8Array(buf.slice(24, 36));
+      cipherSlice = buf.slice(36);
+    }
+    const key = await deriveKey(password, salt, iterations);
     try {
-      zipData = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: iv as BufferSource }, key, buf.slice(36));
+      zipData = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: iv as BufferSource }, key, cipherSlice);
     } catch {
       throw new Error('口令错误或备份包已损坏');
     }
@@ -401,7 +434,8 @@ export async function parseSkbak(
   }
 
   const dump = parseTableDump(dataJson, manifest);
-  // 校验核心账务表基本类型，防止损坏/篡改的非整数金额或非法枚举直接写入主库（兼容精简历史记录）。
+  // 校验核心账务表基本类型与引用完整性，防止损坏/篡改的数据直接写入主库（兼容精简历史记录）。
+  const accountIds = new Set<number>();
   for (const account of dump.accounts) {
     if (
       !isRecord(account)
@@ -411,17 +445,24 @@ export async function parseSkbak(
     ) {
       throw new Error('备份包账户记录结构损坏');
     }
+    accountIds.add(account.id);
   }
+  const categoryIds = new Set<number>();
   for (const cat of dump.categories) {
     if (
       !isRecord(cat)
       || typeof cat.id !== 'number' || !Number.isSafeInteger(cat.id)
       || (cat.name !== undefined && typeof cat.name !== 'string')
       || (cat.kind !== undefined && cat.kind !== 'expense' && cat.kind !== 'income')
+      || (cat.icon !== undefined && (typeof cat.icon !== 'string' || !/^[a-z0-9_-]{0,48}$/i.test(cat.icon)))
+      || (cat.iconOverride !== undefined && typeof cat.iconOverride !== 'boolean')
+      || (cat.iconOverride === true && !isValidIconId(cat.icon))
     ) {
       throw new Error('备份包分类记录结构损坏');
     }
+    categoryIds.add(cat.id);
   }
+  const entryIdsForRef = new Set<number>();
   for (const entry of dump.entries) {
     if (
       !isRecord(entry)
@@ -430,8 +471,33 @@ export async function parseSkbak(
       || (entry.amount !== undefined && (typeof entry.amount !== 'number' || !Number.isSafeInteger(entry.amount)))
       || (entry.occurredAt !== undefined && (typeof entry.occurredAt !== 'number' || !Number.isFinite(entry.occurredAt)))
       || (entry.deletedAt !== undefined && (typeof entry.deletedAt !== 'number' || !Number.isFinite(entry.deletedAt)))
+      || (entry.accountId !== undefined && (typeof entry.accountId !== 'number' || !Number.isSafeInteger(entry.accountId)))
+      || (entry.fromAccountId !== undefined && (typeof entry.fromAccountId !== 'number' || !Number.isSafeInteger(entry.fromAccountId)))
+      || (entry.toAccountId !== undefined && (typeof entry.toAccountId !== 'number' || !Number.isSafeInteger(entry.toAccountId)))
+      || (entry.reimburseAccountId !== undefined && (typeof entry.reimburseAccountId !== 'number' || !Number.isSafeInteger(entry.reimburseAccountId)))
+      || (entry.categoryId !== undefined && (typeof entry.categoryId !== 'number' || !Number.isSafeInteger(entry.categoryId)))
+      || (entry.refundOfEntryId !== undefined && (typeof entry.refundOfEntryId !== 'number' || !Number.isSafeInteger(entry.refundOfEntryId)))
     ) {
       throw new Error('备份包账单记录结构损坏');
+    }
+    entryIdsForRef.add(entry.id);
+  }
+  for (const entry of dump.entries as Array<Record<string, unknown>>) {
+    if (accountIds.size > 0) {
+      for (const field of ['accountId', 'fromAccountId', 'toAccountId', 'reimburseAccountId'] as const) {
+        const ref = entry[field];
+        if (typeof ref === 'number' && !accountIds.has(ref)) {
+          throw new Error('备份包账单引用了不存在的账户');
+        }
+      }
+    }
+    if (categoryIds.size > 0 && typeof entry.categoryId === 'number' && !categoryIds.has(entry.categoryId)) {
+      throw new Error('备份包账单引用了不存在的分类');
+    }
+    if (typeof entry.refundOfEntryId === 'number') {
+      if (entry.refundOfEntryId === entry.id || !entryIdsForRef.has(entry.refundOfEntryId)) {
+        throw new Error('备份包退款记录引用无效');
+      }
     }
   }
   // 恢复写入已升级的数据库，不会触发 Dexie 的 v1 → v2 升级。

@@ -269,6 +269,7 @@ export async function purgeEntriesBatch(ids: readonly number[]): Promise<number>
     if (nonRefundParents.length) {
       const refunds = await db.entries.where('refundOfEntryId').anyOf(nonRefundParents).toArray();
       for (const refund of refunds) {
+        if (refund.deletedAt === 0) throw new Error('原支出仍存在有效退款，请先处理退款后再彻底删除');
         if (refund.id != null) toDelete.add(refund.id);
       }
     }
