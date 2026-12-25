@@ -1006,11 +1006,6 @@ export async function getAiAttachment(id: number): Promise<Attachment | undefine
   return db.attachments.get(id);
 }
 
-/** 按 id 读取入账批次（详情页「来源」区分 AI 记账 / 账单导入用） */
-export async function getImportBatch(id: number): Promise<ImportBatch | undefined> {
-  return db.importBatches.get(id);
-}
-
 /**
  * 最近的 AI 入账批次（source='ai'，createdAt 倒序），供「撤销本批」展示。
  * @param limit 返回条数上限，默认 3

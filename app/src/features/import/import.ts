@@ -555,14 +555,6 @@ function reportHtml(st: WizardState): string {
 
 /* ── 装配 ── */
 
-/**
- * 备份页入口：选好文件后调用，解析并打开向导子页。
- * 表头不符等致命错误在此拦截（toast），不进入向导。
- */
-export async function openImportWizard(file: File): Promise<void> {
-  return openImportWizardFor(file, 'wacai');
-}
-
 /** 按指定来源解析并打开导入向导；微信/支付宝走本地导出适配器。 */
 export async function openImportWizardFor(file: File, source: ImportSource): Promise<void> {
   try {

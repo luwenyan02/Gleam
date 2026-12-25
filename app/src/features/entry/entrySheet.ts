@@ -400,17 +400,6 @@ export async function openEntrySheet(options: EntrySheetOptions = {}): Promise<v
 
 /* ── 渲染 ─────────────────────────── */
 
-/** 系统分享优先补入当前草稿，不能覆盖用户正在填写的账单。 */
-export async function attachSharedReceipts(receipts: ReceiptDraft[]): Promise<void> {
-  if (ctx?.receipts) {
-    ctx.receipts.add(receipts);
-    ctx.advancedOpen = true;
-    refreshMeta();
-    return;
-  }
-  await openEntrySheet({ receiptDrafts: receipts });
-}
-
 function renderSheet(el: HTMLElement, note: string): void {
   const c = ctx!;
   el.classList.add('entry-workspace');

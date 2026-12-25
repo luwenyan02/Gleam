@@ -52,20 +52,6 @@ export async function renameTag(id: number, name: string, color?: string): Promi
   emit('entries-changed');
 }
 
-/** 标签颜色为空表示跟随主题；非空值统一存为大写 #RRGGBB。 */
-export async function setTagColor(id: number, color?: string): Promise<void> {
-  const normalized = color?.trim().toUpperCase() || undefined;
-  if (normalized != null && !/^#[0-9A-F]{6}$/.test(normalized)) throw new Error('标签颜色格式无效');
-  if (await db.tags.update(id, { color: normalized, updatedAt: now() }) === 0) throw new Error('标签不存在');
-  emit('entries-changed');
-}
-
-/** [M3] 按标签反查关联账单 id（全局搜索标签命中用） */
-export async function listEntryIdsByTag(tagId: number): Promise<number[]> {
-  const rows = await db.entryTags.where('tagId').equals(tagId).toArray();
-  return rows.map((r) => r.entryId);
-}
-
 /** 删除标签并清理所有账单关联 */
 export async function deleteTag(id: number): Promise<void> {
   await db.transaction('rw', [db.tags, db.entryTags], async () => {
