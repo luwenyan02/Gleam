@@ -7,17 +7,8 @@
 }
 .life-intro p { font-size: 13px; color: var(--muted); }
 
-.sr-only {
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  padding: 0;
-  margin: -1px;
-  overflow: hidden;
-  clip: rect(0, 0, 0, 0);
-  white-space: nowrap;
-  border: 0;
-}
+.lf-sheet-head { display: flex; align-items: center; gap: 12px; margin-bottom: 4px; }
+.lf-sheet-head .sheet-title { flex: 1; }
 
 .life-tools { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 18px; }
 .life-tools button { min-height: 44px; }

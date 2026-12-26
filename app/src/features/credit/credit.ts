@@ -4,6 +4,7 @@
  * 还款通过真实转账流水关联（creditRepo），资金变化仍由账户流水计算；
  * 页面分别展示账户总欠款与本期应还，避免未出账消费与已出账欠款混淆。
  */
+import './credit.css';
 import { iconHtml } from '../../assets/icons';
 import { esc } from '../../core/esc';
 import { on } from '../../core/store';

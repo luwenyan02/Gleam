@@ -185,24 +185,5 @@
   .account-month-flow i{font-size:12px}
 }
 
-/* 信用卡账单页 */
-.cr-head { display:grid; grid-template-columns:minmax(0,1fr) auto; align-items:center; gap:2px 8px; padding:4px 2px 8px; }
-.cr-head .e-title { min-width:0; }
-.cr-head .btn { flex:none; width:auto; min-height:44px; }
-.cr-head-meta { grid-column:1 / -1; }
-.cr-meta-item { display:inline-block; white-space:nowrap; }
-.cr-stmt { border-top:1px solid var(--line); padding:10px 2px; }
-.cr-top { display:flex; justify-content:space-between; align-items:center; }
-.cr-flag { font-style:normal; font-size:12px; padding:2px 8px; border-radius:999px; }
-.cr-flag.ok { background:color-mix(in oklab, var(--income) 16%, transparent); color:var(--income); }
-.cr-flag.warn { background:color-mix(in oklab, var(--primary) 14%, transparent); color:var(--primary); }
-.cr-flag.over { background:color-mix(in oklab, var(--over) 14%, transparent); color:var(--over); }
-.cr-due { margin:4px 0; }
-.cr-meta { display:flex; gap:16px; font-size:13px; color:var(--sub); }
-.cr-pays { list-style:none; margin:6px 0 0; padding:0; }
-.cr-pays li { display:flex; align-items:center; gap:8px; font-size:13px; color:var(--sub); padding:2px 0; }
-.cr-pays li .restore-link { margin-left:auto; }
-.cr-actions { display:flex; flex-wrap:wrap; gap:8px; margin-top:8px; }
-.cr-actions .btn { min-height:44px; }
 #sp-account-detail .sub-head h2{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 #account-detail-search{flex:none}
