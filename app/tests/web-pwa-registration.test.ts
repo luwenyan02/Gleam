@@ -36,9 +36,18 @@ it('defers vite:preloadError reload when an interactive sheet or unsaved draft i
     setItem: (k: string, v: string) => { storage.set(k, v); },
   };
 
+  const offlineResult = handleVitePreloadError(
+    { preventDefault },
+    { isOnline: () => false, isBusy: () => false, reload, notify, storage: store, now: () => 100_000 },
+  );
+  expect(offlineResult).toBe('offline');
+  expect(preventDefault).not.toHaveBeenCalled();
+  expect(reload).not.toHaveBeenCalled();
+  expect(notify).not.toHaveBeenCalled();
+
   const busyResult = handleVitePreloadError(
     { preventDefault },
-    { isBusy: () => true, reload, notify, storage: store, now: () => 100_000 },
+    { isOnline: () => true, isBusy: () => true, reload, notify, storage: store, now: () => 100_000 },
   );
   expect(busyResult).toBe('deferred');
   expect(preventDefault).toHaveBeenCalledOnce();
@@ -47,14 +56,14 @@ it('defers vite:preloadError reload when an interactive sheet or unsaved draft i
 
   const idleResult = handleVitePreloadError(
     { preventDefault },
-    { isBusy: () => false, reload, notify, storage: store, now: () => 100_000 },
+    { isOnline: () => true, isBusy: () => false, reload, notify, storage: store, now: () => 100_000 },
   );
   expect(idleResult).toBe('reloaded');
   expect(reload).toHaveBeenCalledOnce();
 
   const cooldownResult = handleVitePreloadError(
     { preventDefault },
-    { isBusy: () => false, reload, notify, storage: store, now: () => 105_000 },
+    { isOnline: () => true, isBusy: () => false, reload, notify, storage: store, now: () => 105_000 },
   );
   expect(cooldownResult).toBe('cooldown');
   expect(reload).toHaveBeenCalledOnce();

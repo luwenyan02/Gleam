@@ -5,6 +5,7 @@ const PRELOAD_RELOAD_KEY = 'gleam:vite-preload-reload-at';
 const PRELOAD_RELOAD_COOLDOWN_MS = 15_000;
 
 export interface PreloadErrorOptions {
+  isOnline?: () => boolean;
   isBusy?: () => boolean;
   reload?: () => void;
   notify?: (message: string) => void;
@@ -28,7 +29,11 @@ export function hasActiveUiDraft(): boolean {
 export function handleVitePreloadError(
   event: { preventDefault(): void },
   options: PreloadErrorOptions = {},
-): 'deferred' | 'reloaded' | 'cooldown' {
+): 'offline' | 'deferred' | 'reloaded' | 'cooldown' {
+  const isOnline = options.isOnline ?? (() => typeof navigator === 'undefined' || navigator.onLine !== false);
+  if (!isOnline()) {
+    return 'offline';
+  }
   const isBusy = options.isBusy ?? hasActiveUiDraft;
   const reload = options.reload ?? (() => window.location.reload());
   const notify = options.notify ?? ((message: string) => {

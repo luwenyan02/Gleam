@@ -454,8 +454,8 @@ export async function parseSkbak(
       || typeof cat.id !== 'number' || !Number.isSafeInteger(cat.id)
       || (cat.name !== undefined && typeof cat.name !== 'string')
       || (cat.kind !== undefined && cat.kind !== 'expense' && cat.kind !== 'income')
-      || (cat.icon !== undefined && (typeof cat.icon !== 'string' || !/^[a-z0-9_-]{0,48}$/i.test(cat.icon)))
-      || (cat.iconOverride !== undefined && typeof cat.iconOverride !== 'boolean')
+      || (cat.icon != null && (typeof cat.icon !== 'string' || !/^[a-z0-9_-]{0,48}$/i.test(cat.icon)))
+      || (cat.iconOverride != null && typeof cat.iconOverride !== 'boolean')
       || (cat.iconOverride === true && !isValidIconId(cat.icon))
     ) {
       throw new Error('备份包分类记录结构损坏');
@@ -470,13 +470,13 @@ export async function parseSkbak(
       || (entry.type !== undefined && entry.type !== 'expense' && entry.type !== 'income' && entry.type !== 'transfer' && entry.type !== 'loan')
       || (entry.amount !== undefined && (typeof entry.amount !== 'number' || !Number.isSafeInteger(entry.amount)))
       || (entry.occurredAt !== undefined && (typeof entry.occurredAt !== 'number' || !Number.isFinite(entry.occurredAt)))
-      || (entry.deletedAt !== undefined && (typeof entry.deletedAt !== 'number' || !Number.isFinite(entry.deletedAt)))
-      || (entry.accountId !== undefined && (typeof entry.accountId !== 'number' || !Number.isSafeInteger(entry.accountId)))
-      || (entry.fromAccountId !== undefined && (typeof entry.fromAccountId !== 'number' || !Number.isSafeInteger(entry.fromAccountId)))
-      || (entry.toAccountId !== undefined && (typeof entry.toAccountId !== 'number' || !Number.isSafeInteger(entry.toAccountId)))
-      || (entry.reimburseAccountId !== undefined && (typeof entry.reimburseAccountId !== 'number' || !Number.isSafeInteger(entry.reimburseAccountId)))
-      || (entry.categoryId !== undefined && (typeof entry.categoryId !== 'number' || !Number.isSafeInteger(entry.categoryId)))
-      || (entry.refundOfEntryId !== undefined && (typeof entry.refundOfEntryId !== 'number' || !Number.isSafeInteger(entry.refundOfEntryId)))
+      || (entry.deletedAt != null && (typeof entry.deletedAt !== 'number' || !Number.isFinite(entry.deletedAt)))
+      || (entry.accountId != null && (typeof entry.accountId !== 'number' || !Number.isSafeInteger(entry.accountId)))
+      || (entry.fromAccountId != null && (typeof entry.fromAccountId !== 'number' || !Number.isSafeInteger(entry.fromAccountId)))
+      || (entry.toAccountId != null && (typeof entry.toAccountId !== 'number' || !Number.isSafeInteger(entry.toAccountId)))
+      || (entry.reimburseAccountId != null && (typeof entry.reimburseAccountId !== 'number' || !Number.isSafeInteger(entry.reimburseAccountId)))
+      || (entry.categoryId != null && (typeof entry.categoryId !== 'number' || !Number.isSafeInteger(entry.categoryId)))
+      || (entry.refundOfEntryId != null && (typeof entry.refundOfEntryId !== 'number' || !Number.isSafeInteger(entry.refundOfEntryId)))
     ) {
       throw new Error('备份包账单记录结构损坏');
     }

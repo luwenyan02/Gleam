@@ -19,10 +19,9 @@ import {
   canRefund, getViewEntryId, runEntryQuickAction, type EntryQuickAction,
 } from './entrySwipe';
 import { fullDateTime, typeName } from './detailShared';
-import { reimbursementDetailText } from '../reimburse/reimburse';
+import { reimbursementDetailText } from '../reimburse/reimburseText';
 import { previewReceipt, receiptThumbnail } from '../entry/receiptEditor';
 import { openEntityInsight } from '../tagmerchant/entityInsightLaunch';
-import { openEntryLifeStory } from '../life/lifeExtras';
 
 export async function renderEntryView(body: HTMLElement): Promise<void> {
   const entryId = getViewEntryId();
@@ -105,7 +104,11 @@ export async function renderEntryView(body: HTMLElement): Promise<void> {
     const wishHost = document.createElement('div');
     body.querySelector('.entry-life-story')!.append(wishHost);
     releaseWish = bindEntryWish(entry,subpage,wishHost);
-    body.querySelector('[data-entry-life]')!.addEventListener('click', () => { void openEntryLifeStory(entry.id, subpage); });
+    body.querySelector('[data-entry-life]')!.addEventListener('click', () => {
+      void import('../life/lifeExtras')
+        .then((m) => m.openEntryLifeStory(entry.id, subpage))
+        .catch(() => showToast('故事暂时打不开'));
+    });
     body.querySelectorAll<HTMLButtonElement>('[data-view-merchant]').forEach(button => { button.onclick = () => openEntityInsight('merchant', Number(button.dataset.viewMerchant)); });
 
     const refundLabel = !canRefund(entry) ? '不可退款' : remaining > 0 ? '退款' : '已退完';

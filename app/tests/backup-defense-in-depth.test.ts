@@ -78,6 +78,22 @@ describe('纵深安全校验、加密升级与云凭据绑定', () => {
     const selfRefund = emptyDump();
     selfRefund.entries = [{ id: 10, type: 'expense', amount: 50, refundFlag: true, refundOfEntryId: 10, occurredAt: 1, deletedAt: 0 }];
     await expect(parseSkbak(await rawZip(selfRefund))).rejects.toThrow(/退款|账单/);
+
+    const withNullOptionals = emptyDump();
+    withNullOptionals.accounts = [{ id: 1, name: '钱包', balance: 100 }];
+    withNullOptionals.categories = [{ id: 2, kind: 'expense', name: '餐饮', icon: 'ic-bowl', iconOverride: null }];
+    withNullOptionals.entries = [{
+      id: 10, type: 'expense', amount: 50, accountId: 1, categoryId: 2,
+      fromAccountId: null, toAccountId: null, reimburseAccountId: null, refundOfEntryId: null,
+      occurredAt: 1, deletedAt: 0,
+    }];
+    const parsedNulls = await parseSkbak(await rawZip(withNullOptionals));
+    expect(parsedNulls.dump.entries).toHaveLength(1);
+
+    const badOptionalType = emptyDump();
+    badOptionalType.accounts = [{ id: 1, name: '钱包', balance: 100 }];
+    badOptionalType.entries = [{ id: 10, type: 'expense', amount: 50, accountId: 1, reimburseAccountId: '1', occurredAt: 1, deletedAt: 0 }];
+    await expect(parseSkbak(await rawZip(badOptionalType))).rejects.toThrow(/账单/);
   });
 
   it('purgeEntriesBatch 遇到异常有效子退款时拒绝静默删除，防止余额偏差', async () => {

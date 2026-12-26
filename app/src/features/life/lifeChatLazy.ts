@@ -21,6 +21,7 @@ function loadLifeChat(): Promise<LifeChatModule> {
 /** 进入「拾光」页时后台预热聊天模块，保证离线切换或即点即开不阻塞。 */
 export function preloadLifeChat(): Promise<void> {
   if (loaded) return Promise.resolve();
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) return Promise.resolve();
   return loadLifeChat().then(() => undefined);
 }
 

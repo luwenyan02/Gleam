@@ -16,6 +16,7 @@ import { registerLazyPage, registerLazySubpage } from './features/shell/router';
 import { showToast } from './features/shell/toast';
 import { initEntry } from './features/entry/entrySheet';
 import { initHome } from './features/home/home';
+import { initDetail } from './features/detail/detail';
 import { initShareListener } from './features/ai-inbox/shareListener';
 import { initNativeEntry } from './features/entry/nativeEntry';
 import { initNativeWidget } from './features/entry/nativeWidget';
@@ -40,22 +41,11 @@ async function bootstrap(): Promise<void> {
   mountShell(document.getElementById('app')!);
   initEntry();
   initHome();
+  initDetail();
   registerLazyPage('page-acct', () => import('./features/account/account').then((m) => m.registerAccountPage()));
   registerLazyPage('page-report', () => import('./features/report/report').then((m) => m.registerReportPage()));
   registerLazyPage('page-life', () => import('./features/life/life').then((m) => m.initLife()));
   registerLazyPage('page-mine', () => import('./features/mine/mine').then((m) => m.initMine()));
-
-  let detailLoader: Promise<void> | undefined;
-  const loadDetail = (): Promise<void> => {
-    detailLoader ??= import('./features/detail/detail').then((m) => m.initDetail()).catch((err) => {
-      detailLoader = undefined;
-      throw err;
-    });
-    return detailLoader;
-  };
-  registerLazySubpage('sp-entry-detail', '账单明细', loadDetail);
-  registerLazySubpage('sp-entry-view', '账单详情', loadDetail);
-  registerLazySubpage('sp-entry-refund', '添加支出退款', loadDetail);
 
   let tagMerchantLoader: Promise<void> | undefined;
   const loadTagMerchant = (): Promise<void> => {

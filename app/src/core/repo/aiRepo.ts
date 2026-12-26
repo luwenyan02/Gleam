@@ -982,13 +982,19 @@ export async function removeAiPendingItems(tempIds: string[]): Promise<void> {
  * @returns 重置条数
  */
 export async function resetStuckRecognizing(): Promise<number> {
-  let count = 0;
-  await mutateQueue((cur) => cur.map((it) => {
-    if (it.status !== 'recognizing') return it;
-    count++;
-    return { ...it, status: 'pending' as const };
-  }));
-  return count;
+  const run = queueLock.then(async () => {
+    const items = await getSetting('ai.pendingItems');
+    let count = 0;
+    const next = items.map((it) => {
+      if (it.status !== 'recognizing') return it;
+      count++;
+      return { ...it, status: 'pending' as const };
+    });
+    if (count > 0) await setSetting('ai.pendingItems', next);
+    return count;
+  });
+  queueLock = run.catch(() => undefined);
+  return run;
 }
 
 /* ── 截图附件与 AI 批次 ─────────────────── */

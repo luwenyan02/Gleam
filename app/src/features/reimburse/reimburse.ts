@@ -19,7 +19,9 @@ import { registerSubpage } from '../shell/router';
 import { openSheet, closeSheet } from '../shell/sheet';
 import { showToast } from '../shell/toast';
 import { confirmDialog } from '../shell/dialog';
+import { hasReimbursementReceipt as hasReceipt, reimbursementDetailText } from './reimburseText';
 import type { Account, Entry } from '../../core/types';
+export { reimbursementDetailText };
 
 /** 抽屉监听器控制：#sheet 为复用容器，重开前必须废止上一次绑定 */
 let sheetAbort: AbortController | undefined;
@@ -67,24 +69,6 @@ export function parseSettlementAmounts(
     if (fen < maxAmt) shortfalls.push(maxAmt - fen);
   }
   return { amountById, sum, shortfalls };
-}
-
-/** 完整到账资料才可展示为现金流；历史导入的单一状态标记不补造金额、账户或日期。 */
-function hasReceipt(entry: Entry): boolean {
-  return entry.reimbursedAmount != null
-    && entry.reimbursedAt != null
-    && entry.reimburseAccountId != null;
-}
-
-export function reimbursementDetailText(entry: Entry): string {
-  if (entry.reimburseStatus === 'pending') return '待报销';
-  if (entry.reimburseStatus !== 'done') return '非报销';
-  if (!hasReceipt(entry)) return '已报销（到账资料缺失）';
-  const received = entry.reimbursedAmount!;
-  const difference = entry.amount - received;
-  return difference > 0
-    ? `已报销 · 实收 ¥${formatFen(received)} · 差额 ¥${formatFen(difference)}（一次结清）`
-    : `已报销 ¥${formatFen(received)}`;
 }
 
 export interface ReimbursementRecordPresentation {
