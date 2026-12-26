@@ -96,7 +96,7 @@ it('红线原则 1：严禁记录账单明细、金额、余额与额度，但�
     expect(isSafeChatTurnForMemory(text), text).toBe(true);
   }
 
-  await addAccount({ name: '微信零钱', group: 'ewallet', balance: 567800 });
+  await addAccount({ name: '微信零钱', group: 'online', balance: 567800 });
   await addAccount({ name: '招商信用卡', group: 'credit', balance: -120000, creditLimit: 5000000 });
   await addAccount({ name: '工行尾号8821', group: 'debit', balance: 999900 });
   await addAccount({ name: '旧隐藏卡', group: 'debit', balance: 10000, hidden: true });
@@ -131,7 +131,7 @@ it('L0 即时提取覆盖口语偏好、回复风格与常用账户习惯，且�
   expect(classifyExperience('其实我平时买菜常用微信零钱。').memories).toEqual(['其实我平时买菜常用微信零钱。']);
   expect(classifyExperience('我在杭州工作，平时不吃香菜。').memories).toEqual(['我在杭州工作，平时不吃香菜。']);
 
-  const feedback = await captureLifeTurn({}, '日常买菜常用微信零钱。', Date.now());
+  const feedback = await captureLifeTurn({ aiExcluded: false }, '日常买菜常用微信零钱。', Date.now());
   expect(feedback).toBe('已记住偏好');
   const saved = await listPersonalMemories();
   expect(saved).toHaveLength(1);
@@ -302,7 +302,7 @@ it('居住地与默认天气规则可即时记住，跨会话询问「明天天�
   expect(classifyExperience(exact).memories).toEqual([exact]);
   expect(classifyExperience('我住在北京，如果我问天气，默认查北京。').memories).toEqual(['我住在北京，如果我问天气，默认查北京。']);
 
-  const feedback = await captureLifeTurn({}, exact, Date.now());
+  const feedback = await captureLifeTurn({ aiExcluded: false }, exact, Date.now());
   expect(feedback).toBe('已记住偏好');
   const saved = await listPersonalMemories();
   expect(saved).toHaveLength(1);
@@ -388,6 +388,7 @@ it('离开聊天页重建 agent-lite 会话后，同会话安全纯文字历史�
       },
     ],
     signal: new AbortController().signal,
+    check: async () => {},
     confirm: async () => 'yes',
     requestFn: async (_d, req) => {
       seen.push(structuredClone(req.messages));

@@ -71,8 +71,12 @@ let acctItems: PickListItem[] = [];
  */
 export function notifyShareReceived(): void {
   if (!inboxReady) {
-    pendingOpen = true;
-    return;
+    if (typeof document !== 'undefined' && document.querySelector('#app .viewport')) {
+      initAiInbox();
+    } else {
+      pendingOpen = true;
+      return;
+    }
   }
   try { openSubpage('sp-ai-inbox'); } catch { /* 子页未注册时忽略，识别照常进行 */ }
   void recognizePending();
@@ -577,6 +581,7 @@ function releasePreviewUrls(): void {
  * 启动时把遗留 'recognizing' 条目重置为 'pending'（中断恢复），并补打开缓冲的分享。
  */
 export function initAiInbox(): void {
+  if (inboxReady) return;
   registerSubpage('sp-ai-inbox', {
     title: 'AI 记账收件箱',
     render(el) {

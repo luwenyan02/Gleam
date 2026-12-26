@@ -44,8 +44,8 @@ describe('账单试算的逐组许可与脱敏边界', () => {
     await setSetting('life.aiEnabled', true);
     await setSetting('ai.baseUrl', destination.baseUrl);
     await setSetting('ai.model', destination.model);
-    await db.accounts.add({ id: 1, name: '日常卡', type: 'debit', balance: 500000, createdAt: 1, updatedAt: 1 });
-    await db.categories.add({ id: 1, name: '日用', type: 'expense', icon: 'home', createdAt: 1, updatedAt: 1 });
+    await db.accounts.add({ id: 1, name: '日常卡', group: 'debit', balance: 500000, hidden: false, countInNetWorth: true, sortOrder: 1, createdAt: 1, updatedAt: 1 });
+    await db.categories.add({ id: 1, name: '日用', kind: 'expense', icon: 'ic-home', sortOrder: 1, createdAt: 1, updatedAt: 1 });
     await db.entries.bulkAdd([
       entry(1, 1, '窗帘 订单号：隐藏原文'),
       entry(2, 1, '订单号：隐藏退款号', { refundFlag: true, refundOfEntryId: 1, amount: 130 }),

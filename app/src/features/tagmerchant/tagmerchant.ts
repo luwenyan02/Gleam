@@ -14,11 +14,11 @@ import { formatAccountingRange } from '../../core/period';
 import { on } from '../../core/store';
 import { listTags, ensureTag, renameTag, deleteTag } from '../../core/repo/tagRepo';
 import { listMerchants, ensureMerchant, renameMerchant, deleteMerchant } from '../../core/repo/merchantRepo';
-import { getEntityInsight, type EntityInsightKind, type EntityInsightScope } from '../../core/repo/entityInsightsRepo';
+import { getEntityInsight, type EntityInsightScope } from '../../core/repo/entityInsightsRepo';
 import { listExpenseTree, listCategories } from '../../core/repo/categoryRepo';
 import { listAccounts } from '../../core/repo/accountRepo';
 import { type LedgerItem } from '../../core/ledgerEvents';
-import { registerSubpage, openSubpage } from '../shell/router';
+import { registerSubpage } from '../shell/router';
 import { openSheet, closeSheet } from '../shell/sheet';
 import { showToast } from '../shell/toast';
 import { confirmDialog } from '../shell/dialog';
@@ -27,20 +27,13 @@ import { entryRowText } from '../detail/entryRowText';
 import { openEntryDetail } from '../detail/entrySwipe';
 import { openPickList } from '../../shared/pickList';
 
+import {
+  getEntityTarget, openMerchantInsight, openTagInsight,
+} from './entityInsightLaunch';
+export { openEntityInsight, openMerchantInsight, openTagInsight } from './entityInsightLaunch';
+
 const TAG_COLORS = ['#D84924', '#F79332', '#725BE8', '#18A999', '#3985D5', '#DF577E'] as const;
 const safeTagColor = (color?: string): string => color && /^#[0-9a-f]{6}$/i.test(color) ? color : 'var(--primary)';
-
-interface EntityTarget { kind: EntityInsightKind; id: number }
-let entityTarget: EntityTarget | undefined;
-
-/** 报表、搜索、账单详情和管理页共用的实体详情入口。 */
-export function openEntityInsight(kind: EntityInsightKind, id: number): void {
-  entityTarget = { kind, id };
-  openSubpage('sp-entity-insight');
-}
-
-export function openTagInsight(id: number): void { openEntityInsight('tag', id); }
-export function openMerchantInsight(id: number): void { openEntityInsight('merchant', id); }
 
 /** 抽屉监听器控制：#sheet 为复用容器，重开前必须废止上一次绑定 */
 let sheetAbort: AbortController | undefined;
@@ -142,7 +135,7 @@ export function initTagMerchant(): void {
 /* ── 标签 / 商家详情 ───────────────── */
 
 async function renderEntityInsight(body: HTMLElement): Promise<void> {
-  const target = entityTarget;
+  const target = getEntityTarget();
   if (!target) { body.innerHTML = '<p class="tiny">未指定标签或商家</p>'; return; }
   const selectedTarget = target;
   const subpage = body.closest<HTMLElement>('.subpage')!;

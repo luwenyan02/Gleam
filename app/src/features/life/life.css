@@ -26,9 +26,6 @@ img.photo{width:100%;border-radius:calc(var(--r) - 6px);display:block;aspect-rat
 .lf-check.on{border-color:transparent;background:var(--accent-soft);color:var(--primary)}
 
 /* 抽屉 */
-.lf-sheet-head{display:flex;align-items:center;gap:12px;margin-bottom:4px}
-.lf-sheet-head .sheet-title{flex:1}
-textarea.note{width:100%;min-height:96px;resize:none;line-height:1.7}
 .lf-type-row{display:flex;align-items:center;gap:12px;width:100%;text-align:left}
 
 /* 照片选择预览 */

@@ -11,7 +11,7 @@ const entry = (id: number, patch: Partial<Entry> = {}): Entry => ({ ...stamp, id
   type: 'expense', amount: 100, accountId: 1, categoryId: 2, occurredAt: id * 1000,
   deletedAt: 0, reimburseStatus: 'none', ...patch });
 const account = (id: number) => ({ ...stamp, id, name: `虚构账户${id}`, group: 'cash' as const,
-  balance: 12345, hidden: id === 2, sortOrder: id });
+  balance: 12345, hidden: id === 2, countInNetWorth: true, sortOrder: id });
 beforeEach(async () => { await db.delete(); await db.open(); });
 afterEach(() => vi.restoreAllMocks());
 

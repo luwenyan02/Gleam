@@ -28,10 +28,10 @@ beforeEach(async()=>{
   await setSetting('ai.model',destination.model);
   await setActiveAiKey('synthetic-session-only');
   setNativeTools(destination,true);
-  await db.habits.add({id:1,name:'看展',icon:'check',color:'#456789',createdAt:1,updatedAt:1});
-  await db.habitChecks.add({id:1,habitId:1,day:'2026-08-06',checkAt:1});
-  await setSetting('life.assistantPlans',[{id:'00000000-0000-4000-8000-000000000111',sessionKey:'life:plans',title:'洗车',date:'2026-09-18',note:'带好抹布',updatedAt:1}]);
-  await db.accounts.add({id:1,name:'常用卡',type:'debit',balance:9000,createdAt:1,updatedAt:1});
+  await db.habits.add({id:1,name:'看展',sortOrder:1,createdAt:1,updatedAt:1});
+  await db.habitChecks.add({id:1,habitId:1,day:'2026-08-06',checkAt:1,createdAt:1,updatedAt:1});
+  await db.settings.put({key:'life.assistantPlans',updatedAt:1,value:[{id:'00000000-0000-4000-8000-000000000111',sessionKey:'life:plans',title:'洗车',date:'2026-09-18',note:'带好抹布',updatedAt:1}]});
+  await db.accounts.add({id:1,name:'常用卡',group:'debit',balance:9000,hidden:false,countInNetWorth:true,sortOrder:1,createdAt:1,updatedAt:1});
   await db.merchants.add({id:1,name:'南山',useCount:2,createdAt:1,updatedAt:1});
   await db.entries.bulkAdd([1,2,3].map(id=>({id,type:'expense' as const,amount:1321*id,accountId:1,merchantId:1,note:'茶水',
     occurredAt:+new Date(2026,7,id,12),deletedAt:0,reimburseStatus:'none' as const,createdAt:1,updatedAt:1})));
@@ -130,8 +130,8 @@ it('自动线索可以仅发商家、账户名及备注，单笔数字和敏感�
 it('记忆和心愿可自动发给当前模型，关闭记忆后不再使用',async()=>{
   const {savePersonalMemory}=await import('../src/core/repo/personalMemoryRepo');
   await savePersonalMemory('我喜欢深蓝色的陶器。');
-  await setSetting('life.wishes',[{id:crypto.randomUUID(),title:'屋顶看星星',category:'想去',who:'',note:'带好地图',
-    createdAt:+new Date(2026,7,1),updatedAt:+new Date(2026,7,1),planned:true,archived:false,bills:[],visits:[]}]);
+  await db.settings.put({key:'life.wishes',updatedAt:+new Date(2026,7,1),value:[{id:crypto.randomUUID(),title:'屋顶看星星',category:'想去',who:'',note:'带好地图',
+    createdAt:+new Date(2026,7,1),updatedAt:+new Date(2026,7,1),planned:true,archived:false,bills:[],visits:[]}]});
   const end=Math.max(2026,new Date().getFullYear())+'-12-31';
   const query={name:'query_life',args:{sources:['memory','wish'],from:'all',to:end,terms:[],mode:'browse'}};
   const read=async()=>{

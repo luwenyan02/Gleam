@@ -23,10 +23,9 @@ import { accountEffects } from '../../core/entryEffects';
 import { registerPage, registerSubpage, openSubpage, currentPage, SUBPAGE_CLOSE_EVENT } from '../shell/router';
 import { openSheet, closeSheet } from '../shell/sheet';
 import { openEntrySheet } from '../entry/entrySheet';
-import { openEntryDetail } from '../detail/detail';
-import { openAccountSearch } from '../search/search';
+import { openAccountSearch } from '../search/searchLaunch';
 import {
-  bindEntrySwipeActions, entrySwipeActionsHtml, runEntryQuickAction, type EntryQuickAction,
+  bindEntrySwipeActions, entrySwipeActionsHtml, openEntryDetail, runEntryQuickAction, type EntryQuickAction,
 } from '../detail/entrySwipe';
 import { showToast } from '../shell/toast';
 import { confirmDialog } from '../shell/dialog';

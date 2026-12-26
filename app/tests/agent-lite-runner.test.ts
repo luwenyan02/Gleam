@@ -49,7 +49,7 @@ describe('agent-lite runLiteTask runner', () => {
     setNativeTools(destination, true);
     setNativeTools(otherDest, true);
 
-    await db.categories.add({ id: 1, name: '日用', type: 'expense', icon: 'home', createdAt: 1, updatedAt: 1 });
+    await db.categories.add({ id: 1, name: '日用', kind: 'expense', icon: 'home', sortOrder: 1, createdAt: 1, updatedAt: 1 });
     await db.entries.bulkAdd([
       makeEntry(1251, 2, 11025, '收纳箱'),
       makeEntry(1252, 4, 6280, '台灯'),
@@ -363,25 +363,29 @@ describe('agent-lite runLiteTask runner', () => {
       makeEntry(2102, 13, 5200, '午餐', { occurredAt: +new Date(2026, 11, 13, 12), createdAt: 2102 }),
       makeEntry(2103, 18, 7700, '利息', { type: 'income', occurredAt: +new Date(2026, 9, 18, 12), createdAt: 2103 }),
     ]);
-    await setSetting('life.wishes', [
-      {
-        id: '00000000-0000-4000-8000-000000000102',
-        title: '雪中悍刀行',
-        category: '追剧',
-        who: '',
-        note: '',
-        createdAt: stamp,
-        updatedAt: stamp,
-        planned: true,
-        archived: false,
-        bills: [
-          { id: 2101, createdAt: 2101 },
-          { id: 2102, createdAt: 2102 },
-          { id: 2103, createdAt: 2103 },
-        ],
-        visits: [],
-      },
-    ]);
+    await db.settings.put({
+      key: 'life.wishes',
+      updatedAt: stamp,
+      value: [
+        {
+          id: '00000000-0000-4000-8000-000000000102',
+          title: '雪中悍刀行',
+          category: '追剧',
+          who: '',
+          note: '',
+          createdAt: stamp,
+          updatedAt: stamp,
+          planned: true,
+          archived: false,
+          bills: [
+            { id: 2101, createdAt: 2101 },
+            { id: 2102, createdAt: 2102 },
+            { id: 2103, createdAt: 2103 },
+          ],
+          visits: [],
+        },
+      ],
+    });
 
     const readPrompts: string[] = [];
     const confirm = vi.fn(async (info: { kind?: string; title?: string; onChoose?: (id: string) => void }) => {
@@ -455,9 +459,13 @@ describe('agent-lite runLiteTask runner', () => {
   it('query_plans 走同会话读授、每次读取经结果核对，并在安排变更后触发失效与撤回授权', async () => {
     const t = +new Date(2026, 11, 18, 10);
     const id = '00000000-0000-4000-8000-000000000201';
-    await setSetting('life.assistantPlans', [
-      { id, sessionKey: 'life:plans', title: '年末整理书架', date: '2026-12-28', note: '清理旧杂志', updatedAt: t },
-    ]);
+    await db.settings.put({
+      key: 'life.assistantPlans',
+      updatedAt: t,
+      value: [
+        { id, sessionKey: 'life:plans', title: '年末整理书架', date: '2026-12-28', note: '清理旧杂志', updatedAt: t },
+      ],
+    });
 
     const kinds: string[] = [];
     const confirm = vi.fn(async (info: { kind?: string }) => {
@@ -528,21 +536,25 @@ describe('agent-lite runLiteTask runner', () => {
     await setSetting('ai.baseUrl', dashDest.baseUrl);
     await setSetting('ai.model', dashDest.model);
     setNativeTools(dashDest, true);
-    await setSetting('life.wishes', [
-      {
-        id: '00000000-0000-4000-8000-000000000301',
-        title: '学习紫砂壶修复',
-        category: '追剧',
-        who: '',
-        note: '',
-        createdAt: at(10),
-        updatedAt: at(10),
-        planned: true,
-        archived: false,
-        bills: [],
-        visits: [],
-      },
-    ]);
+    await db.settings.put({
+      key: 'life.wishes',
+      updatedAt: at(10),
+      value: [
+        {
+          id: '00000000-0000-4000-8000-000000000301',
+          title: '学习紫砂壶修复',
+          category: '追剧',
+          who: '',
+          note: '',
+          createdAt: at(10),
+          updatedAt: at(10),
+          planned: true,
+          archived: false,
+          bills: [],
+          visits: [],
+        },
+      ],
+    });
 
     const seenRequests: Array<{ kind?: string; title: string; target: string; content: string; description: string; accept: string; decline: string }> = [];
     const confirm = vi.fn(async (info: { kind?: string; title: string; target: string; content: string; description: string; accept: string; decline: string }) => {

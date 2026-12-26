@@ -172,12 +172,6 @@ function isBlockedPrompt(prompt: string): boolean {
   return Boolean(statement(prompt)) || /(?:[你他她]们?|朋友|同事|别人)(?:最|很|更|不|也|特别)?(?:喜欢|偏爱|讨厌|爱)/u.test(compact(prompt));
 }
 
-export function selectMemory(items: PersonalMemory[], prompt: string): PersonalMemory | undefined {
-  if (isBlockedPrompt(prompt)) return;
-  const hit = scored(currentMemories(items), prompt)[0];
-  return hit?.score ? hit.item : undefined;
-}
-
 /**
  * 选取本轮最相关的 1~limit 条记忆：
  * - 优先纳入主命中记忆；

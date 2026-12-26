@@ -123,7 +123,7 @@ def run(browser, width):
         assert ids[1] not in str(data)
         assert 'life.personalMemories' not in str(data) and memory['text'] not in str(data)
     encrypted = export_file(page, width, True)
-    assert encrypted.read_bytes().startswith(b'SKBAK1E:')
+    assert encrypted.read_bytes().startswith(b'SKBAK2E:')
     current = dict(services=[],skills=[dict(skill, name='稍后录入')])
     write_assets(page, current)
     # 明文包将清空记忆、保留技能。取消确认不得写入或创建快照。

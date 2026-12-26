@@ -6,7 +6,7 @@ import { buildSkbak, parseSkbak } from '../src/features/backup/skbak';
 import { createS3Provider } from '../src/features/backup/providers/s3';
 
 function emptyDump(): TableDump {
-  return Object.fromEntries(TABLE_NAMES.map((name) => [name, []])) as TableDump;
+  return Object.fromEntries(TABLE_NAMES.map((name) => [name, []])) as unknown as TableDump;
 }
 
 async function sha256Hex(input: string | Uint8Array): Promise<string> {

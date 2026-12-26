@@ -121,6 +121,7 @@ def verify():
     for command in [
         ['python3', '../scripts/test-cloud-env.py'],
         ['npm', 'run', 'check:secrets'],
+        ['npm', 'run', 'test:typecheck'],
         ['npm', 'run', 'test:unit'],
         ['npm', 'run', 'test:ai-eval'],
         ['npm', 'run', 'test:agent-lite'],

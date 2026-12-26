@@ -127,6 +127,7 @@ describe('v2.1 2万级流水索引化、批量回收站清理与竞态防护', (
       periodEnd: Date.parse('2026-03-04T23:59:59+08:00'),
       dueAt: Date.parse('2026-03-25T23:59:59+08:00'),
       amountDue: 50_000,
+      reminderEnabled: false,
     });
     const catId = await addCategory({ name: '餐饮', kind: 'expense', icon: 'food' });
 
@@ -166,7 +167,7 @@ describe('v2.1 2万级流水索引化、批量回收站清理与竞态防护', (
   it('listTransfersToAccount 与 listEntriesForDuplicateCheck 均按索引精确返回目标记录', async () => {
     const bankId = await addAccount({ name: '储蓄卡', group: 'debit', balance: 200_000 });
     const cardId = await addAccount({ name: '信用卡', group: 'credit', balance: -20_000 });
-    const otherId = await addAccount({ name: '零钱', group: 'ewallet', balance: 10_000 });
+    const otherId = await addAccount({ name: '零钱', group: 'online', balance: 10_000 });
 
     const t1 = await addEntry({
       type: 'transfer',

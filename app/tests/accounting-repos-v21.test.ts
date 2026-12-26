@@ -21,7 +21,7 @@ beforeEach(async () => {
   await db.delete();
   await db.open();
   cashId = await addAccount({ name: '现金', group: 'cash', balance: 100_000 });
-  bankId = await addAccount({ name: '储蓄卡', group: 'bank', balance: 50_000 });
+  bankId = await addAccount({ name: '储蓄卡', group: 'debit', balance: 50_000 });
   cardId = await addAccount({ name: '信用卡', group: 'credit', balance: -20_000 });
   catFood = await addCategory({ name: '餐饮', kind: 'expense', icon: 'food' });
   catLunch = await addCategory({ name: '午餐', kind: 'expense', icon: 'food', parentId: catFood });

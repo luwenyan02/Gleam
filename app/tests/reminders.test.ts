@@ -25,7 +25,7 @@ beforeEach(async () => {
 describe('网页版应用内提醒', () => {
   it('Android 升级后取消遗留备份通知，即使旧开关仍开启也不再排期', async () => {
     vi.mocked(Capacitor.isNativePlatform).mockReturnValue(true);
-    vi.mocked(LocalNotifications.getPending).mockResolvedValue({ notifications: [{ id: 3001 }, { id: 9999 }] });
+    vi.mocked(LocalNotifications.getPending).mockResolvedValue({ notifications: [{ id: 3001, title: '', body: '' }, { id: 9999, title: '', body: '' }] });
     vi.mocked(LocalNotifications.cancel).mockResolvedValue(undefined);
     await setSetting('notification.recurring', false);
     await setSetting('notification.creditCard', false);

@@ -28,7 +28,7 @@ beforeEach(async()=>{
   await db.categories.bulkPut(['PRIVATE_A','PRIVATE_B'].map((name,i)=>({
     ...stamp,id:i+1,name,kind:'expense' as const,icon:'',sortOrder:i,
   })));
-  await db.accounts.put({...stamp,id:1,name:'PRIVATE_ACCOUNT',balance:10000000,group:'cash',sortOrder:1,hidden:false});
+  await db.accounts.put({...stamp,id:1,name:'PRIVATE_ACCOUNT',balance:10000000,group:'cash',sortOrder:1,hidden:false,countInNetWorth:true});
   await setSetting('reimburse.countAsIncome',false);
 });
 

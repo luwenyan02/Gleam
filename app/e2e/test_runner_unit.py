@@ -117,6 +117,11 @@ class RunnerResultTests(unittest.TestCase):
         server.terminate.assert_called_once_with()
         server.kill.assert_called_once_with()
 
+    def test_all_e2e_test_files_are_registered(self):
+        e2e_dir = os.path.dirname(os.path.abspath(run_all.__file__))
+        on_disk = sorted(name for name in os.listdir(e2e_dir) if name.startswith('test_') and name.endswith('.py'))
+        self.assertEqual(sorted(run_all.TESTS), on_disk)
+
 
 if __name__ == '__main__':
     unittest.main()

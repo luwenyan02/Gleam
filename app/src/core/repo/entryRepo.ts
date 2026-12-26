@@ -269,6 +269,7 @@ export async function purgeEntriesBatch(ids: readonly number[]): Promise<number>
     if (nonRefundParents.length) {
       const refunds = await db.entries.where('refundOfEntryId').anyOf(nonRefundParents).toArray();
       for (const refund of refunds) {
+        if (refund.deletedAt === 0) throw new Error('原支出仍存在有效退款，请先处理退款后再彻底删除');
         if (refund.id != null) toDelete.add(refund.id);
       }
     }
@@ -311,6 +312,22 @@ export async function refundableAmount(originalEntryId: number): Promise<number>
   const refunded = (await listRefunds(originalEntryId)).reduce((sum, entry) => sum + entry.amount, 0);
   const reimbursed = original.reimburseStatus === 'done' ? (original.reimbursedAmount ?? 0) : 0;
   return Math.max(0, original.amount - refunded - reimbursed);
+}
+
+/** 批量汇总指定原支出当前有效的退款总额（分），供报销中心与结清抽屉复用 */
+export async function refundedAmountsByEntries(originalEntryIds: number[]): Promise<Map<number, number>> {
+  const uniqueIds = [...new Set(originalEntryIds.filter((id) => Number.isSafeInteger(id)))];
+  const sums = new Map<number, number>();
+  if (!uniqueIds.length) return sums;
+  const refunds = await db.entries
+    .where('refundOfEntryId').anyOf(uniqueIds)
+    .and((row) => row.deletedAt === 0 && row.refundFlag === true)
+    .toArray();
+  for (const row of refunds) {
+    if (row.refundOfEntryId == null) continue;
+    sums.set(row.refundOfEntryId, (sums.get(row.refundOfEntryId) ?? 0) + row.amount);
+  }
+  return sums;
 }
 
 export interface CreateRefundInput {

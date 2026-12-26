@@ -47,6 +47,7 @@ TESTS = (
     'test_entity_details.py', 'test_accounting_period.py', 'test_search_month_ranges.py', 'test_search_pagination.py', 'test_search_windowing.py', 'test_search_summary_layout.py', 'test_search_filter_groups.py',
     'test_life_layout.py', 'test_entry_life_memory.py', 'test_life_ai.py', 'test_life_companion.py', 'test_memory_auto_management.py', 'test_chat_diary.py', 'test_life_review.py', 'test_keepsakes.py', 'test_keepsake_chat.py', 'test_life_browse.py', 'test_extensions.py', 'test_extension_backup.py', 'test_ledger_recheck.py', 'test_assistant_action.py', 'test_life_insights.py', 'test_personal_task.py', 'test_mcp_answers.py', 'test_mcp_status.py', 'test_wishes.py', 'test_entry_wishes.py', 'test_chat_experience.py', 'test_chat_stream_performance.py', 'test_chat_selection_copy.py', 'test_native_ai_stream.py', 'test_native_live_voice.py', 'test_long_live_voice.py', 'test_bluetooth_voice_feedback.py', 'test_voice_markdown.py', 'test_voice_search.py', 'test_chat_send_status.py', 'test_chat_resume.py', 'test_chat_storage.py', 'test_chat_web_search.py', 'test_qwen4_search.py', 'test_chat_ai_settings.py',
     'test_browser_usability.py', 'test_task_delivery.py', 'test_discovery_flow.py', 'test_agent_lite.py', 'test_agent_lite_consent_audit.py',
+    'test_assistant_plans.py', 'test_swipe_dismiss.py',
     'test_large_ledger.py', 'test_chat_save_retry.py', 'test_chat_long_summary.py',
 )
 

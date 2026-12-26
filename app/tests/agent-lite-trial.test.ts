@@ -46,8 +46,8 @@ describe('agent-lite query_ledger & ledger_trial', () => {
     await setSetting('life.aiEnabled', true);
     await setSetting('ai.baseUrl', destination.baseUrl);
     await setSetting('ai.model', destination.model);
-    await db.accounts.add({ id: 1, name: '日常卡', type: 'debit', balance: 500000, createdAt: 1, updatedAt: 1 });
-    await db.categories.add({ id: 1, name: '居家日用', type: 'expense', icon: 'home', createdAt: 1, updatedAt: 1 });
+    await db.accounts.add({ id: 1, name: '日常卡', group: 'debit', balance: 500000, countInNetWorth: true, hidden: false, sortOrder: 1, createdAt: 1, updatedAt: 1 });
+    await db.categories.add({ id: 1, name: '居家日用', kind: 'expense', icon: 'home', sortOrder: 1, createdAt: 1, updatedAt: 1 });
     await db.merchants.add({ id: 1, name: '优品超市', useCount: 1, createdAt: 1, updatedAt: 1 });
     await db.entries.bulkAdd([
       entry(1251, 2, 11025, '客厅收纳箱'),
@@ -193,8 +193,8 @@ describe('agent-lite query_ledger & ledger_trial', () => {
 
   it('groupBy category/month 及 >50 笔省略 rows 时均准确补充各分组毛额与已冲抵报销', async () => {
     await db.categories.bulkAdd([
-      { id: 2, name: '差旅', type: 'expense', icon: 'trip', createdAt: 1, updatedAt: 1 },
-      { id: 3, name: '餐饮', type: 'expense', icon: 'food', createdAt: 1, updatedAt: 1 },
+      { id: 2, name: '差旅', kind: 'expense', icon: 'trip', sortOrder: 2, createdAt: 1, updatedAt: 1 },
+      { id: 3, name: '餐饮', kind: 'expense', icon: 'food', sortOrder: 3, createdAt: 1, updatedAt: 1 },
     ]);
     await db.entries.bulkAdd([
       entry(1301, 10, 48000, '高铁差旅', {

@@ -25,7 +25,7 @@ beforeEach(async()=>{
   await db.delete();await db.open();
   await setSetting('ai.baseUrl',target.baseUrl);await setSetting('ai.model',target.model);
   await secretStore.set('ai.apiKey','synthetic-test');
-  await db.accounts.add({...stamp,id:1,name:'PRIVATE_CARD',balance:2000,group:'cash',sortOrder:1,hidden:false});
+  await db.accounts.add({...stamp,id:1,name:'PRIVATE_CARD',balance:2000,group:'cash',sortOrder:1,hidden:false,countInNetWorth:true});
   await db.categories.add({...stamp,id:1,name:'羽毛球',kind:'expense',icon:'',sortOrder:1});
   await db.merchants.add({...stamp,id:1,name:'星河球馆 PRIVATE_MERCHANT',useCount:1});
   const entry=(id:number,date:string)=>({...stamp,id,occurredAt:time(date),accountId:1,type:'expense' as const,

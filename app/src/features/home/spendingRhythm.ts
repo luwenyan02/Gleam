@@ -1,6 +1,6 @@
 import { formatFen, formatFenCny } from '../../core/money';
 import { getSpendingRhythm } from '../../core/repo/spendingRhythmRepo';
-import { openLedgerSearch } from '../search/search';
+import { openLedgerSearch } from '../search/searchLaunch';
 
 export function spendingRhythmHtml(): string {
   return `<details class="card spending-rhythm" id="hm-rhythm" hidden>

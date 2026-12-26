@@ -4,10 +4,9 @@ import {taskEvidence} from './lifeChatSession';
 import {authorizeLiteSend,getLiteSendWindow,getLiteSendSources,revokeLiteSend,getGrantedLiteSources,resetLiteSession,revokeLiteSessionConsent} from '../../core/agentLite/runLiteTask';
 import {nativeToolEndpoint,restoreToolMode} from '../../core/aiChatOptions';
 import {formatModelDestination} from '../../core/aiModels';
-import {receipt,referredLife,recheckHistory} from './taskHistory';
+import {referredLife,recheckHistory} from './taskHistory';
 import {browseCatalog,reviewTask,chooseOrigin,showDirections} from './taskPanel';
 import { openAssistantAction } from './assistantAction';
-import { openExtensions,openSkillDraft } from './extensionSettings';
 import { taskMenu,type TaskMode } from './taskPanel';
 import { recheckLedgerTurn } from './ledgerQueryView';
 import type { Keepsake } from '../../core/keepsake';
@@ -25,14 +24,14 @@ import { prepareLifeSummary } from '../../core/lifeSummaryContext';
 import { VoiceDraftCheckpoint } from '../../core/voiceTranscript';
 import type { LifeChatMessage, LifeDraft, LifeNote } from '../../core/types';
 import { getAttachment, getLifeNote } from '../../core/repo/lifeRepo';
-import { claimLegacyLifeChatDraft, getLifeDraft, listLifeChatSessions, migrateLifeDraft, saveLifeDraft, newLifeChatDraft, reconcileLifeChatDraft, recoverLifeChatDraft, type LifeChatSourceState, type LifeChatSession } from '../../core/repo/lifeDraftRepo';
+import { claimLegacyLifeChatDraft, getLifeDraft, listLifeChatSessions, migrateLifeDraft, saveLifeDraft, newLifeChatDraft, reconcileLifeChatDraft, recoverLifeChatDraft, type LifeChatSourceState } from '../../core/repo/lifeDraftRepo';
 import { formatLifeVoiceReply, generateLifeSummary, getLifeAiDestination } from '../../core/repo/lifeAiRepo';
 import { on } from '../../core/store';
 import { getSetting } from '../../core/repo/settingsRepo';
 import { prepareReceipt } from '../entry/receiptEditor';
 import { confirmLifeAi, getLifeChatDestination } from './lifeAiConsent';
 import { registerSubpage, openSubpage, closeSubpage, SUBPAGE_CLOSE_EVENT } from '../shell/router';
-import { closeSheet, openSheet } from '../shell/sheet';
+import { closeSheet } from '../shell/sheet';
 import { showToast } from '../shell/toast';
 import { openLifeSummarySheet } from './lifeSummarySheet';
 import './lifeAi.css';
@@ -52,16 +51,18 @@ import { ledgerRequest as planRequest } from '../../core/ledgerPlan';
 import { lifeRequest } from '../../core/lifeSearchPlan';
 import { browseText, localLifeRead } from '../../core/repo/lifeBrowse';
 import { prepareLife, approveLife, type LifeGrant } from '../../core/repo/lifePlanner';
-import { bindLifeResults, chooseLifeFocus, confirmLifeSearch, lifeResultsHtml } from './lifeEvidenceView';
+import { bindLifeResults, chooseLifeFocus, confirmLifeSearch } from './lifeEvidenceView';
 import { prepareQuery, queryModelConfigured, type QueryGrant } from '../../core/repo/ledgerPlanner';
-import { bindQueryResults, confirmQuery, queryResultsHtml } from './ledgerQueryView';
-import { bindLookupResults, lookupResultsHtml } from './ledgerLookupResults';
+import { bindQueryResults, confirmQuery } from './ledgerQueryView';
+import { bindLookupResults } from './ledgerLookupResults';
 import { getActiveChatReply, lifeEvidence, queryEvidence, reportEvidence, persistChatDraft, stageChatDraft, startChatReply, unsavedChatDrafts, type ChatReply } from './lifeChatSession';
-import { bindLifeLedgerResults, lifeLedgerResultHtml } from './lifeLedgerResult';
+import { bindLifeLedgerResults } from './lifeLedgerResult';
 import { parseChatChartResponse, validateChatChart, type ChatChart } from '../../core/chatChart';
-import { chatChartHtml, bindChatCharts, chatChartPng } from './chatChart';
+import { bindChatCharts, chatChartPng } from './chatChart';
 import { openChatImagePreview } from './chatImagePreview';
 import { saveImageFile, shareImageFile } from '../../shared/imageExport';
+import { openChatHistorySheet } from './lifeChatHistory';
+import { attachMessageActionSlots, renderChatMessagesHtml, streamingReplyText } from './lifeChatRender';
 import './chatChart.css';
 
 const needsAiConfig = (error: unknown): boolean => error instanceof AiConfigError
@@ -105,14 +106,6 @@ function replyText(message: LifeChatMessage): string {
   const review = lifeEvidence.get(message);
   const text = (!taskEvidence.has(message) && review ? browseText(review) : undefined) ?? message.voiceDisplay ?? message.content;
   return messageChart(message) ? parseChatChartResponse(text).text.trim() : text;
-}
-
-/** 绘图数据留给本机组件；流式正文照常显示，失败时仍能查看原始片段。 */
-function streamingReplyText(text: string): string {
-  const parsed = parseChatChartResponse(text);
-  if (parsed.chart) return parsed.text;
-  const start = text.search(/^[ \t]*```gleam-chart[ \t]*\r?\n/m);
-  return start < 0 ? text : text.slice(0, start);
 }
 
 const validPhotoData = (url: string) => /^data:image\/(?:png|jpeg|webp);base64,[A-Za-z0-9+/]*={0,2}$/.test(url);
@@ -168,6 +161,11 @@ export async function openLifeChat(options: { noteId?: number } = {}): Promise<v
     pendingLaunch = { draft, existing, sourceState, sessionVersion: nextSessionVersion(key) };
     openSubpage('sp-life-chat');
   } catch (error) { showToast(error instanceof Error ? error.message : '对话暂时打不开'); }
+}
+
+const LITE_RESET_SETTING_KEYS = new Set(['ai.providerId', 'ai.baseUrl', 'ai.model', 'ai.apiKey', 'life.aiEnabled']);
+export function shouldResetLiteOnSettingChange(key?: string): boolean {
+  return !!key && LITE_RESET_SETTING_KEYS.has(key);
 }
 
 function renderChat(host: HTMLElement, launch: Launch): void {
@@ -255,7 +253,7 @@ function renderChat(host: HTMLElement, launch: Launch): void {
   subpage?.addEventListener(SUBPAGE_CLOSE_EVENT, dispose, { once: true });
   const off = on('settings-changed', (change) => {
     const key=(change as {key?:string})?.key;
-    if (key && ['ai.providerId','ai.baseUrl','ai.model','life.aiEnabled'].includes(key)) {
+    if (shouldResetLiteOnSettingChange(key)) {
       resetLiteSession(sessionKey);
       paintLiteConsent();
     }
@@ -393,8 +391,15 @@ function renderChat(host: HTMLElement, launch: Launch): void {
     taskBadge.querySelector('span')!.textContent=value?'本次 · '+value.name:'';
     input.focus();
   }
+  function clearAutoSendIfActive(){
+    if(currentDestination&&getLiteSendSources(sessionKey,currentDestination).length){
+      revokeLiteSessionConsent(sessionKey,draft.messages.length);
+      paintLiteConsent();
+      showToast('已关闭本会话自动发送');
+    }
+  }
   if(launch.task)selectMode({name:'综合任务'});
-  taskBadge.onclick=()=>selectMode();
+  taskBadge.onclick=()=>{ clearAutoSendIfActive(); selectMode(); };
   const recentRecipe=()=>{
     const pair=draft.messages.filter(m=>!m.unanswered).slice(-2);
     return pair.map(m=>m.content).join('\n\n').slice(0,16000);
@@ -414,9 +419,9 @@ function renderChat(host: HTMLElement, launch: Launch): void {
         revoke(source){revokeLiteSend(sessionKey,source,draft.messages.length);paintLiteConsent();showToast('已撤回该项自动发送');}});
       if(!choice||disposed||sending)return;
       if(choice==='catalog'){await browseCatalog(panelController.signal);return;}
-      if(choice==='settings')return await openExtensions();
+      if(choice==='settings'){const { openExtensions } = await import('./extensionSettings'); return await openExtensions();}
       if(choice==='action')return await openAction(input.value.trim());
-      if(choice==='draft')return await openSkillDraft({instructions:input.value.trim()||recentRecipe()});
+      if(choice==='draft'){const { openSkillDraft } = await import('./extensionSettings'); return await openSkillDraft({instructions:input.value.trim()||recentRecipe()});}
       if(choice!=='normal'&&choice.sources){
         const {sources,name,sendRange}=choice;
         if(sendRange&&dest&&target){
@@ -430,7 +435,10 @@ function renderChat(host: HTMLElement, launch: Launch): void {
           showToast('已关闭本会话自动发送');
         }
         selectMode({sources,name});
-      }else selectMode(choice==='normal'?undefined:choice);
+      }else{
+        clearAutoSendIfActive();
+        selectMode(choice==='normal'?undefined:choice);
+      }
     }catch(error){showToast(error instanceof Error?error.message:'任务暂不可用');}
   };
   const related = host.querySelector<HTMLInputElement>('[data-chat-linked]');
@@ -538,24 +546,23 @@ function renderChat(host: HTMLElement, launch: Launch): void {
     cancelReplyPaint();
     const scrollTop = messagesEl.scrollTop;
     const nearBottom = messagesEl.scrollHeight - messagesEl.scrollTop - messagesEl.clientHeight < 100;
-    const welcome = !draft.messages.length && keepsake ? keepsakeWelcome(keepsake) : !draft.messages.length ? `<section class="chat-welcome"><div class="chat-welcome-heading"><div class="chat-emblem" aria-hidden="true">${chatIcon('spark')}</div><div><div class="chat-eyebrow">一处随时能坐坐的地方</div><h3>你好，我是拾光</h3></div></div><p>今天有什么小事、想法，或查查账单和记录？</p><div class="chat-starters"><button data-chat-prompt="今天有件小事，想和你聊聊。"><i>${chatIcon('chat')}</i>聊聊今天</button><button data-chat-prompt="我有一个想法，想请你帮我一起想想。"><i>${chatIcon('idea')}</i>帮我想想</button><button data-chat-prompt="我有个问题，想请你解释一下："><i>${chatIcon('question')}</i>解答问题</button><button data-agent-report data-chat-prompt="帮我分析一下我这个月的消费情况。"><i>${chatIcon('ledger')}</i>分析消费</button></div><p class="chat-auto-note">偏好与随记默认自动保存，可在「记忆」中调整。</p></section>` : '';
-    const messages = draft.messages.map((message, index) => {
-      const sources = [...(message.photos ?? []).map(photo => ({ src: photo.dataUrl || messagePhotoUrls.get(photo.attachmentId!), ref: photo.attachmentId })), ...(message.photoRefs ?? []).map(ref => ({ src: messagePhotoUrls.get(ref), ref }))];
-      const chart = messageChart(message);
-      const review = lifeEvidence.get(message);
-      const result = review?.result;
-      const replyTime = formatChatReplyTime(message.repliedAt);
-      const cancelled = cancelledTurns.get(message);
-      const retryIndex = cancelled ? draft.messages.indexOf(cancelled.question) : failedMessageIndex;
-      const retryRegenerate = cancelled?.regenerate ?? failedRegenerate;
-      const failure = (cancelled || failedMessageIndex === index) && retryIndex != null && retryIndex >= 0
-        ? `<div class="life-chat-failed" data-chat-message-index="${index}" ${cancelled ? 'data-chat-cancelled' : ''}><span>${esc(cancelled?.text ?? '未完成')}</span><button class="chip" data-life-chat-retry="${retryIndex}" data-retry-regenerate="${retryRegenerate}">重试</button></div>` : '';
-      const actions = message.role === 'assistant' ? `<div class="chat-message-actions"><button data-chat-copy="${index}" aria-label="复制第 ${index + 1} 条消息" title="复制">${chatIcon('copy')}</button>${index === draft.messages.length - 1 && !taskEvidence.get(message)?.retrySummary ? `<button data-chat-regenerate aria-label="重新回答" title="重新回答">${chatIcon('retry')}</button>` : ''}${replyTime ? `<time class="chat-reply-time" datetime="${new Date(message.repliedAt!).toISOString()}" title="${esc(new Date(message.repliedAt!).toLocaleString())}" aria-label="回复时间 ${replyTime}">${replyTime}</time>` : ''}</div>` : '';
-      return `<article class="life-chat-bubble ${message.role}">${message.role === 'assistant' ? `<div class="chat-speaker"><i aria-hidden="true">${chatIcon('spark')}</i>拾光 AI${memoryLabel(message)}</div>` : ''}<div class="chat-message-content"><div class="chat-message-text">${message.role === 'user' ? esc(message.content) : renderChatText(replyText(message))}</div>${chart ? `<div data-chat-chart>${chatChartHtml(chart)}${message.ledgerAnalysis ? '<p class="sub chat-chart-source">本机账本快照 · 本次确认范围</p>' : ''}<div class="chat-chart-actions"><button class="chip" data-chat-chart-save="${index}">保存 PNG</button><button class="chip" data-chat-chart-share="${index}">分享图表</button></div></div>` : ''}${sources.length ? `<div class="life-chat-message-photos">${sources.map(({ src, ref }, photoIndex) => `<button class="chat-image-link" data-chat-image="${index}:${photoIndex}" aria-label="查看第 ${photoIndex + 1} 张图片">${src ? `<img src="${esc(src)}" alt="本轮照片 ${photoIndex + 1}">` : `<span>图片加载中</span><img hidden data-chat-photo-ref="${ref}" alt="本轮照片 ${photoIndex + 1}">`}</button>`).join('')}</div>` : ''}</div>${result?lifeResultsHtml(result,index,sending,!review?.showRecords):''}${lookupResultsHtml(message,index,sending)}${queryResultsHtml(message,index,sending,index===draft.messages.length-1)}${ledgerResults.has(index) ? lifeLedgerResultHtml(ledgerResults.get(index)!, index, sending) : ''}${receipt(message,index,sending)}${actions}</article>${failure}`;
-    }).join('');
-    const proposalStale = !!draft.summaryProposal && (draft.summaryProposal.sourceMessageCount < draft.messages.length || draft.photos.length > 0);
-    const card = !summaryCardHidden && (readyToSummarize || draft.summaryProposal) ? `<section class="life-summary-card"><strong>${proposalStale ? '已有建议稿，对话已有新内容' : draft.summaryProposal ? '已有一版建议稿' : '已经有一个值得留下的片段了'}</strong><p>${proposalStale ? '建议稿不会自动覆盖你的修改；需要时可手动重新整理。' : '想把这段话整理成一条记录吗？'}</p><div><button class="btn primary" data-life-chat-summary>${draft.summaryProposal ? '查看建议稿' : '生成记录'}</button><button class="btn ghost" data-life-chat-continue>再聊聊</button></div></section>` : '';
-    messagesEl.innerHTML = `${welcome}${messages}${streamedReply ? `<article class="life-chat-bubble assistant ${sending ? 'chat-streaming' : 'chat-incomplete'}" aria-label="${sending ? '正在回复' : '未完成的回复'}"><div class="chat-speaker"><i aria-hidden="true">${chatIcon('spark')}</i>拾光 AI</div><div class="chat-message-content"><div class="chat-message-text">${renderChatText(sending ? streamingReplyText(streamedReply) : streamedReply)}</div></div>${!sending ? `<div class="chat-message-actions"><button data-chat-copy="incomplete" aria-label="复制未完成的回复" title="复制">${chatIcon('copy')}</button></div>` : ''}</article>` : ''}${card}`;
+    messagesEl.innerHTML = renderChatMessagesHtml({
+      draft,
+      sending,
+      streamedReply,
+      failedMessageIndex,
+      failedRegenerate,
+      cancelledTurns,
+      messagePhotoUrls,
+      ledgerResults,
+      messageChart,
+      replyText,
+      memoryLabel,
+      formatReplyTime: formatChatReplyTime,
+      keepsakeWelcomeHtml: keepsake ? keepsakeWelcome(keepsake) : undefined,
+      summaryCardHidden,
+      readyToSummarize,
+    });
     if (!sending && !voiceOpen && sourceState === 'ready' && !draft.aiExcluded && !existing?.aiExcluded) {
       const fragments = lifeFragments(draft.messages);
       if (fragments.length) {
@@ -582,25 +589,7 @@ function renderChat(host: HTMLElement, launch: Launch): void {
     }
     streamBubble = messagesEl.querySelector<HTMLElement>('.chat-streaming,.chat-incomplete') ?? undefined;
     paintedReply = streamedReply;
-    // 尾行保留操作区宽度，按钮在气泡内右对齐，不再单独占据气泡外的一行。
-    messagesEl.querySelectorAll<HTMLElement>('.chat-message-actions').forEach(actions => {
-      const content = actions.parentElement!.querySelector<HTMLElement>('.chat-message-content')!;
-      const text = content.querySelector<HTMLElement>('.chat-message-text')!;
-      const slot = document.createElement('span');
-      slot.className = 'chat-action-slot';
-      slot.setAttribute('aria-hidden', 'true');
-      slot.style.width = `${actions.querySelectorAll('button').length * 44 + (actions.querySelector('.chat-reply-time') ? 52 : 0) + 8}px`;
-      let tail = text.lastElementChild as HTMLElement | null;
-      while (tail?.matches('ul,ol,li') && tail.lastElementChild?.matches('ul,ol,li,p')) tail = tail.lastElementChild as HTMLElement;
-      if (content.querySelector('.life-chat-message-photos,[data-chat-chart]') || tail?.matches('pre,.chat-table-scroll,hr')) {
-        slot.classList.add('chat-action-slot-block');
-        // 导出入口下方为回复操作保留完整触控行，避免命中区域互相覆盖。
-        if (content.querySelector('[data-chat-chart]')) slot.style.height = '44px';
-        content.append(slot);
-      } else if (actions.parentElement!.classList.contains('user')) text.append(slot);
-      else (tail ?? text).append(slot);
-      content.append(actions);
-    });
+    attachMessageActionSlots(messagesEl);
     messagesEl.querySelectorAll<HTMLButtonElement>('[data-chat-prompt]').forEach(button => button.onclick = () => { if (related && keepsake) related.checked=button.hasAttribute('data-include-related'); if(!keepsake)selectMode(button.hasAttribute('data-agent-report')?{scope:'report',name:scopes.report}:undefined); input.value = button.dataset.chatPrompt!; input.dispatchEvent(new Event('input')); input.focus(); });
     messagesEl.querySelectorAll<HTMLButtonElement>('[data-chat-copy]').forEach(button => button.onclick = () => {
       const message = draft.messages[Number(button.dataset.chatCopy)];
@@ -628,6 +617,7 @@ function renderChat(host: HTMLElement, launch: Launch): void {
       const text=draft.messages[i-1]?.content??'';
       if(b.dataset.taskNav&&task.place)return showDirections(task.place);
       if(b.dataset.taskPlan)return openAssistantAction({text,...(task.proposal??{kind:'plan',title:text.slice(0,150),note:task.reply}),sessionKey,signal:panelController.signal,onSaved:notice=>status(notice)});
+      const { openSkillDraft } = await import('./extensionSettings');
       await openSkillDraft({bindings:task.bindings,description:text.slice(0,500),instructions:task.skillDraft??[text,...task.steps].join('\n')});
     });
     bindLifeResults(messagesEl,index=>!disposed && !sending && !voiceOpen && sourceState==='ready'
@@ -1155,35 +1145,10 @@ function renderChat(host: HTMLElement, launch: Launch): void {
     try {
       await persist(false);
       if (disposed || voiceOpen) return;
-      let closed = false;
-      openSheet({ ariaLabel: '历史会话', onClose: () => { closed = true; }, render(el) {
-        el.innerHTML = `<div class="sheet-head"><h3>历史会话</h3><button class="icon-btn" data-history-close aria-label="关闭历史会话">×</button></div><div class="sheet-scroll chat-history"><label class="sr-only" for="chat-history-search">搜索会话</label><input id="chat-history-search" class="note" placeholder="搜索会话标题"><div id="chat-history-list"></div><div class="chat-history-pages"><button class="btn ghost" data-history-prev>上一页</button><span data-history-page role="status"></span><button class="btn ghost" data-history-next>下一页</button></div></div>`;
-        const list = el.querySelector('#chat-history-list')!;
-        let query = '', generation = 0, page = 0;
-        let cursors: Array<LifeChatSession | undefined> = [undefined];
-        let matches: LifeChatSession[] = [];
-        const previous = el.querySelector<HTMLButtonElement>('[data-history-prev]')!;
-        const next = el.querySelector<HTMLButtonElement>('[data-history-next]')!;
-        const paint = async () => {
-          const request = ++generation;
-          previous.disabled = true; next.disabled = true;
-          try {
-            const rows = await listLifeChatSessions({ query, before: cursors[page], limit: 31 });
-            if (closed || request !== generation) return;
-            matches = rows.slice(0, 30);
-            previous.disabled = page === 0; next.disabled = rows.length <= 30;
-            el.querySelector('[data-history-page]')!.textContent = `第 ${page + 1} 页`;
-            list.innerHTML = matches.length ? matches.map((session, index) => `<button class="chat-history-row" data-history-index="${index}" ${session.key === draft.key ? 'aria-current="true"' : ''}><strong>${esc(session.title)}</strong><small>${new Date(session.updatedAt).toLocaleDateString('zh-CN')} · ${session.key.startsWith('chat:recovered:') ? '保留的会话副本' : session.saved ? '已整理成记录' : '本地会话'}</small></button>`).join('') : '<p class="sub">没有匹配的会话</p>';
-            list.querySelectorAll<HTMLButtonElement>('[data-history-index]').forEach(button => button.onclick = () => { const session = matches[Number(button.dataset.historyIndex)]; closeSheet(); void switchSession(session.key, session.noteId); });
-            el.querySelector('.sheet-scroll')!.scrollTop = 0;
-          } catch { if (!closed && request === generation) list.innerHTML = '<p class="sub">暂时无法读取会话，请重新打开。</p>'; }
-        };
-        previous.onclick = () => { page--; void paint(); };
-        next.onclick = () => { cursors[++page] = matches.at(-1); void paint(); };
-        el.querySelector('[data-history-close]')!.addEventListener('click', closeSheet);
-        el.querySelector<HTMLInputElement>('#chat-history-search')!.oninput = event => { query = (event.target as HTMLInputElement).value.trim(); page = 0; cursors = [undefined]; void paint(); };
-        void paint();
-      } });
+      openChatHistorySheet({
+        currentKey: draft.key,
+        onSelect: session => { void switchSession(session.key, session.noteId); },
+      });
     } catch { showToast('暂时无法读取历史会话'); }
   }
 

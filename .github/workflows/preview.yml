@@ -46,17 +46,31 @@ jobs:
       - run: python3 scripts/test-preview-sync.py
       - run: npm ci --ignore-scripts
         working-directory: app
+      - run: npm audit --audit-level=high
+        working-directory: app
       - run: npm run check:secrets
         working-directory: app
+      - run: npm run test:typecheck
+        working-directory: app
       - run: npm run test:unit
+        working-directory: app
+      - run: npm run test:ai-eval
         working-directory: app
       - run: npm run test:agent-lite
         working-directory: app
       - run: npm run build
         working-directory: app
+      - name: Share built web bundle with android job
+        uses: actions/upload-artifact@v7
+        with:
+          name: preview-dist-${{ github.run_id }}-${{ github.run_attempt }}
+          path: app/dist
+          include-hidden-files: true
+          if-no-files-found: error
+          retention-days: 1
 
   android:
-    needs: history_secrets
+    needs: [history_secrets, preview]
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -74,7 +88,12 @@ jobs:
           java-version: '21'
           cache: gradle
       - run: npm ci --ignore-scripts
-      - run: npm run build
+      - name: Download built web bundle
+        uses: actions/download-artifact@v8
+        with:
+          name: preview-dist-${{ github.run_id }}-${{ github.run_attempt }}
+          path: app/dist
+      - run: test -f dist/index.html
       - run: npx cap sync android
       - run: ./gradlew testDebugUnitTest assembleRelease -PgleamUnsignedTestApk=true
         working-directory: app/android

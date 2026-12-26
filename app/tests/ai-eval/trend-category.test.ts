@@ -205,7 +205,7 @@ describe('verified analysis percentage reasons and exact independent rounding', 
     await db.entries.bulkPut(rows);
     const review = await getLifeLedgerReview(question, { ...baseScope, analysis });
     checkAggregates(review, rows, categories);
-    const change = review.summary.analysis!.change;
+    const change = review.summary.analysis!.change!;
     expect(change.reason).toBe(reason); expect(change.expenseChangePercent).toBe(percent);
     expect(change.expenseChangeFen).toBe(numericSum(after) - numericSum(before));
     expect(JSON.stringify(change)).not.toMatch(/NaN|Infinity/);
@@ -216,7 +216,7 @@ describe('verified analysis percentage reasons and exact independent rounding', 
     await db.entries.bulkPut(rows);
     const review = await getLifeLedgerReview(question, { ...baseScope, includeIncome: true, analysis: 'compare' });
     checkAggregates(review, rows, categories);
-    expect(review.summary.analysis!.change.reason).toBe('empty-baseline');
+    expect(review.summary.analysis!.change!.reason).toBe('empty-baseline');
   });
 
   it('rejects unsafe signed difference even when each monthly amount is safe', async () => {
@@ -235,7 +235,7 @@ describe('verified analysis percentage reasons and exact independent rounding', 
     const rows = [makeEntry(1, { amount: 1, occurredAt: oracleRange('2026-08').from }), makeEntry(2, { amount: Number.MAX_SAFE_INTEGER })];
     await db.entries.bulkPut(rows);
     const review = await getLifeLedgerReview(question, { ...baseScope, analysis: 'compare' });
-    const change = review.summary.analysis!.change;
+    const change = review.summary.analysis!.change!;
     expect(change.expenseChangeFen).toBe(Number.MAX_SAFE_INTEGER - 1);
     expect(change.expenseChangePercent).toBeNull();
     expect(change.reason).toBe('unsafe-percentage');
@@ -457,7 +457,7 @@ describe('verified expanded-scope consent and outbound privacy', () => {
     if (field === 'selected month') review.summary.scope.month = '2026-08';
     if (field === 'period order') review.summary.analysis!.periods.reverse();
     if (field === 'period total') review.summary.analysis!.periods[0].totals.expenseFen++;
-    if (field === 'change amount') review.summary.analysis!.change.expenseChangeFen++;
+    if (field === 'change amount') review.summary.analysis!.change!.expenseChangeFen++;
     if (field === 'include income') review.summary.scope.includeIncome = true;
     const grant = approveLifeLedgerReview(review, destination);
     await expect(continueLifeChat(input(grant))).rejects.toThrow('重新确认');
@@ -472,7 +472,7 @@ describe('verified expanded-scope consent and outbound privacy', () => {
     const grant = approveLifeLedgerReview(review, selectedDestination);
     review.summary.scope.analysis = 'trend'; review.summary.scope.includeIncome = true;
     review.summary.analysis!.periods[0].scope.month = '2026-03';
-    review.summary.analysis!.change.expenseChangeFen = 123456789;
+    review.summary.analysis!.change!.expenseChangeFen = 123456789;
     selectedDestination.baseUrl = 'https://fictional-other.invalid/v1';
     outbound.respondWith(endpoint, () => response());
     await continueLifeChat(input(grant));

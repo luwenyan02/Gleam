@@ -13,7 +13,7 @@ it('空批次不读取流水，只统计指定批次的未删除流水', async (
   try {
     expect(await countAiBatchEntries([])).toEqual(new Map());
     expect(await countAiBatchEntries([7, 9])).toEqual(new Map([[7, 2], [9, 0]]));
-    expect(read.mock.contexts.filter(store => store.name === 'entries')).toHaveLength(0);
+    expect((read.mock.contexts as Array<{ name: string }>).filter(store => store.name === 'entries')).toHaveLength(0);
   } finally { read.mockRestore(); }
 });
 
@@ -34,8 +34,8 @@ it('撤销流水只查关联退款，不扫描无关账单，已有退款仍联�
   const read = vi.spyOn(IDBObjectStore.prototype, 'getAll');
   try {
     await softDeleteEntry(1);
-    expect(cursor.mock.contexts.filter(store => store.name === 'entries')).toHaveLength(0);
-    expect(read.mock.contexts.filter(store => store.name === 'entries')).toHaveLength(0);
+    expect((cursor.mock.contexts as Array<{ name: string }>).filter(store => store.name === 'entries')).toHaveLength(0);
+    expect((read.mock.contexts as Array<{ name: string }>).filter(store => store.name === 'entries')).toHaveLength(0);
     expect((await db.entries.get(1))!.deletedAt).toBeGreaterThan(0);
     expect((await db.entries.get(2))!.deletedAt).toBeGreaterThan(0);
     expect((await db.entries.get(3))!.deletedAt).toBe(0);

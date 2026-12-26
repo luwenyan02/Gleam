@@ -160,7 +160,7 @@ it.each(['首次拒绝','重试拒绝','核准重试'])('原生调用用实际�
   const names=[src,dest];
   for(const name of Math.random()<.5?names:names.reverse()){
     const inputSchema=tool(name===src?{}:{[key]:shape.n}).schema.function.parameters;
-    const item={name,description:name,enabled:true,readOnlyHint:true,inputSchema};
+    const item={name,description:name,enabled:true,readOnlyHint:true as const,inputSchema:inputSchema as Record<string,unknown>};
     await saveService({id:crypto.randomUUID(),name,url:'https://'+name+'.invalid',auth:'none',verified:true,enabled:true,tools:[item]});
   }
   const model=vi.mocked(requestToolTurn).mockReset(),rpc=vi.mocked(callMcpTool).mockReset();
@@ -169,7 +169,8 @@ it.each(['首次拒绝','重试拒绝','核准重试'])('原生调用用实际�
     const step=model.mock.calls.length-1;
     if(!step)return {tool_calls:[{id:'open',type:'function',function:{name:'discover',arguments:JSON.stringify({mode:'plan',externalQueries:1})}}]};
     if(step>2)return {content:'已核对。'};
-    const action=input.tools.find(t=>t.function.description.includes(step===1?src:dest))!;
+    const tools=input.tools as Array<{function:{name:string;description:string;parameters:unknown}}>;
+    const action=tools.find(t=>t.function.description.includes(step===1?src:dest))!;
     const {name,parameters}=action.function;
     let args:TaskArgs={};
     if(step===1)source=name;
@@ -188,7 +189,7 @@ it.each(['首次拒绝','重试拒绝','核准重试'])('原生调用用实际�
   });
   const reviews:ReviewRequest[]=[];
   const answer=await runPersonalTask({auto:true,question:'验证'+salt,today,signal,destination,assets:await getExtensions(),
-    check:async()=>{},origin:async()=>undefined,confirm:async review=>{
+    check:async()=>{},origin:async()=>false,confirm:async review=>{
       if(review.kind==='service'){
         reviews.push(review);
         if(reviews.length===2&&decision==='首次拒绝'||reviews.length===3&&decision==='重试拒绝')return 'no';

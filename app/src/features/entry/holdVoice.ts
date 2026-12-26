@@ -8,42 +8,11 @@ import { prepareVoiceRecognition, approveVoiceRecognition, recognizeVoiceDraft, 
 import { manageOverlay } from '../../shared/overlay';
 import { entryKeyFeedback } from './entryKeyFeedback';
 import './holdVoice.css';
+export { bindHomeVoice } from './holdVoiceTrigger';
 
 type Zone = 'send' | 'cancel' | 'edit';
 type Options = { container: HTMLElement; onBill(bill: AiParsedBill, beforeOpen: () => boolean): Promise<void> };
 type Pointer = { pointerId: number; clientX: number; clientY: number };
-
-/** 普通点击仍交给现有记账入口；仅有效长按消费其后合成的 click。 */
-export function bindHomeVoice(button: HTMLElement, options: Options): void {
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  let down: Pointer | undefined;
-  let consumed = false;
-  const clear = () => { clearTimeout(timer); timer = undefined; down = undefined; };
-  button.style.touchAction = 'none';
-  button.addEventListener('contextmenu', event => event.preventDefault());
-  button.addEventListener('pointerdown', event => {
-    if (!event.isPrimary || event.button !== 0) return;
-    clear(); consumed = false; down = event;
-    timer = setTimeout(() => {
-      if (!down || !button.isConnected || button.hidden || button.closest('[inert]')) return;
-      consumed = true;
-      const pointer = down; clear();
-      openHoldVoice(options, pointer);
-    }, 450);
-  });
-  window.addEventListener('pointermove', event => {
-    if (down && event.pointerId === down.pointerId
-      && Math.hypot(event.clientX - down.clientX, event.clientY - down.clientY) > 12) clear();
-  });
-  window.addEventListener('pointerup', clear);
-  window.addEventListener('pointercancel', clear);
-  window.addEventListener('pagehide', clear);
-  document.addEventListener('visibilitychange', () => { if (document.hidden) clear(); });
-  on('route-changed', clear);
-  button.addEventListener('click', event => {
-    if (consumed) { consumed = false; event.preventDefault(); event.stopImmediatePropagation(); }
-  }, true);
-}
 
 /** 同一蒙层承载录音、文字修正和重录；发送区松手即本次文字识别授权。 */
 export function openHoldVoice(options: Options, initial?: Pointer): void {

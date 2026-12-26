@@ -405,7 +405,7 @@ it('相邻敏感轮次需要先选择来源，核对后才提供账本和当前�
 it('已授权的上轮文字不能代替本轮金额证据，保留本轮打卡结论，重试总结也不能绕过',async()=>{
   const date='2026-03-13';
   const habitId=await db.habits.add({name:'跑步',sortOrder:1,createdAt:1,updatedAt:1});
-  await db.habitChecks.add({habitId,day:date,checkAt:+new Date(date+'T10:00:00')});
+  await db.habitChecks.add({habitId,day:date,checkAt:+new Date(date+'T10:00:00'),createdAt:1,updatedAt:1});
   const previous={reply:'之前显示 123.45 元',records:[],sources:[],steps:['已查账']};
   const assets=await getExtensions();
   const ask=()=>runPersonalTask({...options,question:'同时核对本月次数与花费',auto:true,assets,
@@ -465,7 +465,7 @@ it('缺少必要草稿字段时澄清，不能保留无效代办',async()=>{
 it('按本轮批准的事实引用渲染天数，拒绝不存在的引用与错配的单位',async()=>{
   const date='2026-03-13';
   const habitId=await db.habits.add({name:'编织',sortOrder:1,createdAt:1,updatedAt:1});
-  await db.habitChecks.add({habitId,day:date,checkAt:+new Date(date+'T10:00:00')});
+  await db.habitChecks.add({habitId,day:date,checkAt:+new Date(date+'T10:00:00'),createdAt:1,updatedAt:1});
   for(const reply of ['编织 {{E1.1}}','编织 {{E1.2}}','编织 42 天','编织 {{E1.1}} 元']){
     offer('open_records');
     offer('query_habits',{from:date,to:date,terms:[]});
@@ -1646,7 +1646,7 @@ it('同属性对象按展示顺序引用，禁止在非枚举字段换成另一�
     mcp.mockResolvedValueOnce('确认完成');request.mockResolvedValueOnce('已核对。');
     await runPersonalTask({...options,assets,auto:true,history:[{question:'两个位置',answer}]}).catch(e=>expect(e.kind).toBe('arguments'));
     expect(mcp).toHaveBeenCalledTimes(place==='塔北'?2:3);
-    const grant=options.confirm.mock.calls.find(c=>(c[0] as any).kind==='history')![0] as any;
+    const grant=(options.confirm.mock.calls.find(c=>(c as unknown as [{kind:string}])[0].kind==='history') as unknown as [{kind:string;content:string}])[0];
     expect(JSON.parse(grant.content).focus).toBe('林西');
     expect(grant.content).not.toContain('place');
   }
@@ -1704,7 +1704,7 @@ it('结构化结果由本机按回执顺序排版，旧工具配置不能重新�
   request.mockResolvedValueOnce(JSON.stringify({items:[{ref:'E2',text:'岭南 晚上'},{ref:'E1',text:'河西 早上'}]}));
   const answer=await chat('把时间倒序列出');
   expect(answer.reply).toBe('1. 岭南 晚上\n2. 河西 早上');
-  expect(answer.objectLists[0].items.map(r=>r.objectRef)).toEqual(['E2','E1']);
+  expect(answer.objectLists?.[0].items.map(r=>r.objectRef)).toEqual(['E2','E1']);
   const s=(await getExtensions()).services[0];await saveService({...s,name:'切换来源'});
   offer('recall_previous',{item:1});
   await expect(runPersonalTask({...options,auto:true,assets:await getExtensions(),history:[{question:'列表',answer}]})).rejects.toMatchObject({kind:'stale'});

@@ -52,6 +52,14 @@ function panel<T>(title:string,signal:AbortSignal,body:string,bind:(el:HTMLEleme
 function option(label:string,detail:string,icon:Parameters<typeof chatIcon>[0],attr=''){
   return `<button type="button" class="task-option" ${attr}>${chatIcon(icon)}<span><b>${esc(label)}</b><small>${esc(detail)}</small></span>${iconHtml('ic-right',16)}</button>`;
 }
+export function autoSendFieldSummary(selected: ReadonlySet<LiteSource>): string {
+  const parts: string[] = [];
+  if (selected.has('ledger')) parts.push('账单可发汇总、商家、账户名和脱敏备注');
+  if (selected.has('habits')) parts.push('打卡可发逐日日期');
+  if (selected.has('plans')) parts.push('待办可发备注正文');
+  return parts.length ? `${parts.join('；')}。` : '';
+}
+
 export async function taskMenu(signal:AbortSignal,options:boolean|TaskMenuOptions){
   const opts=typeof options==='boolean'?{hasMode:options}:options;
   const hasMode=opts.hasMode;
@@ -84,7 +92,7 @@ export async function taskMenu(signal:AbortSignal,options:boolean|TaskMenuOption
             <option value="today">今天</option><option value="month" selected>本月至今</option><option value="all">全部历史</option>
           </select>
         </label>
-        <small data-send-fields>账单可发汇总、商家、账户名和脱敏备注。</small>
+        <small data-send-fields></small>
         <small>日记、逐笔金额仍需单独确认。</small>
       </div>
     </div>
@@ -120,11 +128,15 @@ export async function taskMenu(signal:AbortSignal,options:boolean|TaskMenuOption
       const ordered=sourceChoices.filter(s=>selected.has(s.id));
       const eligible=ordered.filter(s=>canSend(s.id));
       const available=!!opts.target&&eligible.length>0;
+      const hasActiveSend=!!el.querySelector('[data-send-remove]');
       el.querySelector<HTMLElement>('[data-send-section]')!.hidden=!available;
       if(!available)toggle.checked=false;
       el.querySelector<HTMLElement>('[data-send-options]')!.hidden=!toggle.checked;
       el.querySelector<HTMLElement>('[data-send-dates]')!.hidden=!selected.has('ledger')&&!selected.has('habits');
-      el.querySelector<HTMLElement>('[data-send-fields]')!.hidden=!selected.has('ledger');
+      const fieldsText=autoSendFieldSummary(selected);
+      const fieldsEl=el.querySelector<HTMLElement>('[data-send-fields]')!;
+      fieldsEl.hidden=!fieldsText;
+      fieldsEl.textContent=fieldsText;
       el.querySelector<HTMLElement>('[data-send-recipient]')!.textContent='发给 '+opts.target;
       if(toggle.checked){
         applyBtn.disabled=false;
@@ -132,11 +144,11 @@ export async function taskMenu(signal:AbortSignal,options:boolean|TaskMenuOption
         applyBtn.textContent='确认授权';
       }else if(ordered.length){
         summaryEl.textContent='仅读：'+ordered.map(s=>s.label).join('、')+
-          (el.querySelector('[data-send-remove]')?'（将关闭自动发送）':'');
+          (hasActiveSend?'（将关闭自动发送）':'');
         applyBtn.disabled=false;
         applyBtn.textContent=`确定范围（${ordered.length}）`;
       }else if(hadSelectedSources){
-        summaryEl.textContent='已清空，确认后恢复自动判断';
+        summaryEl.textContent=hasActiveSend?'已清空，确认后恢复自动判断并关闭自动发送':'已清空，确认后恢复自动判断';
         applyBtn.disabled=false;
         applyBtn.textContent='恢复自动';
       }else{

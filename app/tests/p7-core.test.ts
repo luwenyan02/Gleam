@@ -25,7 +25,7 @@ beforeEach(async()=>{
   setNativeTools(destination,false); // 复用兼容协议的模拟回复
   vi.resetAllMocks();reviews.length=0;await db.delete();await db.open();
   await setSetting('ai.baseUrl',destination.baseUrl);await setSetting('ai.model',destination.model);
-  const tool={name:'sample',description:'按版本核实纸型',enabled:true,readOnlyHint:true,
+  const tool={name:'sample',description:'按版本核实纸型',enabled:true,readOnlyHint:true as const,
     inputSchema:{type:'object',additionalProperties:false,properties:{edition:{type:'string'},size:{type:'integer'}},required:['edition','size']}};
   for(const name of ['西馆','南馆'])await saveService({id:crypto.randomUUID(),name,url:'https://example.invalid/'+encodeURIComponent(name),auth:'none',enabled:true,verified:true,tools:[tool]});
 });

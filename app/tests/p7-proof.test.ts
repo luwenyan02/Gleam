@@ -38,7 +38,7 @@ function habits():TaskData{
 function ledger(expenseFen=1129):TaskData{
   const plans=[{...period,types:['expense'],where:[],groupBy:'none'}];
   const summary={expenseFen,matched:2,count:2,reimburseMode:'offset'};
-  return {label:'账单',ledger:{plans,results:[{summary}]} as TaskData['ledger'],payload:[{...summary}],local:'',verify:async()=>{}};
+  return {label:'账单',ledger:{plans,results:[{summary}]} as unknown as TaskData['ledger'],payload:[{...summary}],local:'',verify:async()=>{}};
 }
 
 it('复核原字段、单位和整数分差值，改写任何结论或伪造金额均不通过',()=>{
@@ -241,7 +241,7 @@ it.each(['ledger','wish'])('原生动作只在两侧获批后开放，本机交�
   setNativeTools(destination,true);
   const service=vi.mocked(callMcpTool),model=vi.mocked(requestToolTurn);
   const privateValue=source==='wish',sourceQuote=privateValue?'心愿':'账本';
-  const tool={name:'reference',description:'查参照值',enabled:true,readOnlyHint:true,
+  const tool={name:'reference',description:'查参照值',enabled:true,readOnlyHint:true as const,
     inputSchema:{type:'object',additionalProperties:false,properties:{}}};
   await saveService({id:crypto.randomUUID(),name:'对照卡',url:'https://service.invalid',auth:'none',enabled:true,verified:true,tools:[tool]});
   const offer=(name:string,args:object)=>model.mockResolvedValueOnce({tool_calls:[{id:name,type:'function',function:{name,arguments:JSON.stringify(args)}}]});

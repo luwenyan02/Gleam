@@ -32,7 +32,7 @@ import type { NewLifeNote } from '../../core/repo/lifeRepo';
 import { getSetting, setSetting } from '../../core/repo/settingsRepo';
 import { openSheet, closeSheet } from '../shell/sheet';
 import { setFabAction } from '../shell/shell';
-import { bindHomeVoice } from './holdVoice';
+import { bindHomeVoice } from './holdVoiceTrigger';
 import type { AiParsedBill } from '../../core/repo/aiRepo';
 import { showToast } from '../shell/toast';
 import { openDateTimeWheel } from '../../shared/dateTimeWheel';
@@ -65,7 +65,6 @@ import { mountReceiptEditor, type ReceiptDraft } from './receiptEditor';
 import { rankMerchantSuggestions } from '../../core/repo/entityInsightsRepo';
 import { loanDirection, loanAccountId as relatedLoanAccountId, loanFundAccountId } from '../../core/loanLedger';
 import { bindNoteCompletion, matchNoteCategoryId } from './entryNoteMatching';
-import { mapCategoryNameToId } from '../../core/repo/aiRepo';
 import './entry.css';
 
 /**
@@ -340,8 +339,16 @@ export async function openEntrySheet(options: EntrySheetOptions = {}): Promise<v
     initialNote = sourceEntry.note ?? '';
   } else if (options.draft || options.voiceBill) {
     const bill = options.voiceBill;
+    const categoryId = bill
+      ? (await import('../../core/repo/aiRepo')).mapCategoryNameToId(
+          bill.type,
+          bill.categoryName ?? '',
+          tree.flatMap(group => [group.parent, ...group.children]),
+          incomeCats,
+        )
+      : undefined;
     const draft = bill ? { type: bill.type, amount: bill.amount, occurredAt: bill.occurredAt, note: bill.note,
-      categoryId: mapCategoryNameToId(bill.type, bill.categoryName ?? '', tree.flatMap(group => [group.parent, ...group.children]), incomeCats),
+      categoryId,
       accountId: accounts.find(account => account.name === bill.accountName)?.id, merchantName: bill.merchantName } : options.draft!;
     if (draft.occurredAt != null) c.date = draft.occurredAt;
     if (draft.type === 'expense' || draft.type === 'income') c.type = draft.type;
@@ -399,17 +406,6 @@ export async function openEntrySheet(options: EntrySheetOptions = {}): Promise<v
 }
 
 /* ── 渲染 ─────────────────────────── */
-
-/** 系统分享优先补入当前草稿，不能覆盖用户正在填写的账单。 */
-export async function attachSharedReceipts(receipts: ReceiptDraft[]): Promise<void> {
-  if (ctx?.receipts) {
-    ctx.receipts.add(receipts);
-    ctx.advancedOpen = true;
-    refreshMeta();
-    return;
-  }
-  await openEntrySheet({ receiptDrafts: receipts });
-}
 
 function renderSheet(el: HTMLElement, note: string): void {
   const c = ctx!;

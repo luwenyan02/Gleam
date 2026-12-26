@@ -55,8 +55,8 @@ describe('v2.2.0 授权、模型回传与账单卡片真实性最小修复审计
     setNativeTools(dest, true);
     setNativeTools(otherDest, true);
 
-    await db.accounts.add({ id: 1, name: '日常卡', type: 'debit', balance: 500_000, createdAt: 1, updatedAt: 1 });
-    await db.categories.add({ id: 1, name: '日用', type: 'expense', icon: 'home', createdAt: 1, updatedAt: 1 });
+    await db.accounts.add({ id: 1, name: '日常卡', group: 'debit', balance: 500_000, hidden: false, countInNetWorth: true, sortOrder: 1, createdAt: 1, updatedAt: 1 });
+    await db.categories.add({ id: 1, name: '日用', kind: 'expense', icon: 'ic-home', sortOrder: 1, createdAt: 1, updatedAt: 1 });
     await db.merchants.add({ id: 1, name: '巷口小店', useCount: 2, createdAt: 1, updatedAt: 1 });
     await db.entries.bulkAdd([
       makeEntry(101, 2, 5500, '收纳箱', { merchantId: 1 }),
@@ -64,15 +64,19 @@ describe('v2.2.0 授权、模型回传与账单卡片真实性最小修复审计
       makeEntry(103, 9, 2400, '保温杯', { merchantId: 1 }),
     ]);
 
-    await db.habits.add({ id: 10, name: '展签校对', icon: 'check', color: '#4caf50', createdAt: 1, updatedAt: 1 });
+    await db.habits.add({ id: 10, name: '展签校对', sortOrder: 1, createdAt: 1, updatedAt: 1 });
     await db.habitChecks.bulkAdd([
-      { id: 1, habitId: 10, day: '2026-11-05', checkAt: at(5) },
-      { id: 2, habitId: 10, day: '2026-11-12', checkAt: at(12) },
+      { id: 1, habitId: 10, day: '2026-11-05', checkAt: at(5), createdAt: 1, updatedAt: 1 },
+      { id: 2, habitId: 10, day: '2026-11-12', checkAt: at(12), createdAt: 1, updatedAt: 1 },
     ]);
 
-    await setSetting('life.assistantPlans', [
-      { id: '00000000-0000-4000-8000-000000000501', sessionKey: 'life:plans', title: '预约牙科', date: '2026-12-03', note: '带旧病历和医保卡', updatedAt: 1 },
-    ]);
+    await db.settings.put({
+      key: 'life.assistantPlans',
+      updatedAt: 1,
+      value: [
+        { id: '00000000-0000-4000-8000-000000000501', sessionKey: 'life:plans', title: '预约牙科', date: '2026-12-03', note: '带旧病历和医保卡', updatedAt: 1 },
+      ],
+    });
   });
 
   afterEach(() => {

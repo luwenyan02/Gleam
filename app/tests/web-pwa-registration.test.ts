@@ -24,3 +24,48 @@ it('the build disables unconditional registration while preserving browser autoU
   expect(config).toContain("registerType: 'autoUpdate'");
   expect(readFileSync('src/main.ts', 'utf8')).toContain('registerWebPwa();');
 });
+
+it('defers vite:preloadError reload when an interactive sheet or unsaved draft is active', async () => {
+  const { handleVitePreloadError } = await import('../src/core/registerWebPwa');
+  const preventDefault = vi.fn();
+  const reload = vi.fn();
+  const notify = vi.fn();
+  const storage = new Map<string, string>();
+  const store = {
+    getItem: (k: string) => storage.get(k) ?? null,
+    setItem: (k: string, v: string) => { storage.set(k, v); },
+  };
+
+  const offlineResult = handleVitePreloadError(
+    { preventDefault },
+    { isOnline: () => false, isBusy: () => false, reload, notify, storage: store, now: () => 100_000 },
+  );
+  expect(offlineResult).toBe('offline');
+  expect(preventDefault).not.toHaveBeenCalled();
+  expect(reload).not.toHaveBeenCalled();
+  expect(notify).not.toHaveBeenCalled();
+
+  const busyResult = handleVitePreloadError(
+    { preventDefault },
+    { isOnline: () => true, isBusy: () => true, reload, notify, storage: store, now: () => 100_000 },
+  );
+  expect(busyResult).toBe('deferred');
+  expect(preventDefault).toHaveBeenCalledOnce();
+  expect(reload).not.toHaveBeenCalled();
+  expect(notify).toHaveBeenCalledOnce();
+
+  const idleResult = handleVitePreloadError(
+    { preventDefault },
+    { isOnline: () => true, isBusy: () => false, reload, notify, storage: store, now: () => 100_000 },
+  );
+  expect(idleResult).toBe('reloaded');
+  expect(reload).toHaveBeenCalledOnce();
+
+  const cooldownResult = handleVitePreloadError(
+    { preventDefault },
+    { isOnline: () => true, isBusy: () => false, reload, notify, storage: store, now: () => 105_000 },
+  );
+  expect(cooldownResult).toBe('cooldown');
+  expect(reload).toHaveBeenCalledOnce();
+});
+

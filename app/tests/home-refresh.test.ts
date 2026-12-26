@@ -38,12 +38,12 @@ vi.mock('../src/core/repo/periodRepo', () => ({
 vi.mock('../src/core/repo/homeLayoutRepo', () => ({
   getHomeLayout: async () => ({ quick: [], order: [] }), HOME_SERVICES: [],
 }));
-vi.mock('../src/features/search/search', () => ({ openLedgerSearch: vi.fn() }));
+vi.mock('../src/features/search/searchLaunch', () => ({ openLedgerSearch: vi.fn() }));
 vi.mock('../src/core/notify', () => ({ listInAppReminders: async () => [] }));
 vi.mock('../src/features/shell/router', () => ({ registerPage: mocks.registerPage, currentPage: mocks.currentPage, openSubpage: vi.fn() }));
 vi.mock('../src/features/shell/toast', () => ({ showToast: vi.fn() }));
 vi.mock('../src/features/entry/entrySheet', () => ({ openEntrySheet: vi.fn() }));
-vi.mock('../src/features/detail/detail', () => ({
+vi.mock('../src/features/detail/entrySwipe', () => ({
   bindEntrySwipeActions: vi.fn(), entrySwipeActionsHtml: () => '', openEntryDetail: vi.fn(), runEntryQuickAction: vi.fn(),
 }));
 vi.mock('../src/shared/pickList', () => ({ openPickList: vi.fn() }));

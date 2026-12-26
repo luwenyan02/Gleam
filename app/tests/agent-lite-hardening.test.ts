@@ -81,6 +81,7 @@ describe('agent-lite 隐私复核与 Android 工具降级加固', () => {
       today: '2026-09-12',
       destination,
       signal: new AbortController().signal,
+      check: async () => {},
       confirm,
       requestFn,
     });
@@ -97,6 +98,7 @@ describe('agent-lite 隐私复核与 Android 工具降级加固', () => {
       today: '2026-09-12',
       destination,
       signal: new AbortController().signal,
+      check: async () => {},
       confirm,
       requestFn,
     });

@@ -128,11 +128,7 @@ describe('回收站退款恢复与负向金额展示', () => {
     ], {
       source: 'wacai',
       fileName: 'synthetic.xlsx',
-      entryCount: 3,
-      createdAccountIds: [],
-      createdCategoryIds: [],
-      createdTagIds: [],
-      createdMerchantIds: [],
+      counts: { expense: 3 },
     });
 
     for (const id of entryIds) await softDeleteEntry(id);

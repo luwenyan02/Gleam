@@ -31,7 +31,7 @@ it('汇总金额可超过单笔录入上限，同一证据中的其他字段不�
 it('按分组核对别名与金额，槽位也要遵守同一行的依据',()=>{
   const groups=[{key:'备注 7',expenseFen:710},{key:'备注 2',expenseFen:4130}];
   const record=row([{groups}]);
-  record.ledger={plans:[{groupBy:'note',where:[]}],results:[{labels:{'备注 7':'甲组','备注 2':'乙组'}}]} as TaskData['ledger'];
+  record.ledger={plans:[{groupBy:'note',where:[]}],results:[{labels:{'备注 7':'甲组','备注 2':'乙组'}}]} as unknown as TaskData['ledger'];
   const show=render(record);
   expect(show('备注 7 {{E1.1}}，备注 2：41.30 元')).toBe('甲组 7.10 元，乙组：41.30 元');
   expect(show('备注 2：41.30 元\n备注 7：7.10 元')).toBeDefined();
@@ -47,7 +47,7 @@ it('逐项区分不同来源和查询范围，允许顺序改变和无歧义的�
   expect(show('来源甲 13.20 元，来源乙 7.40 元')).toBeUndefined();
   expect(show('来源甲 {{E2.1}}')).toBeUndefined();
   const batch=row([{expenseFen:740},{expenseFen:1320}]);
-  batch.ledger={plans:['项目甲','项目乙'].map(name=>({where:[{op:'equals',values:[name]}]})),results:[]} as TaskData['ledger'];
+  batch.ledger={plans:['项目甲','项目乙'].map(name=>({where:[{op:'equals',values:[name]}]})),results:[]} as unknown as TaskData['ledger'];
   expect(render(batch)('项目甲 7.4 元，项目乙 13.20 元')).toBeDefined();
   expect(render(batch)('项目甲 13.2 元，项目乙 7.40 元')).toBeUndefined();
 });
@@ -58,7 +58,7 @@ function ledger(periods:[string,string,number][]) {
   record.ledger={
     plans:periods.map(([from,to])=>({from,to,where:[],types:['expense'],groupBy:'none'})),
     results:entries.map(summary=>({summary})),
-  } as TaskData['ledger'];
+  } as unknown as TaskData['ledger'];
   return record;
 }
 

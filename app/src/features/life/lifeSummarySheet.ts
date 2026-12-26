@@ -7,6 +7,7 @@ import { showToast } from '../shell/toast';
 import { prepareReceipt } from '../entry/receiptEditor';
 import { openDateWheel } from '../../shared/dateTimeWheel';
 import { openPickList } from '../../shared/pickList';
+import './lifeAi.css';
 
 export interface LifeSummarySheetOptions {
   draft: LifeDraft;

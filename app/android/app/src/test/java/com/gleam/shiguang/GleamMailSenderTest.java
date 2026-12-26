@@ -10,7 +10,8 @@ import javax.mail.internet.*;
 
 public class GleamMailSenderTest {
     private final String code = "abcdefghijklmnop";
-    private byte[] content() { byte[] b = new byte[80]; System.arraycopy("SKBAK1E:".getBytes(java.nio.charset.StandardCharsets.US_ASCII), 0, b, 0, 8); return b; }
+    private byte[] content() { return contentWithMagic("SKBAK1E:"); }
+    private byte[] contentWithMagic(String magic) { byte[] b = new byte[80]; System.arraycopy(magic.getBytes(java.nio.charset.StandardCharsets.US_ASCII), 0, b, 0, 8); return b; }
 
     @Test public void tlsAndTimeoutsAreRequired() {
         Properties p = GleamMailSender.properties();
@@ -25,6 +26,7 @@ public class GleamMailSenderTest {
         for (String recipient : new String[]{"a@qq.com,b@qq.com", "a@qq.com\r\nBcc:x@qq.com"}) {
             try { GleamMailSender.validate("demo@qq.com", recipient, code); fail(); } catch (IllegalArgumentException expected) {}
         }
+        GleamMailSender.validateAttachment("v2.skbak", contentWithMagic("SKBAK2E:"));
         try { GleamMailSender.validateAttachment("../x.skbak", content()); fail(); } catch (IllegalArgumentException expected) {}
         try { GleamMailSender.validateAttachment("x.skbak", new byte[80]); fail(); } catch (IllegalArgumentException expected) {}
         try { GleamMailSender.validateAttachment("x.skbak", new byte[GleamMailSender.MAX_BYTES + 1]); fail(); } catch (IllegalArgumentException expected) {}

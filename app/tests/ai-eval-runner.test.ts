@@ -28,7 +28,7 @@ function evaluate(overrides: Record<string, unknown> = {}) {
     execution: { exitCode: 0, signal: null, error: null }, reportText: JSON.stringify(fixture()),
     telemetry: [{ file: testFile, mockedRequestCount: 2, unmockedRequestCount: 0 }],
     ...overrides,
-  });
+  } as unknown as Parameters<typeof evaluateTimezone>[0]);
 }
 
 describe('offline AI eval report is fail-closed', () => {
@@ -121,7 +121,7 @@ describe('offline AI eval child execution', () => {
     let launches = 0;
     const run = executeTimezone({
       appDir, runDir, configPath: '/synthetic/vitest.config.mjs', expectedFiles: [testFile], timezone,
-      spawn: (command: string, args: string[], options: { env: Record<string, string> }) => {
+      spawn: ((command: string, args: string[], options: { env: Record<string, string> }) => {
         launches += 1;
         expect(command).toBe(process.execPath);
         expect(args[0]).toBe(`${appDir}/node_modules/vitest/vitest.mjs`);
@@ -130,7 +130,7 @@ describe('offline AI eval child execution', () => {
         writeFileSync(reportPath, JSON.stringify(fixture()));
         writeFileSync(join(options.env.AI_EVAL_TELEMETRY_DIR, 'accounting.json'), JSON.stringify({ file: testFile, mockedRequestCount: 0, unmockedRequestCount: 0 }));
         return { status: 0, stdout: '', stderr: '' };
-      },
+      }) as unknown as Parameters<typeof executeTimezone>[0]['spawn'],
     });
     expect(launches).toBe(1);
     expect(run.status).toBe('passed');
@@ -139,7 +139,7 @@ describe('offline AI eval child execution', () => {
   it('fails if a nominally successful child leaves no report', () => {
     const runDir = mkdtempSync(join(tmpdir(), 'gleam-ai-eval-runner-'));
     dirs.push(runDir);
-    const run = executeTimezone({ appDir, runDir, configPath: '/unused', expectedFiles: [testFile], timezone: 'UTC', spawn: () => ({ status: 0 }) });
+    const run = executeTimezone({ appDir, runDir, configPath: '/unused', expectedFiles: [testFile], timezone: 'UTC', spawn: (() => ({ status: 0 })) as unknown as Parameters<typeof executeTimezone>[0]['spawn'] });
     expect(run.status).toBe('failed');
     expect(run.counts.executed).toBe(0);
     expect(run.failures.some(failure => failure.field === 'report')).toBe(true);
@@ -148,7 +148,7 @@ describe('offline AI eval child execution', () => {
   it('refuses to reuse a prior timezone directory that could contain a stale passing report', () => {
     const runDir = mkdtempSync(join(tmpdir(), 'gleam-ai-eval-runner-'));
     dirs.push(runDir);
-    const options = { appDir, runDir, configPath: '/unused', expectedFiles: [testFile], timezone: 'UTC', spawn: () => ({ status: 0 }) };
+    const options = { appDir, runDir, configPath: '/unused', expectedFiles: [testFile], timezone: 'UTC', spawn: (() => ({ status: 0 })) as unknown as Parameters<typeof executeTimezone>[0]['spawn'] };
     executeTimezone(options);
     expect(() => executeTimezone(options)).toThrow();
   });

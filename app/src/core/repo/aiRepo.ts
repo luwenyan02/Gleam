@@ -17,7 +17,7 @@ import { listCategories } from './categoryRepo';
 import { listAccounts } from './accountRepo';
 import { assertImageModel, chatOptions, jsonDecisionOptions, nativeToolEndpoint, normalizeHttpsAiBaseUrl, rememberToolMode, toolProbeEndpoint } from '../aiChatOptions';
 import { ConnectionTestError, formatConnectionTestHttpError, readBoundedText } from '../aiConnectionError';
-import { collectUnreferencedAttachments } from './entryAttachmentRepo';
+import { collectUnreferencedAttachments, MAX_RECEIPT_BYTES } from './entryAttachmentRepo';
 import { requestWebSearchChat, searchInstructions, webSearchEndpoint } from '../chatWebSearch';
 import { extractSseEvents } from '../sse';
 import { fetchAiStream } from '../aiStreamTransport';
@@ -982,30 +982,34 @@ export async function removeAiPendingItems(tempIds: string[]): Promise<void> {
  * @returns 重置条数
  */
 export async function resetStuckRecognizing(): Promise<number> {
-  let count = 0;
-  await mutateQueue((cur) => cur.map((it) => {
-    if (it.status !== 'recognizing') return it;
-    count++;
-    return { ...it, status: 'pending' as const };
-  }));
-  return count;
+  const run = queueLock.then(async () => {
+    const items = await getSetting('ai.pendingItems');
+    let count = 0;
+    const next = items.map((it) => {
+      if (it.status !== 'recognizing') return it;
+      count++;
+      return { ...it, status: 'pending' as const };
+    });
+    if (count > 0) await setSetting('ai.pendingItems', next);
+    return count;
+  });
+  queueLock = run.catch(() => undefined);
+  return run;
 }
 
 /* ── 截图附件与 AI 批次 ─────────────────── */
 
 /** 存入截图 Blob 到 attachments 表，返回附件 id（AiPendingItem.attachmentId 持有引用） */
 export async function saveAiAttachment(blob: Blob, name?: string): Promise<number> {
+  if (blob.size <= 0 || blob.size > MAX_RECEIPT_BYTES) {
+    throw new Error('单张截图须在 10 MB 以内');
+  }
   return db.attachments.add(stamp({ mime: blob.type || 'application/octet-stream', name, size: blob.size, blob }) as Attachment);
 }
 
 /** 读取截图附件（收件箱卡片预览用） */
 export async function getAiAttachment(id: number): Promise<Attachment | undefined> {
   return db.attachments.get(id);
-}
-
-/** 按 id 读取入账批次（详情页「来源」区分 AI 记账 / 账单导入用） */
-export async function getImportBatch(id: number): Promise<ImportBatch | undefined> {
-  return db.importBatches.get(id);
 }
 
 /**

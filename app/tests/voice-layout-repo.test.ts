@@ -17,13 +17,13 @@ beforeEach(async () => {
 });
 afterEach(() => { vi.unstubAllGlobals(); vi.restoreAllMocks(); });
 it('只发送本轮助手转写、沿用指定文字模型，不含搜索、历史、照片或录音', async () => {
-  const fetchSpy = vi.fn(async () => response('## 周末\n\n- 周六：公园\n- 周日：博物馆'));
+  const fetchSpy = vi.fn(async (_url: RequestInfo | URL, _options?: RequestInit) => response('## 周末\n\n- 周六：公园\n- 周日：博物馆'));
   vi.stubGlobal('fetch', fetchSpy);
   const display = await formatLifeVoiceReply({ transcript, expectedDestination: destination });
   expect(display).toContain('## 周末');
   const [url, options] = fetchSpy.mock.calls[0];
   expect(url).toBe(destination.baseUrl + '/chat/completions');
-  const body = JSON.parse(options.body);
+  const body = JSON.parse(String(options?.body ?? ''));
   expect(body.model).toBe(destination.model); expect(body.tools).toBeUndefined(); expect(body.stream).toBeUndefined();
   expect(body.messages).toHaveLength(2);
   expect(JSON.parse(body.messages[1].content)).toEqual({ transcript });

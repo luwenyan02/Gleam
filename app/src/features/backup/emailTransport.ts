@@ -40,7 +40,8 @@ export async function sendEmailBackup(config: EmailConfig, authCode: string, blo
   requireAndroid();
   const cfg = validateEmailConfig(config, authCode);
   if (blob.size > EMAIL_MAX_BYTES) throw new Error('邮箱备份最大支持 10 MB，请改用 WebDAV、S3 或本地备份');
-  if (blob.size < 52 || await blob.slice(0, 8).text() !== 'SKBAK1E:') throw new Error('邮箱备份必须使用口令加密');
+  const magic = blob.size >= 52 ? await blob.slice(0, 8).text() : '';
+  if (magic !== 'SKBAK1E:' && (magic !== 'SKBAK2E:' || blob.size < 58)) throw new Error('邮箱备份必须使用口令加密');
   const bytes = new Uint8Array(await blob.arrayBuffer());
   const parts: string[] = [];
   for (let i = 0; i < bytes.length; i += 0x8000) parts.push(String.fromCharCode(...bytes.subarray(i, i + 0x8000)));

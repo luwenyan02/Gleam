@@ -25,7 +25,7 @@ import { entryRowText } from '../detail/entryRowText';
 import { createFilterPanel, emptyFilter, isFilterEmpty, type FilterState } from '../search/filterPanel';
 import { manageOverlay } from '../../shared/overlay';
 import { openEntrySheet } from '../entry/entrySheet';
-import { openEntryDetail } from '../detail/detail';
+import { openEntryDetail } from '../detail/entrySwipe';
 import { registerSubpage } from '../shell/router';
 import { showToast } from '../shell/toast';
 

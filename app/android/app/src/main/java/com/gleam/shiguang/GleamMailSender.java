@@ -47,8 +47,13 @@ final class GleamMailSender {
     }
 
     static void validateAttachment(String name, byte[] content) {
-        if (name == null || !name.matches("[\\p{L}\\p{N}_.-]{1,100}\\.skbak") || content == null || content.length < 52 || content.length > MAX_BYTES
-            || !"SKBAK1E:".equals(new String(content, 0, 8, StandardCharsets.US_ASCII))) throw new IllegalArgumentException("INVALID");
+        if (name == null || !name.matches("[\\p{L}\\p{N}_.-]{1,100}\\.skbak") || content == null || content.length < 52 || content.length > MAX_BYTES) {
+            throw new IllegalArgumentException("INVALID");
+        }
+        String magic = new String(content, 0, 8, StandardCharsets.US_ASCII);
+        if (!"SKBAK1E:".equals(magic) && (!"SKBAK2E:".equals(magic) || content.length < 58)) {
+            throw new IllegalArgumentException("INVALID");
+        }
     }
 
     static MimeMessage message(Session session, String username, String recipient, String name, byte[] content) throws Exception {

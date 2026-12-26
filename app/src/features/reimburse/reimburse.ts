@@ -11,7 +11,7 @@ import { esc } from '../../core/esc';
 import { displayEntryNote } from '../detail/entryRowText';
 import { on } from '../../core/store';
 import { formatFen, parseYuanToFen } from '../../core/money';
-import { listEntries, settleReimbursement } from '../../core/repo/entryRepo';
+import { listEntries, refundedAmountsByEntries, settleReimbursement } from '../../core/repo/entryRepo';
 import { listCategories, listExpenseTree } from '../../core/repo/categoryRepo';
 import { listAccounts } from '../../core/repo/accountRepo';
 import { getSetting, setSetting } from '../../core/repo/settingsRepo';
@@ -19,7 +19,9 @@ import { registerSubpage } from '../shell/router';
 import { openSheet, closeSheet } from '../shell/sheet';
 import { showToast } from '../shell/toast';
 import { confirmDialog } from '../shell/dialog';
+import { hasReimbursementReceipt as hasReceipt, reimbursementDetailText } from './reimburseText';
 import type { Account, Entry } from '../../core/types';
+export { reimbursementDetailText };
 
 /** 抽屉监听器控制：#sheet 为复用容器，重开前必须废止上一次绑定 */
 let sheetAbort: AbortController | undefined;
@@ -35,22 +37,38 @@ function md(ts: number): string {
   return `${d.getMonth() + 1}月${d.getDate()}日`;
 }
 
-/** 完整到账资料才可展示为现金流；历史导入的单一状态标记不补造金额、账户或日期。 */
-function hasReceipt(entry: Entry): boolean {
-  return entry.reimbursedAmount != null
-    && entry.reimbursedAt != null
-    && entry.reimburseAccountId != null;
+/** 扣除已退款后的可报销上限（分），与 entryRepo.settleReimbursement 口径一致 */
+export function reimbursableAmount(entry: Pick<Entry, 'amount'>, refundedFen = 0): number {
+  return Math.max(0, entry.amount - refundedFen);
 }
 
-export function reimbursementDetailText(entry: Entry): string {
-  if (entry.reimburseStatus === 'pending') return '待报销';
-  if (entry.reimburseStatus !== 'done') return '非报销';
-  if (!hasReceipt(entry)) return '已报销（到账资料缺失）';
-  const received = entry.reimbursedAmount!;
-  const difference = entry.amount - received;
-  return difference > 0
-    ? `已报销 · 实收 ¥${formatFen(received)} · 差额 ¥${formatFen(difference)}（一次结清）`
-    : `已报销 ¥${formatFen(received)}`;
+/** 解析并校验报销结清输入的每笔到账金额，返回实收映射与不足额差额列表 */
+export function parseSettlementAmounts(
+  picked: ReadonlyArray<Pick<Entry, 'id' | 'amount'>>,
+  refundedById: ReadonlyMap<number, number>,
+  rawById: ReadonlyMap<number, string>,
+): { amountById: Map<number, number>; sum: number; shortfalls: number[] } {
+  const amountById = new Map<number, number>();
+  const shortfalls: number[] = [];
+  let sum = 0;
+  for (const e of picked) {
+    const refunded = refundedById.get(e.id) ?? 0;
+    const maxAmt = reimbursableAmount(e, refunded);
+    if (maxAmt <= 0) throw new Error('已全额退款的账单无可报销金额');
+    const fen = parseYuanToFen(rawById.get(e.id) ?? '');
+    if (fen <= 0) throw new Error('到账金额须大于 0');
+    if (fen > maxAmt) {
+      throw new Error(
+        refunded > 0
+          ? `到账金额不能超过可报销金额 ¥${formatFen(maxAmt)}`
+          : `到账金额不能超过原金额 ¥${formatFen(e.amount)}`,
+      );
+    }
+    amountById.set(e.id, fen);
+    sum += fen;
+    if (fen < maxAmt) shortfalls.push(maxAmt - fen);
+  }
+  return { amountById, sum, shortfalls };
 }
 
 export interface ReimbursementRecordPresentation {
@@ -127,6 +145,7 @@ export function initReimburse(): void {
         </section>`;
 
       let pending: Entry[] = [];
+      let pendingRefunded = new Map<number, number>();
 
       async function refresh(): Promise<void> {
         if (!el.isConnected) return;
@@ -137,23 +156,30 @@ export function initReimburse(): void {
           listAccounts(),
           getSetting('reimburse.countAsIncome'),
         ]);
+        const refundedMap = await refundedAmountsByEntries(pend.map((e) => e.id));
         if (!el.isConnected) return;
         pending = pend;
+        pendingRefunded = refundedMap;
         for (const id of [...selected]) if (!pend.some((e) => e.id === id)) selected.delete(id);
         const acctMap = new Map<number, Account>(accounts.map((a) => [a.id, a]));
 
-        const total = pend.reduce((s, e) => s + e.amount, 0);
+        const total = pend.reduce((s, e) => s + reimbursableAmount(e, refundedMap.get(e.id)), 0);
         el.querySelector('#rb-sum')!.textContent = `¥${formatFen(total)}`;
         el.querySelector('#rb-sub')!.textContent = pend.length
           ? `${pend.length} 笔待报销`
           : '暂无待报销';
 
-        el.querySelector('#rb-list')!.innerHTML = pend.length ? pend.map((e) => `
+        el.querySelector('#rb-list')!.innerHTML = pend.length ? pend.map((e) => {
+          const refunded = refundedMap.get(e.id) ?? 0;
+          const maxAmt = reimbursableAmount(e, refunded);
+          const refundMeta = refunded > 0 ? ` · 已退 ¥${formatFen(refunded)}` : '';
+          return `
           <div class="row" data-id="${e.id}" role="button" tabindex="0">
             <span class="ck${selected.has(e.id) ? ' on' : ''}" aria-hidden="true"></span>
-            <div class="e-main"><p class="e-title">${rowTitle(e, cats)}</p><p class="e-meta">${md(e.occurredAt)} · ${esc(cats.get(e.categoryId ?? -1) ?? '未分类')} · ${esc(acctMap.get(e.accountId ?? -1)?.name ?? '账户')}</p></div>
-            <p class="e-amt num">¥${formatFen(e.amount)}</p>
-          </div>`).join('')
+            <div class="e-main"><p class="e-title">${rowTitle(e, cats)}</p><p class="e-meta">${md(e.occurredAt)} · ${esc(cats.get(e.categoryId ?? -1) ?? '未分类')} · ${esc(acctMap.get(e.accountId ?? -1)?.name ?? '账户')}${refundMeta}</p></div>
+            <p class="e-amt num">¥${formatFen(maxAmt)}</p>
+          </div>`;
+        }).join('')
           : '<p class="sub" style="padding:12px 2px">记账时勾选「报销」即可。</p>';
         updateSelInfo();
 
@@ -179,7 +205,9 @@ export function initReimburse(): void {
       }
 
       function updateSelInfo(): void {
-        const sum = pending.filter((e) => selected.has(e.id)).reduce((s, e) => s + e.amount, 0);
+        const sum = pending
+          .filter((e) => selected.has(e.id))
+          .reduce((s, e) => s + reimbursableAmount(e, pendingRefunded.get(e.id)), 0);
         el.querySelector('#rb-selinfo')!.textContent = `已选 ${selected.size} 笔 · ¥${formatFen(sum)}`;
       }
 
@@ -197,7 +225,7 @@ export function initReimburse(): void {
         if (target.closest('#rb-go')) {
           const picked = pending.filter((en) => selected.has(en.id));
           if (!picked.length) { showToast('先勾选要报销的账单'); return; }
-          openSettleSheet(picked, () => selected.clear());
+          void openSettleSheet(picked, () => selected.clear());
           return;
         }
         if (target.closest('#rb-mode')) {
@@ -224,11 +252,18 @@ export function initReimburse(): void {
 
 /** 选择到账账户 + 每笔实收金额；确认后每笔均一次结清。 */
 async function openSettleSheet(picked: Entry[], onDone: () => void): Promise<void> {
-  const [accounts, cats, countIn] = await Promise.all([
-    listAccounts(), catNameMap(), getSetting('reimburse.countAsIncome'),
+  const [accounts, cats, countIn, refundedMap] = await Promise.all([
+    listAccounts(),
+    catNameMap(),
+    getSetting('reimburse.countAsIncome'),
+    refundedAmountsByEntries(picked.map((e) => e.id)),
   ]);
   const visible = accounts.filter((a) => !a.hidden);
   if (!visible.length) { showToast('请先添加一个到账账户'); return; }
+  if (picked.some((e) => reimbursableAmount(e, refundedMap.get(e.id)) <= 0)) {
+    showToast('已全额退款的账单无可报销金额');
+    return;
+  }
   let acctId = visible[0].id;
 
   openSheet({
@@ -247,15 +282,23 @@ async function openSettleSheet(picked: Entry[], onDone: () => void): Promise<voi
             </div>
           </div>
           <p class="rb-mode-summary">填写实收金额。结清后差额计入支出，不再待报销。</p>
-          ${picked.map((e) => `
+          ${picked.map((e) => {
+            const refunded = refundedMap.get(e.id) ?? 0;
+            const maxAmt = reimbursableAmount(e, refunded);
+            const metaText = refunded > 0
+              ? `${md(e.occurredAt)} · 原金额 ¥${formatFen(e.amount)} · 已退 ¥${formatFen(refunded)} · 可报销 ¥${formatFen(maxAmt)}`
+              : `${md(e.occurredAt)} · 原金额 ¥${formatFen(e.amount)}`;
+            return `
             <div class="rb-amt-row">
-              <div class="e-main"><p class="e-title">${rowTitle(e, cats)}</p><p class="e-meta">${md(e.occurredAt)} · 原金额 ¥${formatFen(e.amount)}</p></div>
-              <input class="note num" data-amt="${e.id}" inputmode="decimal" value="${formatFen(e.amount).replace(/,/g, '')}">
-            </div>`).join('')}
+              <div class="e-main"><p class="e-title">${rowTitle(e, cats)}</p><p class="e-meta">${metaText}</p></div>
+              <input class="note num" data-amt="${e.id}" inputmode="decimal" value="${formatFen(maxAmt).replace(/,/g, '')}">
+            </div>`;
+          }).join('')}
           <button class="btn primary" data-act="settle" style="margin-top:14px">确认一次结清</button>
           <p class="tiny" style="text-align:center;margin-top:10px">${countIn ? '到账计入「报销」收入。' : '到账冲抵原支出，不计入收入。'}</p>
         </div>`;
 
+      let settling = false;
       el.addEventListener('click', (e) => {
         const target = e.target as HTMLElement;
         const chip = target.closest<HTMLElement>('[data-acct]');
@@ -270,39 +313,44 @@ async function openSettleSheet(picked: Entry[], onDone: () => void): Promise<voi
       }, { signal: sheetSignal() });
 
       async function settle(): Promise<void> {
-        const amountById = new Map<number, number>();
+        if (settling) return;
+        const rawById = new Map<number, string>();
+        for (const e of picked) {
+          rawById.set(e.id, el.querySelector<HTMLInputElement>(`[data-amt="${e.id}"]`)!.value);
+        }
+        let parsed: ReturnType<typeof parseSettlementAmounts>;
         try {
-          for (const e of picked) {
-            const raw = el.querySelector<HTMLInputElement>(`[data-amt="${e.id}"]`)!.value;
-            const fen = parseYuanToFen(raw);
-            if (fen <= 0) throw new Error('到账金额须大于 0');
-            if (fen > e.amount) throw new Error(`到账金额不能超过原金额 ¥${formatFen(e.amount)}`);
-            amountById.set(e.id, fen);
-          }
+          parsed = parseSettlementAmounts(picked, refundedMap, rawById);
         } catch (err) {
           showToast(err instanceof Error ? err.message : String(err));
           return;
         }
-        const sum = [...amountById.values()].reduce((s, v) => s + v, 0);
-        const shortfalls = picked.flatMap((entry) => {
-          const received = amountById.get(entry.id)!;
-          return received < entry.amount ? [entry.amount - received] : [];
-        });
-        if (shortfalls.length) {
-          const difference = shortfalls.reduce((sum, value) => sum + value, 0);
-          const confirmed = await confirmDialog({
-            title: '确认不足额一次结清',
-            message: `实收 ¥${formatFen(sum)}，差额 ¥${formatFen(difference)}。结清后差额不再待报销。`,
-            okText: '确认结清',
-          });
-          if (!confirmed) return;
+        const { amountById, sum, shortfalls } = parsed;
+        const settleBtn = el.querySelector<HTMLButtonElement>('[data-act="settle"]');
+        settling = true;
+        if (settleBtn) settleBtn.disabled = true;
+        try {
+          if (shortfalls.length) {
+            const difference = shortfalls.reduce((acc, value) => acc + value, 0);
+            const confirmed = await confirmDialog({
+              title: '确认不足额一次结清',
+              message: `实收 ¥${formatFen(sum)}，差额 ¥${formatFen(difference)}。结清后差额不再待报销。`,
+              okText: '确认结清',
+            });
+            if (!confirmed) return;
+          }
+          await settleReimbursement(picked.map((e) => e.id), acctId, amountById);
+          onDone();
+          closeSheet();
+          showToast(countIn
+            ? `报销到账 ¥${formatFen(sum)}：已记为一笔「报销」收入`
+            : `报销到账 ¥${formatFen(sum)}：已冲抵原支出，不计入收入统计`);
+        } catch (err) {
+          showToast(err instanceof Error ? err.message : '报销结清失败，请稍后重试');
+        } finally {
+          settling = false;
+          if (settleBtn) settleBtn.disabled = false;
         }
-        await settleReimbursement(picked.map((e) => e.id), acctId, amountById);
-        onDone();
-        closeSheet();
-        showToast(countIn
-          ? `报销到账 ¥${formatFen(sum)}：已记为一笔「报销」收入`
-          : `报销到账 ¥${formatFen(sum)}：已冲抵原支出，不计入收入统计`);
       }
     },
   });
