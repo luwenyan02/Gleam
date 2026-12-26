@@ -16,11 +16,16 @@ https://github.com/user-attachments/assets/e23ed9e9-f84b-4ba6-a50a-91313b2ed70b
 
 Android 正式版以 [GitHub Releases](https://github.com/luwenyan02/Gleam/releases/latest) 为准。视频使用虚构账目，语音及部分 AI 内容为模拟演示。
 
+## v2.2.3 · 备份安全加固与性能瘦身
+
+- **备份与安全加固**：导出 `.skbak` 新增与解压上限对齐的体积预检和 10 MB 单附件限制；加密备份升级至 `SKBAK2E:`（600k PBKDF2-SHA256，兼容旧包解密）；恢复校验图标白名单与账务引用完整性，云备份凭据按目标严格绑定。
+- **报销、授权与首屏优化**：报销结清自动扣减已退款金额并防止重复提交；补齐会话级自动发送边界与报表跨夏令时（DST）周分桶修复；非首屏页面按需拆包加载，补齐离线与未保存草稿热更新保护。
+- **发布与升级说明**：完整发布说明、校验口径与历史变更见 [docs/release.md](docs/release.md) 与 [GitHub Releases](https://github.com/luwenyan02/Gleam/releases/latest)。
+
 ## v2.2.2 · 个人记忆与会话授权
 
 - **个人记忆管理**：在「我的 → 个人记忆」中可直接开启生活 AI、按分类筛选、整理历史聊天或执行去重瘦身，也可离线使用本机规则；所有自动提取与整理都受本机红线校验约束，且支持一键撤销。
 - **两阶段核对与会话自动发送**：普通聊天将「允许本机读取」与「核对后发给当前模型」分开确认，随时可点「只看本机」立即本机交付。可在确认时按需勾选「本会话同来源自动发送」（默认关闭、可随时逐项撤回），而日记原文、逐笔明细、扩范围资料与外部服务始终需要单独确认。
-- **安全与升级提示**：完整发布说明、验证范围与历史变更见 [docs/release.md](docs/release.md) 与 [GitHub Releases](https://github.com/luwenyan02/Gleam/releases/latest)。
 
 ## v2.0.0 · 个人 AI 助手
 
