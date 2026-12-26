@@ -16,7 +16,8 @@ def run(browser,width):
     row='#hm-days .entry-swipe[data-entry-row="8101"]';page.locator(row).wait_for();before=state(page)
     def opened(selector):
         page.wait_for_function('''s=>{const el=document.querySelector(s+" .entry-swipe-content");
-          return el&&getComputedStyle(el).transform==='none';}''',arg=selector)
+          const sub=el?.closest(".subpage");
+          return !!el&&getComputedStyle(el).transform==='none'&&(!sub||getComputedStyle(sub).transform==='none');}''',arg=selector)
         swipe_left(page,selector);expect(page.locator(selector)).to_have_class('entry-swipe swipe-open')
     opened(row);page.locator('#page-home .page-head h1').click()
     expect(page.locator('.swipe-open')).to_have_count(0)

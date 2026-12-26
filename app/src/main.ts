@@ -17,6 +17,7 @@ import { showToast } from './features/shell/toast';
 import { initEntry } from './features/entry/entrySheet';
 import { initHome } from './features/home/home';
 import { initDetail } from './features/detail/detail';
+import { openLifeChat } from './features/life/lifeChatLazy';
 import { initShareListener } from './features/ai-inbox/shareListener';
 import { initNativeEntry } from './features/entry/nativeEntry';
 import { initNativeWidget } from './features/entry/nativeWidget';
@@ -39,6 +40,7 @@ async function bootstrap(): Promise<void> {
   // [R07] 本地通知：消费调度结果重排未来 7 天提醒（Web 端 no-op）
   initNotifications();
   mountShell(document.getElementById('app')!);
+  document.getElementById('fab-life')?.addEventListener('click', () => { void openLifeChat(); });
   initEntry();
   initHome();
   initDetail();

@@ -116,10 +116,6 @@ function openLazyLifeEdition(): void {
 
 /** 注册生活一级页（覆盖 page-life 占位），main.ts 调用一次 */
 export function initLife(): void {
-  // 底部对话入口（shell 挂载，mountShell 先于本函数）：直接绑定，
-  // shell 不感知 life 模块；节点常驻，一次绑定永久有效
-  document.getElementById('fab-life')?.addEventListener('click', () => { void openLifeChat(); });
-
   registerPage('page-life', {
     render(el) {
       root = el;
